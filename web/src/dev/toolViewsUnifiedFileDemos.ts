@@ -115,10 +115,11 @@ export function createUnifiedFileDemoGroups(
       ],
     },
     {
+      // Retired tool kept read-only for legacy historical session replay compatibility.
       tool: 'FileDownloadLink',
       cases: [
         {
-          title: '生成临时下载链接',
+          title: '历史兼容：生成临时下载链接（已退役）',
           toolCall: call(
             'FileDownloadLink',
             { path: 'space:/Documents/report.md' },

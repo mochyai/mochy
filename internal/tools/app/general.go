@@ -36,10 +36,9 @@ type GeneralDeps struct {
 }
 
 // GeneralTools returns the tools written once over execenv and cloud space:
-// Read, Write, Delete, Edit, Glob, Grep, Copy, Move (plus FileInfo and
-// FileDownloadLink when CloudSpace is enabled), the shell tools exec_command,
-// write_stdin and TaskStop, and the todo list. main registers them with
-// RegisterTools.
+// Read, Write, Delete, Edit, Glob, Grep, Copy, Move (plus FileInfo when
+// CloudSpace is enabled), the shell tools exec_command, write_stdin and
+// TaskStop, and the todo list. main registers them with RegisterTools.
 func GeneralTools(d GeneralDeps) []toolrt.Tool {
 	fsDeps := fstool.Deps{
 		Images:          d.Images,

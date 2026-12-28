@@ -8,12 +8,6 @@
         : ['workspace-material', fullBleed ? 'workspace-material-flat' : 'rounded-2xl border']
     "
   >
-    <!-- Left: list column -->
-    <div v-if="!mobile" class="w-60 shrink-0 border-r border-edge min-h-0">
-      <SettingsList :active-section="activeSection" embedded @select="goToSection" />
-    </div>
-
-    <!-- Right: detail column -->
     <div class="flex-1 min-w-0 min-h-0">
       <SettingsPanel
         :section="activeSection"
@@ -28,15 +22,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import {
   sectionOfParam,
-  settingsLocation,
   subOfParam,
   type SettingsSection,
 } from '@/shared/composables/useDestinationNav'
-import SettingsList from './SettingsList.vue'
 import SettingsPanel from './SettingsPanel.vue'
 
 const props = withDefaults(
@@ -52,7 +44,6 @@ const props = withDefaults(
 const emit = defineEmits<{ (e: 'back'): void }>()
 
 const route = useRoute()
-const router = useRouter()
 const { isAuthEnabled } = useAuth()
 
 // Desktop always shows a detail pane: fall back to a sensible default section when
@@ -68,6 +59,4 @@ const activeSub = computed<string[]>(() => {
   if (props.retainedSection) return props.retainedSub ?? []
   return subOfParam(route.params.sub)
 })
-
-const goToSection = (section: SettingsSection) => router.push(settingsLocation(section))
 </script>

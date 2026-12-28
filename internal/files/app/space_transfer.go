@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -15,6 +16,31 @@ import (
 // or an internal-only endpoint).
 func (s *Space) PublicURLReachable() bool {
 	return s.blobs.Capabilities().PublicURLReachable
+}
+
+// Entries returns owner's readable cloud-space entries matching paths in one
+// batched read transaction. Missing or unreadable paths are omitted.
+func (s *Space) Entries(ctx context.Context, owner kernel.OwnerID, paths []domain.Path) (map[domain.Path]domain.EntryView, error) {
+	if len(paths) == 0 {
+		return map[domain.Path]domain.EntryView{}, nil
+	}
+	a := userOf(owner)
+	var raw map[domain.Path]domain.EntryView
+	err := s.tx.read(ctx, func(st Store) (err error) {
+		raw = nil
+		raw, err = st.Entries(owner, paths)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[domain.Path]domain.EntryView, len(raw))
+	for p, ev := range raw {
+		if s.cfg.grants.CanRead(a, owner, p) == nil {
+			out[p] = ev
+		}
+	}
+	return out, nil
 }
 
 // CommitEntryUploads verifies uploaded UseEntry blobs via metadata-only Stat
@@ -193,4 +219,18 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 		return nil, err
 	}
 	return committed, nil
+}
+
+// PutStreamUnique streams body into dir under filename without overwriting any
+// existing entry: inside LockOwnerNamespace it atomically selects the first
+// unoccupied path (filename, "stem (1).ext", "stem (2).ext", ...), keeping the
+// immutable blob write outside the database transaction.
+func (s *Space) PutStreamUnique(ctx context.Context, owner kernel.OwnerID, dir domain.Path, filename string, body io.ReadSeeker, mediaType string,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+	return s.write.doUnique(ctx, WriteRequest{
+		Actor:     userOf(owner),
+		Body:      body,
+		MediaType: mediaType,
+		Check:     check,
+	}, dir, filename)
 }

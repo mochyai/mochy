@@ -1,74 +1,82 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import {
-  BookOpenText,
-  ChevronDown,
-  Code2,
-  Download,
-  FileText,
-  Folder,
-  Image,
-  Upload,
-  Zap,
-} from '@/shared/icons'
+import { ChevronDown } from '@/shared/icons'
 import { useUploadTitle } from './useUploadTitle'
 import Collapse from '@/shared/ui/Collapse.vue'
-import type { CloudFile } from '@/features/cloud-space'
+import { cloudEntryKey, type CloudFile } from '@/features/cloud-space'
+import FileSpaceTreeFileRow from './FileSpaceTreeFileRow.vue'
 import {
   formatSpaceUri,
   isHiddenSpacePath,
   normalizeSpacePath,
   sortSpaceEntries,
+  spaceFolderIcon,
 } from './fileSpaceState'
 
 const props = defineProps<{
   folder: CloudFile
   depth: number
   activePath: string
+  activeFileId?: string | null
   expandedPaths: Record<string, boolean>
   childrenByPath: Record<string, CloudFile[]>
   showHidden: boolean
+  inChat?: boolean
 }>()
 
 const emit = defineEmits<{
   select: [path: string]
   toggle: [path: string]
+  previewFile: [file: CloudFile]
+  quoteFile: [file: CloudFile]
+  contextMenuEntry: [payload: { entry: CloudFile; x: number; y: number }]
 }>()
 
 const sessionTitle = useUploadTitle(() => props.folder)
 const folderPath = computed(() => normalizeSpacePath(props.folder.path))
-const isActive = computed(() => props.activePath === folderPath.value)
+const isActive = computed(() => !props.inChat && props.activePath === folderPath.value)
 const isHidden = computed(() => isHiddenSpacePath(folderPath.value))
 const isExpanded = computed(() => Boolean(props.expandedPaths[folderPath.value]))
 
-const childFolders = computed(() => {
+const visibleChildren = computed(() => {
   const raw = props.childrenByPath[folderPath.value]
   if (!raw) return []
   const filtered = raw.filter((item) => {
-    if (!item.is_dir) return false
     if (!props.showHidden && item.name.startsWith('.')) return false
     return true
   })
   return sortSpaceEntries(filtered, false)
 })
 
+const childFolders = computed(() => visibleChildren.value.filter((item) => item.is_dir))
+const childFiles = computed(() => visibleChildren.value.filter((item) => !item.is_dir))
+
 const hasKnownChildren = computed(() => {
   const raw = props.childrenByPath[folderPath.value]
   if (raw === undefined) return true
-  return childFolders.value.length > 0
+  return visibleChildren.value.length > 0
 })
 
-const folderIcon = computed(() => {
-  const name = props.folder.name
-  if (name === 'Documents') return FileText
-  if (name === 'Pictures') return Image
-  if (name === 'Projects') return Code2
-  if (name === 'Downloads') return Download
-  if (name === 'Uploads') return Upload
-  if (name === 'memories') return BookOpenText
-  if (name === 'skills') return Zap
-  return Folder
-})
+const folderIcon = computed(() => spaceFolderIcon(props.folder.name))
+
+const onFolderClick = () => {
+  if (props.inChat) {
+    emit('toggle', folderPath.value)
+    return
+  }
+  emit('select', folderPath.value)
+}
+
+const onFolderMouseDown = (event: MouseEvent) => {
+  if (event.button === 2 || (event.button === 0 && event.ctrlKey)) {
+    event.preventDefault()
+  }
+}
+
+const onFolderContextMenu = (event: MouseEvent) => {
+  document.getSelection()?.removeAllRanges()
+  emit('contextMenuEntry', { entry: props.folder, x: event.clientX, y: event.clientY })
+}
 </script>
 
 <template>
@@ -98,7 +106,9 @@ const folderIcon = computed(() => {
         }"
         :aria-current="isActive ? 'page' : undefined"
         :title="formatSpaceUri(folderPath)"
-        @click="emit('select', folderPath)"
+        @click="onFolderClick"
+        @mousedown="onFolderMouseDown"
+        @contextmenu.prevent="onFolderContextMenu"
       >
         <component
           :is="folderIcon"
@@ -113,18 +123,33 @@ const folderIcon = computed(() => {
     </div>
 
     <Collapse v-if="hasKnownChildren" :open="isExpanded" lazy>
-      <div v-if="childFolders.length > 0" class="cloud-tree-children">
+      <div v-if="childFolders.length > 0 || childFiles.length > 0" class="cloud-tree-children">
         <FileSpaceTreeBranch
           v-for="child in childFolders"
           :key="child.path"
           :folder="child"
           :depth="depth + 1"
           :active-path="activePath"
+          :active-file-id="activeFileId"
           :expanded-paths="expandedPaths"
           :children-by-path="childrenByPath"
           :show-hidden="showHidden"
+          :in-chat="inChat"
           @select="(p) => emit('select', p)"
           @toggle="(p) => emit('toggle', p)"
+          @preview-file="(f) => emit('previewFile', f)"
+          @quote-file="(f) => emit('quoteFile', f)"
+          @context-menu-entry="(payload) => emit('contextMenuEntry', payload)"
+        />
+
+        <FileSpaceTreeFileRow
+          v-for="file in childFiles"
+          :key="file.path"
+          :entry="file"
+          :selected="activeFileId === cloudEntryKey(file)"
+          @preview="(f) => emit('previewFile', f)"
+          @quote="(f) => emit('quoteFile', f)"
+          @contextmenu="(payload) => emit('contextMenuEntry', payload)"
         />
       </div>
     </Collapse>
@@ -132,6 +157,11 @@ const folderIcon = computed(() => {
 </template>
 
 <style scoped>
+.cloud-loc-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .tree-chevron-glyph {
   display: grid;
   place-items: center;

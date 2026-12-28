@@ -58,6 +58,8 @@ export interface MessageImageItem {
   originKey?: string
   alt?: string
   deleted?: boolean
+  envStatus?: 'online' | 'loading' | 'sleeping' | 'offline' | 'unavailable'
+  unavailableReason?: string
 }
 
 export interface ModelCapabilityLike {

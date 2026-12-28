@@ -5,15 +5,86 @@ import { randomUUID } from '@/shared/utils/randomUUID'
 import { MAX_IMAGE_COUNT } from '@/shared/models/imageCapabilities'
 import {
   CHAT_IMAGE_REFUSAL,
+  chatImageType,
+  inferAttachmentMime,
   isChatImageAttachment,
   normalizeComposerFile,
 } from '@/features/chat/utils/chatImages'
+import { cloudFileContentUrl } from '@/features/cloud-space'
 import { attachmentSrc } from '@/features/chat/utils/imageQuote'
 import type { ImageReferenceResult } from '@/features/chat/composables/useImageReference'
 import type {
   ImageAttachment,
   ComposerImageAttachment as SelectedImage,
 } from '@/features/chat/types'
+
+/** Max non-image file attachments per composer turn (decoupled from model image caps). */
+export const MAX_FILE_ATTACHMENTS = 20
+
+export interface SpacePickedAttachment {
+  fileId?: string
+  s3Key?: string
+  name: string
+  mimeType: string
+  size: number
+  kind: 'image' | 'file'
+  spacePath?: string
+  previewUrl?: string
+}
+
+export interface AddSpaceAttachmentsResult {
+  added: number
+  duplicate: boolean
+  error?: string
+}
+
+/** Normalizes any File Space entry or attachment descriptor into a SpacePickedAttachment. */
+export const buildPickedAttachment = (input: {
+  fileId?: string
+  s3Key?: string
+  name: string
+  contentType?: string
+  size?: number
+  spacePath?: string
+  previewUrl?: string
+}): SpacePickedAttachment => {
+  const mimeType = inferAttachmentMime({ type: input.contentType || '', name: input.name })
+  const isImage = !!chatImageType({ type: mimeType, name: input.name })
+  const cleanPath = input.spacePath
+    ? input.spacePath.replace(/^space:\/+/i, '').replace(/^\/+/, '')
+    : undefined
+  return {
+    ...(input.fileId ? { fileId: input.fileId } : {}),
+    ...(input.s3Key ? { s3Key: input.s3Key } : {}),
+    name: input.name || '文件',
+    mimeType,
+    size: input.size ?? 0,
+    kind: isImage ? 'image' : 'file',
+    ...(cleanPath ? { spacePath: cleanPath } : {}),
+    ...(input.previewUrl ? { previewUrl: input.previewUrl } : {}),
+  }
+}
+
+/** Converts a picked attachment into a ready-to-send ComposerImageAttachment (zero re-upload). */
+export const toComposerPickedAttachment = (item: SpacePickedAttachment): SelectedImage => {
+  const previewUrl =
+    item.kind === 'image'
+      ? item.previewUrl || (item.fileId ? cloudFileContentUrl(item.fileId) : undefined)
+      : undefined
+  const isImage = item.kind === 'image' && Boolean(previewUrl)
+  return {
+    id: randomUUID(),
+    ...(isImage ? {} : { kind: 'file' as const }),
+    ...(item.fileId ? { fileId: item.fileId } : {}),
+    ...(item.s3Key ? { s3Key: item.s3Key } : {}),
+    ...(item.spacePath ? { spacePath: item.spacePath } : {}),
+    name: item.name,
+    mimeType: item.mimeType || (isImage ? 'image/png' : 'application/octet-stream'),
+    data: '',
+    size: item.size,
+    ...(previewUrl ? { previewUrl } : {}),
+  }
+}
 
 export const formatImageSize = (size: number) => {
   if (size < 1024) return `${size} B`
@@ -57,6 +128,7 @@ export const toImageAttachment = (image: SelectedImage, url?: string): ImageAtta
   ...(image.size > 0 ? { size: image.size } : {}),
   ...(image.fileId ? { fileId: image.fileId } : {}),
   ...(image.objectId ? { objectId: image.objectId } : {}),
+  ...(image.spacePath ? { spacePath: image.spacePath } : {}),
   s3Key: image.s3Key,
   ...(url ? { url } : {}),
   ...(image.quotedRef ? { quotedRef: image.quotedRef } : {}),
@@ -84,6 +156,11 @@ export function useComposerAttachments(options: {
     return Math.max(0, Math.min(MAX_IMAGE_COUNT, Math.floor(raw)))
   })
 
+  const imageCount = computed(() => selectedImages.value.filter(isChatImageAttachment).length)
+  const fileCount = computed(
+    () => selectedImages.value.filter((image) => !isChatImageAttachment(image)).length
+  )
+
   const hasUnsupportedFiles = computed(
     () =>
       !acceptsAnyFile.value && selectedImages.value.some((image) => !isChatImageAttachment(image))
@@ -94,13 +171,16 @@ export function useComposerAttachments(options: {
   )
 
   const imageLimitError = computed(() => {
-    const count = selectedImages.value.length
-    if (count === 0) return ''
-    if (effectiveMaxImages.value === 0) {
-      return '当前模型不支持图片输入，请移除图片或切换支持图片的模型'
+    if (imageCount.value > 0) {
+      if (effectiveMaxImages.value === 0) {
+        return '当前模型不支持图片输入，请移除图片或切换支持图片的模型'
+      }
+      if (imageCount.value > effectiveMaxImages.value) {
+        return `当前模型最多支持 ${effectiveMaxImages.value} 张参考图，请先移除多余图片`
+      }
     }
-    if (count > effectiveMaxImages.value) {
-      return `当前模型最多支持 ${effectiveMaxImages.value} 张参考图，请先移除多余图片`
+    if (fileCount.value > MAX_FILE_ATTACHMENTS) {
+      return `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件，请先移除多余文件`
     }
     return ''
   })
@@ -114,7 +194,11 @@ export function useComposerAttachments(options: {
   )
 
   const canUploadImages = () =>
-    effectiveMaxImages.value > 0 && selectedImages.value.length < effectiveMaxImages.value
+    effectiveMaxImages.value > 0 && imageCount.value < effectiveMaxImages.value
+
+  const canUploadFiles = () => acceptsAnyFile.value && fileCount.value < MAX_FILE_ATTACHMENTS
+
+  const canAddAnyAttachment = () => canUploadImages() || canUploadFiles()
 
   const abortUploads = () => {
     for (const image of selectedImages.value) {
@@ -181,25 +265,30 @@ export function useComposerAttachments(options: {
   const addImageFiles = async (files: File[]) => {
     if (files.length === 0) return
     selectionError.value = ''
-    if (effectiveMaxImages.value === 0) {
-      selectionError.value = acceptsAnyFile.value
-        ? '当前模型不支持上传附件'
-        : '当前模型不支持上传图片'
+    if (!acceptsAnyFile.value && effectiveMaxImages.value === 0) {
+      selectionError.value = '当前模型不支持上传图片'
       return
     }
     for (const original of files) {
-      if (!canUploadImages()) {
-        selectionError.value = acceptsAnyFile.value
-          ? `最多添加 ${effectiveMaxImages.value} 个附件`
-          : `最多添加 ${effectiveMaxImages.value} 张图片`
-        break
-      }
       const file = normalizeComposerFile(original, acceptsAnyFile.value)
       if (!file) {
         selectionError.value = `${original.name}：${CHAT_IMAGE_REFUSAL}`
         continue
       }
       const isImage = isChatImageAttachment({ mimeType: file.type })
+      if (isImage) {
+        if (effectiveMaxImages.value === 0) {
+          selectionError.value = '当前模型不支持上传图片'
+          continue
+        }
+        if (!canUploadImages()) {
+          selectionError.value = `最多添加 ${effectiveMaxImages.value} 张图片`
+          continue
+        }
+      } else if (!canUploadFiles()) {
+        selectionError.value = `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件`
+        continue
+      }
       const imageId = randomUUID()
       selectedImages.value.push({
         id: imageId,
@@ -214,12 +303,54 @@ export function useComposerAttachments(options: {
     }
   }
 
+  const addSpaceAttachments = (items: SpacePickedAttachment[]): AddSpaceAttachmentsResult => {
+    if (items.length === 0) return { added: 0, duplicate: false }
+    selectionError.value = ''
+    let added = 0
+    let duplicate = false
+    for (const item of items) {
+      if (!item.fileId && !item.s3Key) continue
+      const alreadyPresent = selectedImages.value.some(
+        (existing) =>
+          (item.fileId && existing.fileId === item.fileId) ||
+          (!item.fileId && item.s3Key && existing.s3Key === item.s3Key)
+      )
+      if (alreadyPresent) {
+        duplicate = true
+        continue
+      }
+      const isImage = item.kind === 'image'
+      if (isImage) {
+        if (effectiveMaxImages.value === 0) {
+          selectionError.value = '当前模型不支持图片输入'
+          continue
+        }
+        if (!canUploadImages()) {
+          selectionError.value = `最多添加 ${effectiveMaxImages.value} 张图片`
+          continue
+        }
+      } else {
+        if (!acceptsAnyFile.value) {
+          selectionError.value = '当前模式仅支持图片附件，请切换回 Agent 模式'
+          continue
+        }
+        if (!canUploadFiles()) {
+          selectionError.value = `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件`
+          continue
+        }
+      }
+      selectedImages.value.push(toComposerPickedAttachment(item))
+      added++
+    }
+    return { added, duplicate, ...(selectionError.value ? { error: selectionError.value } : {}) }
+  }
+
   const addReferenceImage = (attachment: ImageAttachment): ImageReferenceResult => {
     selectionError.value = ''
     if (effectiveMaxImages.value === 0) {
       return { ok: false, notice: '当前模型不支持参考图，请先切换到支持图生图的模型' }
     }
-    if (selectedImages.value.length >= effectiveMaxImages.value) {
+    if (imageCount.value >= effectiveMaxImages.value) {
       return { ok: false, notice: `最多添加 ${effectiveMaxImages.value} 张图片` }
     }
     const next = toSelectedImage(attachment, `ref-${referenceSeq++}`)
@@ -254,16 +385,21 @@ export function useComposerAttachments(options: {
 
   return {
     selectedImages,
+    imageCount,
+    fileCount,
     selectionError,
     effectiveMaxImages,
     unsupportedFileError,
     imageLimitError,
     imageError,
     canUploadImages,
+    canUploadFiles,
+    canAddAnyAttachment,
     abortUploads,
     uploadImage,
     uploadUrlImages,
     addImageFiles,
+    addSpaceAttachments,
     addReferenceImage,
     moveImage,
     removeImage,

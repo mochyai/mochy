@@ -148,7 +148,7 @@ func TestCallNeedsWorld(t *testing.T) {
 		{"move local to local", ToolMove, `{"source":"/work/a.txt","dest":"/work/b.txt"}`, true},
 		{"move malformed json", ToolMove, `{bad`, true},
 		{"file info", ToolFileInfo, `{"path":"space:/a.txt"}`, false},
-		{"file download link", ToolFileDownloadLink, `{"path":"space:/a.txt"}`, false},
+		{"retired file download link", ToolFileDownloadLink, `{"path":"space:/a.txt"}`, false},
 		// Monitor runs its check command in the World; without one it only
 		// wakes the conversation.
 		{"monitor command", ToolMonitor, `{"description":"d","prompt":"p","interval_ms":60000,"command":"true"}`, true},

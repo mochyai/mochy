@@ -9,23 +9,28 @@
 }
 
 /* --- Input field ---------------------------------------------------------- *
- * At rest a quiet fill, no outline; focused it lifts to the field color with a
- * 1px mark edge and a soft 3px halo.                                          */
+ * At rest a quiet fill, no outline; focused form fields step up to fill-2 with
+ * a 0.5px achromatic neutral hairline (--line-strong), while standalone search
+ * boxes ([type=search] or role=searchbox) keep the quiet borderless fill alone. */
 @utility surface-input {
   background-color: var(--fill-1);
   border: 1px solid transparent;
-  &:focus-visible {
+  &:is(:focus-visible, :has(input:focus-visible, textarea:focus-visible)) {
     outline: none;
-    background-color: var(--field);
-    box-shadow:
-      inset 0 0 0 1px var(--mark),
-      0 0 0 3px var(--fill-1);
+    background-color: var(--fill-2);
+    box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  }
+  &:is(
+      [type='search'],
+      [role='searchbox'],
+      :has([type='search']:focus-visible, [role='searchbox']:focus-visible)
+    ):is(:focus-visible, :focus-within) {
+    box-shadow: none;
   }
 }
-/* Forced colours drop that ring with the box-shadow; the outline the utility removed comes back
- * in the system's selection colour, where the global focus ring sits. */
+/* Forced colours drop background fills; restore a system Highlight outline on focus. */
 @media (forced-colors: active) {
-  .surface-input:focus-visible {
+  .surface-input:is(:focus-visible, :focus-within) {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

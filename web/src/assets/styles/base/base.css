@@ -45,9 +45,39 @@
     outline: 2px solid var(--mark);
     outline-offset: 2px;
   }
+  /* Text inputs and textareas signal focus via their surface fill and caret, without a purple ring. */
+  :where(
+    input:not(
+      [type='checkbox'],
+      [type='radio'],
+      [type='range'],
+      [type='button'],
+      [type='submit'],
+      [type='reset'],
+      [type='color']
+    ),
+    textarea
+  ):focus-visible {
+    outline: none;
+  }
   @media (forced-colors: active) {
     body {
       background: Canvas;
+    }
+    :where(
+      input:not(
+        [type='checkbox'],
+        [type='radio'],
+        [type='range'],
+        [type='button'],
+        [type='submit'],
+        [type='reset'],
+        [type='color']
+      ),
+      textarea
+    ):focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
     }
   }
   #app {

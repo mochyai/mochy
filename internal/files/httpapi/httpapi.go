@@ -94,9 +94,11 @@ func Register(mux *http.ServeMux, cfg Config) {
 	if d.space != nil {
 		mux.HandleFunc("GET /cloud-space/files", d.listFiles)
 		mux.HandleFunc("POST /cloud-space/files", d.uploadFile)
+		mux.HandleFunc("POST /cloud-space/resolve-paths", d.resolvePaths)
 		mux.HandleFunc("DELETE /cloud-space/files/{id}", d.deleteFile)
 		mux.HandleFunc("DELETE /cloud-space/entries/{id}", d.deleteFile)
 		mux.HandleFunc("POST /cloud-space/entries/{id}/move", d.moveEntry)
+		mux.HandleFunc("PUT /cloud-space/entries/{id}/content", d.updateEntryContent)
 		mux.HandleFunc("GET /cloud-space/entries/{id}/delete-impact", d.entryDeleteImpact)
 		mux.HandleFunc("GET /cloud-space/files/{id}/download-url", d.spaceDownloadURL)
 		mux.HandleFunc("GET /cloud-space/files/{id}/content", d.fileContent)

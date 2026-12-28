@@ -195,6 +195,7 @@ func (h *handler) newTree(w http.ResponseWriter, r *http.Request) {
 	out, err := h.admission.AdmitRun(r.Context(), p, app.AdmitRunInput{
 		Target: domain.NewTree(), Key: in.Key, Message: in.Message, Sent: in.Sent,
 		ClientID: in.ClientID, Agent: in.Agent, Mount: in.Mount, EnvPolicy: body.EnvPolicy, LockEnv: body.LockEnv,
+		ShareTargets: in.ShareTargets,
 	})
 	h.respondAdmit(w, r, p, in.Key, out, err)
 }
@@ -223,6 +224,7 @@ func (h *handler) fork(w http.ResponseWriter, r *http.Request) {
 	out, err := h.admission.AdmitRun(r.Context(), p, app.AdmitRunInput{
 		Target: target, Key: in.Key, Message: in.Message, Sent: in.Sent,
 		ClientID: in.ClientID, Agent: in.Agent, Mount: in.Mount,
+		ShareTargets: in.ShareTargets,
 	})
 	h.respondAdmit(w, r, p, in.Key, out, err)
 }
@@ -309,7 +311,7 @@ func (h *handler) buildSendInput(ctx context.Context, owner kernel.OwnerID, b *p
 	}
 	in := app.SendInput{Key: key, ClientID: b.ClientID, Mount: trimmedMachine(b.Mount)}
 	allowFiles := allowsFileParts(b.Agent, isNewTree)
-	if in.Sent, in.Message, err = h.inputMessage(ctx, owner, *b.Message, allowFiles); err != nil {
+	if in.Sent, in.Message, in.ShareTargets, err = h.inputMessage(ctx, owner, *b.Message, allowFiles); err != nil {
 		return app.SendInput{}, err
 	}
 	in.Agent, err = h.prepareAgent(ctx, owner, b.Agent)

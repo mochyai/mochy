@@ -5,11 +5,15 @@ import { notifyAccountReset } from '@/shared/lib/accountReset'
 import type { PreviewFile } from '../types'
 import {
   buildPreviewContentUrl,
+  envFileContentUrl,
   fetchCloudDownloadTarget,
+  fetchCloudEntryMeta,
   fetchPreviewBlob,
   fetchPreviewRange,
   invalidateCloudPreviewUrl,
   loadPdfPreview,
+  probeEnvFileSize,
+  saveCloudPreviewContent,
 } from './filePreviewApi'
 
 const cloudFile: PreviewFile = {
@@ -276,5 +280,99 @@ describe('filePreviewApi', () => {
 
     await fetchPreviewRange(cloudFile, 0, 4)
     expect(apiGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('fetches cloud entry metadata and saves edited content with CAS expected_token while invalidating cache', async () => {
+    const apiGet = vi.spyOn(chatApiClient, 'get').mockResolvedValueOnce({
+      data: {
+        url: 'https://storage.example.test/bucket/obj?sig=1',
+        expires_in: 300,
+        mode: 'direct',
+        size: 42,
+        content_type: 'text/markdown',
+        entry_token: 'tok-1',
+        version: 3,
+      },
+    } as never)
+    await expect(fetchCloudEntryMeta('opaque/id')).resolves.toEqual({
+      entryToken: 'tok-1',
+      version: 3,
+      size: 42,
+      contentType: 'text/markdown',
+    })
+
+    const apiPut = vi.spyOn(chatApiClient, 'put').mockResolvedValueOnce({
+      data: {
+        id: 'opaque/id',
+        entry_token: 'tok-2',
+        version: 4,
+        size: 11,
+        content_type: 'text/markdown',
+      },
+    } as never)
+    await expect(
+      saveCloudPreviewContent('opaque/id', 'updated txt', 'tok-1')
+    ).resolves.toMatchObject({
+      entry_token: 'tok-2',
+      version: 4,
+      size: 11,
+    })
+    expect(apiPut).toHaveBeenCalledWith(
+      '/api/cloud-space/entries/opaque%2Fid/content',
+      { content: 'updated txt', expected_token: 'tok-1' },
+      expect.any(Object)
+    )
+
+    // Cache was invalidated by saveCloudPreviewContent, so next meta read hits backend again.
+    apiGet.mockRejectedValueOnce(new Error('transient network error'))
+    await expect(fetchCloudEntryMeta('opaque/id')).resolves.toBeNull()
+    expect(apiGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('builds environment file URLs and probes environment file sizes across 206, 200, 416 empty, and errors', async () => {
+    expect(envFileContentUrl('env/1', '/workspace/a b.png')).toContain(
+      '/api/environments/env%2F1/files/content?path=%2Fworkspace%2Fa+b.png'
+    )
+
+    const apiGet = vi.spyOn(chatApiClient, 'get')
+    apiGet.mockResolvedValueOnce({
+      data: new ArrayBuffer(1),
+      headers: { 'content-range': 'bytes 0-0/1024' },
+    } as never)
+    await expect(probeEnvFileSize('e1', '/workspace/a.txt')).resolves.toEqual({
+      total: 1024,
+      empty: false,
+    })
+
+    apiGet.mockResolvedValueOnce({
+      data: new ArrayBuffer(4),
+      headers: { 'content-length': '256' },
+    } as never)
+    await expect(probeEnvFileSize('e1', '/workspace/b.txt')).resolves.toEqual({
+      total: 256,
+      empty: false,
+    })
+
+    apiGet.mockRejectedValueOnce(
+      new AxiosError('Range Not Satisfiable', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 416,
+        data: new TextEncoder().encode(JSON.stringify({ error: 'range_not_satisfiable' })).buffer,
+      } as AxiosResponse)
+    )
+    await expect(probeEnvFileSize('e1', '/workspace/empty.txt')).resolves.toEqual({
+      total: 0,
+      empty: true,
+    })
+
+    apiGet.mockRejectedValueOnce(
+      new AxiosError('Not Implemented', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 501,
+        data: new TextEncoder().encode(JSON.stringify({ error: 'file_browser_unavailable' }))
+          .buffer,
+      } as AxiosResponse)
+    )
+    await expect(probeEnvFileSize('e1', '/workspace/no.txt')).rejects.toMatchObject({
+      status: 501,
+    })
   })
 })

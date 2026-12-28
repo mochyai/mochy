@@ -115,6 +115,7 @@ const toNativeMessage = (msg: TurnInputMessage): NativeUserMessage => {
   const hasAttachments = msg.content.some(
     (part) =>
       (part.type === 's3_key' && !!part.s3Key) ||
+      (part.type === 'file_id' && !!part.fileId) ||
       (part.type === 'binary' && !!part.data) ||
       (part.type === 'file' && !!(part.s3Key || part.objectId || part.fileId || part.data)) ||
       !!quotedOf(part)
@@ -148,6 +149,8 @@ const toNativeMessage = (msg: TurnInputMessage): NativeUserMessage => {
       })
     } else if (part.type === 's3_key' && part.s3Key) {
       parts.push({ t: 'image', key: part.s3Key, ...mime, ...meta })
+    } else if (part.type === 'file_id' && part.fileId) {
+      parts.push({ t: 'image', ...mime, ...meta })
     } else if (part.type === 'binary' && part.data) {
       parts.push({ t: 'image', data: part.data, ...mime, ...meta })
     } else if (quoted) {
@@ -597,10 +600,11 @@ export const fetchBranchLeaf = async (id: string): Promise<string> =>
 export const fetchAttachmentContent = (branch: string, ref: string, signal: AbortSignal) =>
   requestWithPolicy(
     async (requestSignal) => {
-      const { data } = await chatApiClient.get<Blob>(
-        `/api/branches/${encodeURIComponent(branch)}/attachments/content?ref=${encodeURIComponent(ref)}`,
-        { signal: requestSignal, responseType: 'blob' }
-      )
+      const url = `/api/branches/${encodeURIComponent(branch)}/attachments/content?ref=${encodeURIComponent(ref)}`
+      const { data } = await chatApiClient.get<Blob>(url, {
+        signal: requestSignal,
+        responseType: 'blob',
+      })
       if (!data.size || !data.type.startsWith('image/')) throw new Error('Invalid image response')
       return data
     },

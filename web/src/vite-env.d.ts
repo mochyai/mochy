@@ -14,7 +14,7 @@ declare module '*.vue' {
   export default component
 }
 
-// markdown-it's own inline image rule, which its type package does not declare.
+// markdown-it's own inline image & link rules, which its type package does not declare.
 declare module 'markdown-it/lib/rules_inline/image.mjs' {
   import type { RuleInline } from 'markdown-it/lib/parser_inline.mjs'
   const image: RuleInline
@@ -25,4 +25,10 @@ declare module 'markdown-it/lib/rules_inline/image.mjs' {
 declare module 'virtual:dev-routes' {
   import type { RouteRecordRaw } from 'vue-router'
   export const devRoutes: RouteRecordRaw[]
+}
+
+declare module 'markdown-it/lib/rules_inline/link.mjs' {
+  import type { RuleInline } from 'markdown-it/lib/parser_inline.mjs'
+  const link: RuleInline
+  export default link
 }

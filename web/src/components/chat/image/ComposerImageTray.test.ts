@@ -139,7 +139,7 @@ describe('ComposerImageTray', () => {
     expect(w.emitted('retry')).toEqual([['b']])
   })
 
-  it('renders non-image attachments as file cards with filename and formatted size', () => {
+  it('renders non-image attachments as file cards with filename, formatted size, and quote badge', () => {
     const { w } = setup([
       {
         id: 'doc-1',
@@ -155,5 +155,43 @@ describe('ComposerImageTray', () => {
     expect(card.text()).toContain('quarterly.xlsx')
     expect(card.text()).toContain('3.0 KB')
     expect(w.find('[data-testid="composer-image-preview"]').exists()).toBe(false)
+    expect(w.find('[data-testid="composer-image-quote"]').exists()).toBe(true)
+  })
+
+  it('omits quote badge on direct File Space images while showing it on conversation-quoted images and all non-image files', () => {
+    const { w } = setup([
+      {
+        id: 'space-file',
+        kind: 'file',
+        fileId: 'f-1',
+        spacePath: 'Documents/spec.md',
+        name: 'spec.md',
+        mimeType: 'text/markdown',
+        data: '',
+        size: 1024,
+      },
+      quoted('q', 'attachment:/n1/0'),
+      {
+        id: 'space-img',
+        fileId: 'f-img',
+        spacePath: 'Pictures/arch.png',
+        name: 'arch.png',
+        mimeType: 'image/png',
+        data: '',
+        size: 5120,
+        previewUrl: '/api/cloud-space/files/f-img/content',
+      },
+      upload('local'),
+    ])
+    const items = tiles(w)
+    expect(items.map((tile) => tile.find('[data-testid="composer-image-quote"]').exists())).toEqual(
+      [true, true, false, false]
+    )
+    expect(items.map((tile) => tile.get('[data-testid="composer-image-order"]').text())).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+    ])
   })
 })

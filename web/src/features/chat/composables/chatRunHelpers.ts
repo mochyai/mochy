@@ -103,6 +103,9 @@ const attachmentPart = (attachment: ImageAttachment): TurnInputContentPart => {
   if (attachment.s3Key) {
     return { type: 's3_key', s3Key: attachment.s3Key, mimeType: attachment.mimeType, ...meta }
   }
+  if (attachment.fileId) {
+    return { type: 'file_id', fileId: attachment.fileId, mimeType: attachment.mimeType, ...meta }
+  }
   return { type: 'binary', mimeType: attachment.mimeType, data: attachment.data, ...meta }
 }
 

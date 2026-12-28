@@ -61,7 +61,16 @@ const props = withDefaults(
 const emit = defineEmits<{
   back: []
   navigate: [path: string]
-  quoteFile: [file: { id: string; name: string; path: string }]
+  quoteFile: [
+    file: {
+      id: string
+      fileId?: string
+      name: string
+      path: string
+      size?: number
+      contentType?: string
+    },
+  ]
 }>()
 
 const router = useRouter()
@@ -93,6 +102,7 @@ const pathCopied = ref(false)
 const handleCloseInspector = () => {
   previewOpen.value = false
   activeFileId.value = null
+  selection.value = null
   clearReferences()
 }
 
@@ -187,18 +197,26 @@ const openEntry = (entry: CloudFile) => {
   }
   const previewKind = normalizePreviewKind(entry.preview_kind, entry.name, entry.content_type)
   const key = cloudEntryKey(entry)
-  activeFileId.value = entry.id
-  previewOpen.value = true
-  void filePreview.open({
+  const previewPayload: PreviewFile = {
     source: 'cloud-space',
     id: key,
+    ...(entry.entry_token ? { entryToken: entry.entry_token } : {}),
+    ...(entry.version !== undefined ? { version: entry.version } : {}),
     name: entry.name,
     path: entry.path,
     size: entry.size,
     contentType: entry.content_type,
     previewKind,
     previewable: entry.previewable ?? previewKind !== 'unsupported',
-  })
+  }
+  activeFileId.value = entry.id
+  previewOpen.value = true
+  selection.value = {
+    directory: normalizedPath.value,
+    entryId: entry.id,
+    file: previewPayload,
+  }
+  void filePreview.open(previewPayload)
   void getReferences(key)
 }
 
@@ -225,9 +243,23 @@ const copyPath = async (value: string) => {
   }
 }
 
-const handleQuote = (entry: { id: string; name: string; path: string }) => {
+const handleQuote = (entry: {
+  id: string
+  file_id?: string
+  name: string
+  path: string
+  size?: number
+  content_type?: string
+}) => {
   menuEntryId.value = null
-  emit('quoteFile', { id: entry.id, name: entry.name, path: formatSpaceUri(entry.path) })
+  emit('quoteFile', {
+    id: entry.id,
+    fileId: entry.file_id || entry.id,
+    name: entry.name,
+    path: normalizeSpacePath(entry.path),
+    size: entry.size,
+    contentType: entry.content_type,
+  })
 }
 
 const runUpload = async (items: ReturnType<typeof itemsFromFileList>) => {
@@ -256,17 +288,42 @@ const closeRowMenu = () => {
   menuEntryId.value = null
 }
 
-onMounted(() => {
-  document.addEventListener('click', closeRowMenu)
-  const saved = selection.value
-  if (saved && saved.directory === normalizedPath.value) {
-    activeFileId.value = saved.entryId
-    previewOpen.value = true
-    void filePreview.open(saved.file)
-    void getReferences(saved.file.id)
+let unmounting = false
+
+const applySelection = (saved: typeof selection.value) => {
+  if (!saved || saved.directory !== normalizedPath.value) return
+  if (activeFileId.value === saved.entryId && previewOpen.value) return
+  activeFileId.value = saved.entryId
+  previewOpen.value = true
+  void filePreview.open(saved.file)
+  void getReferences(saved.file.id)
+}
+
+watch([selection, normalizedPath], ([saved]) => {
+  applySelection(saved)
+})
+
+watch(currentFile, (file) => {
+  if (unmounting) return
+  if (!file) {
+    if (previewOpen.value) handleCloseInspector()
+    return
+  }
+  if (previewOpen.value && activeFileId.value && selection.value?.entryId === activeFileId.value) {
+    const clean = normalizeSpacePath(file.path)
+    const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : ''
+    if (selection.value.file !== file || selection.value.directory !== dir) {
+      selection.value = { directory: dir, entryId: activeFileId.value, file }
+    }
   }
 })
+
+onMounted(() => {
+  document.addEventListener('click', closeRowMenu)
+  applySelection(selection.value)
+})
 onBeforeUnmount(() => {
+  unmounting = true
   selection.value =
     previewOpen.value && activeFileId.value && currentFile.value
       ? { directory: normalizedPath.value, entryId: activeFileId.value, file: currentFile.value }
@@ -463,6 +520,7 @@ onBeforeUnmount(() => {
       @closed="handleInspectorClosed"
       @grow="grow"
       @shrink="shrink"
+      @saved="handleUploadComplete"
     >
       <template #extra-actions>
         <button

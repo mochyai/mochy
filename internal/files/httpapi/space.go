@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -24,6 +25,8 @@ type fileOut struct {
 	SessionTitle   string             `json:"session_title,omitempty"`
 	ID             string             `json:"id"`
 	FileID         string             `json:"file_id,omitempty"`
+	EntryToken     string             `json:"entry_token,omitempty"`
+	Version        int64              `json:"version,omitempty"`
 	Name           string             `json:"name"`
 	Path           string             `json:"path"`
 	IsDir          bool               `json:"is_dir"`
@@ -57,6 +60,8 @@ func entryOut(owner kernel.OwnerID, e domain.EntryView) fileOut {
 	return fileOut{
 		ID:          encodeID(keyOf(owner, e.Path.String())),
 		FileID:      string(e.FileID),
+		EntryToken:  string(e.Token),
+		Version:     e.Version,
 		Name:        e.Path.Base(),
 		Path:        e.Path.String(),
 		Size:        e.Size,
@@ -151,8 +156,10 @@ func (d *deps) labelUploads(r *http.Request, owner kernel.OwnerID, dirs []domain
 	return err
 }
 
-// uploadFile stores a multipart upload in the caller's cloud space,
-// overwriting any existing entry at the cleaned path.
+// uploadFile stores a multipart upload in the caller's cloud space. By default
+// it overwrites any existing entry at the cleaned path; when form field
+// conflict=rename is given, it atomically picks a non-colliding filename under
+// the owner namespace lock.
 func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(w, r)
 	if !ok {
@@ -163,18 +170,44 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	rel := f.name
-	if dir := domain.CleanDir(f.dir); dir != "" {
-		rel = dir + "/" + f.name
-	}
-	target, err := domain.ParsePath(rel)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
+	conflict := strings.TrimSpace(r.FormValue("conflict"))
+	if conflict != "" && conflict != "rename" {
+		writeError(w, http.StatusBadRequest, codeInvalidInput, "invalid conflict mode")
 		return
 	}
-	ev, err := d.space.PutStream(r.Context(), p.Owner, target, f.body, f.mediaType, nil)
+	var (
+		ev  domain.EntryView
+		err error
+	)
+	if conflict == "rename" {
+		dirPath, derr := domain.ParseDir(domain.CleanDir(f.dir))
+		if derr != nil {
+			writeError(w, http.StatusBadRequest, "invalid_path", derr.Error())
+			return
+		}
+		ev, err = d.space.PutStreamUnique(r.Context(), p.Owner, dirPath, f.name, f.body, f.mediaType, nil)
+	} else {
+		rel := f.name
+		if dir := domain.CleanDir(f.dir); dir != "" {
+			rel = dir + "/" + f.name
+		}
+		target, perr := domain.ParsePath(rel)
+		if perr != nil {
+			writeError(w, http.StatusBadRequest, "invalid_path", perr.Error())
+			return
+		}
+		ev, err = d.space.PutStream(r.Context(), p.Owner, target, f.body, f.mediaType, nil)
+	}
 	if errors.Is(err, domain.ErrTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, fmt.Sprintf("file too large: max %d bytes", d.maxSize))
+		return
+	}
+	if errors.Is(err, domain.ErrProtectedPrefix) {
+		writeError(w, http.StatusForbidden, "protected_prefix", err.Error())
+		return
+	}
+	if errors.Is(err, domain.ErrInvalidPath) {
+		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
 		return
 	}
 	if err != nil {
@@ -182,12 +215,16 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, codeUploadFailed, "failed to upload file")
 		return
 	}
-	pv := domain.SniffStoredPreview(f.name, f.mediaType, f.sniff)
+	finalRel := ev.Path.String()
+	finalName := ev.Path.Base()
+	pv := domain.SniffStoredPreview(finalName, f.mediaType, f.sniff)
 	writeJSON(w, http.StatusCreated, fileOut{
-		ID:          encodeID(keyOf(p.Owner, rel)),
+		ID:          encodeID(keyOf(p.Owner, finalRel)),
 		FileID:      string(ev.FileID),
-		Name:        f.name,
-		Path:        rel,
+		EntryToken:  string(ev.Token),
+		Version:     ev.Version,
+		Name:        finalName,
+		Path:        finalRel,
 		Size:        f.size,
 		ContentType: pv.ContentType,
 		CreatedAt:   d.clock.Now().Format(time.RFC3339),
@@ -278,6 +315,8 @@ func (d *deps) spaceDownloadURL(w http.ResponseWriter, r *http.Request) {
 		"url":          s.URL,
 		"expires_in":   d.expiresIn(s),
 		"mode":         transferMode(d.space.PublicURLReachable(), s.URL),
+		"entry_token":  string(ev.Token),
+		"version":      ev.Version,
 		"size":         ev.Size,
 		"content_type": ct,
 	})
@@ -351,6 +390,9 @@ func (d *deps) fileContent(w http.ResponseWriter, r *http.Request) {
 		disposition = "attachment"
 	}
 	h := w.Header()
+	if v.Token != "" {
+		h.Set("X-Entry-Token", string(v.Token))
+	}
 	if rg.Length == 0 {
 		setContentHeaders(h, contentType, disposition, fp.Base(), 0)
 		w.WriteHeader(rg.Status)

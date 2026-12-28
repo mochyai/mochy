@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Presigned is a pending attachment and the signed PUT that fills it.
@@ -111,6 +113,193 @@ func (k *Keys) Allowed(ctx context.Context, owner kernel.OwnerID, key string) (b
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// readReadableFileEntry loads owner's readable space entry and live object for id.
+func (k *Keys) readReadableFileEntry(st Store, owner kernel.OwnerID, id domain.FileID) (domain.EntryView, domain.Object, Version, error) {
+	e, err := st.EntryByFileID(owner, id)
+	if err != nil {
+		return domain.EntryView{}, domain.Object{}, 0, err
+	}
+	if err := e.Readable(userOf(owner), k.cfg.grants); err != nil {
+		return domain.EntryView{}, domain.Object{}, 0, err
+	}
+	o, ver, err := st.Object(owner, e.Object())
+	if err != nil {
+		return domain.EntryView{}, domain.Object{}, 0, err
+	}
+	if !o.Live() {
+		return domain.EntryView{}, domain.Object{}, 0, domain.ErrObjectDeleted
+	}
+	return e.View(), o, ver, nil
+}
+
+// LookupFileID resolves an owner's logical file ID to its live space entry and
+// underlying immutable blob key in a pure read snapshot with zero write side
+// effects. Call ShareFileIDs after admission succeeds to authorize unshared
+// UseEntry objects for KeyAccess.
+func (k *Keys) LookupFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID) (domain.EntryView, string, error) {
+	if !domain.IsFileID(string(id)) {
+		return domain.EntryView{}, "", domain.ErrNotFound
+	}
+	txr := txRepos{k.tx, k.bind}
+	var (
+		outView domain.EntryView
+		outKey  string
+	)
+	err := txr.read(ctx, func(st Store) error {
+		outView, outKey = domain.EntryView{}, ""
+		view, o, _, err := k.readReadableFileEntry(st, owner, id)
+		if err != nil {
+			return err
+		}
+		outView = view
+		outKey = o.Key()
+		return nil
+	})
+	if err != nil {
+		return domain.EntryView{}, "", err
+	}
+	return outView, outKey, nil
+}
+
+// FileShareTarget binds a logical file_id resolved in Phase 1 to the exact
+// ObjectID observed during lookup so Phase 3 rejects concurrent replacement.
+type FileShareTarget struct {
+	FileID   domain.FileID
+	ObjectID domain.ObjectID
+}
+
+// errShareTargetChanged marks an entry whose current ObjectID no longer matches
+// the Phase 1 lookup target; it wraps domain.ErrVersionConflict and must not be
+// retried as a CAS race.
+type errShareTargetChanged struct {
+	fileID domain.FileID
+}
+
+func (e errShareTargetChanged) Error() string {
+	return fmt.Sprintf("%v: file %s changed concurrently", domain.ErrVersionConflict, e.fileID)
+}
+
+func (e errShareTargetChanged) Unwrap() error { return domain.ErrVersionConflict }
+
+func dedupeShareTargets(targets []FileShareTarget) ([]FileShareTarget, error) {
+	uniq := make([]FileShareTarget, 0, len(targets))
+	seen := make(map[domain.FileID]domain.ObjectID, len(targets))
+	for _, t := range targets {
+		if !domain.IsFileID(string(t.FileID)) {
+			return nil, domain.ErrNotFound
+		}
+		if t.ObjectID == "" {
+			return nil, errShareTargetChanged{fileID: t.FileID}
+		}
+		if prev, ok := seen[t.FileID]; ok {
+			if prev != t.ObjectID {
+				return nil, errShareTargetChanged{fileID: t.FileID}
+			}
+			continue
+		}
+		seen[t.FileID] = t.ObjectID
+		uniq = append(uniq, t)
+	}
+	return uniq, nil
+}
+
+// VerifyFileIDTarget verifies in a pure read snapshot (zero writes) that
+// target still resolves to owner's readable live entry at target.ObjectID.
+func (k *Keys) VerifyFileIDTarget(ctx context.Context, owner kernel.OwnerID, target FileShareTarget) error {
+	if !domain.IsFileID(string(target.FileID)) {
+		return domain.ErrNotFound
+	}
+	if target.ObjectID == "" {
+		return errShareTargetChanged{fileID: target.FileID}
+	}
+	txr := txRepos{k.tx, k.bind}
+	return txr.read(ctx, func(st Store) error {
+		_, o, _, err := k.readReadableFileEntry(st, owner, target.FileID)
+		if err != nil {
+			return err
+		}
+		if o.ID() != target.ObjectID {
+			return errShareTargetChanged{fileID: target.FileID}
+		}
+		return nil
+	})
+}
+
+// ProbeFileIDImage verifies target in a pure read snapshot and probes the
+// image stream header without requiring or creating an attachment share grant.
+func (k *Keys) ProbeFileIDImage(ctx context.Context, owner kernel.OwnerID, target FileShareTarget) (ImageProbe, error) {
+	if !domain.IsFileID(string(target.FileID)) {
+		return ImageProbe{}, domain.ErrNotFound
+	}
+	if target.ObjectID == "" {
+		return ImageProbe{}, errShareTargetChanged{fileID: target.FileID}
+	}
+	txr := txRepos{k.tx, k.bind}
+	var key string
+	if err := txr.read(ctx, func(st Store) error {
+		key = ""
+		_, o, _, err := k.readReadableFileEntry(st, owner, target.FileID)
+		if err != nil {
+			return err
+		}
+		if o.ID() != target.ObjectID {
+			return errShareTargetChanged{fileID: target.FileID}
+		}
+		key = o.Key()
+		return nil
+	}); err != nil {
+		return ImageProbe{}, err
+	}
+	rc, _, err := openInfo(ctx, k.blobs, key, 0, blob.Whole.Length, k.cfg.policy.ReadDeadline)
+	if err != nil {
+		return ImageProbe{}, forbidden(err)
+	}
+	defer rc.Close()
+	return ProbeImageStream(rc)
+}
+
+// ShareFileIDs verifies that each target (FileID, ObjectID) still resolves to
+// owner's readable live entry pointing at that exact ObjectID and authorizes
+// any unshared UseEntry objects for KeyAccess inside the caller's transaction
+// so admission and sharing commit or roll back atomically.
+func (k *Keys) ShareFileIDs(ctx context.Context, tx store.Tx, owner kernel.OwnerID, targets []FileShareTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	if tx == nil {
+		return errors.New("files: ShareFileIDs requires a transaction")
+	}
+	uniq, err := dedupeShareTargets(targets)
+	if err != nil {
+		return err
+	}
+	st := k.bind.Bind(ctx, tx)
+	if err := st.LockOwnerNamespace(owner); err != nil {
+		return err
+	}
+	var writes []ObjectWrite
+	seenObj := make(map[domain.ObjectID]bool, len(uniq))
+	for _, t := range uniq {
+		_, o, ver, err := k.readReadableFileEntry(st, owner, t.FileID)
+		if err != nil {
+			return err
+		}
+		if o.ID() != t.ObjectID {
+			return errShareTargetChanged{fileID: t.FileID}
+		}
+		if seenObj[o.ID()] || o.AttachmentShared(o.Key()) {
+			continue
+		}
+		seenObj[o.ID()] = true
+		o.ShareAsAttachment()
+		writes = append(writes, ObjectWrite{Obj: o, Expected: ver})
+	}
+	if len(writes) == 0 {
+		return nil
+	}
+	return st.Apply(Changes{Objects: writes})
 }
 
 // Read reads the owner's attachment key whole, within MaxInlineBytes. Used for

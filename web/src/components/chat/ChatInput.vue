@@ -14,11 +14,16 @@ import { useFlowEnterMotion } from './useFlowEnterMotion'
 import { springDriver, writeLengths, type SpringDriver } from '@/shared/motion/springAnimate'
 import ComposerImageTray from './image/ComposerImageTray.vue'
 import {
+  MAX_FILE_ATTACHMENTS,
+  buildPickedAttachment,
   revokePreviewUrl,
   toImageAttachment,
   toSelectedImage,
   useComposerAttachments,
+  type SpacePickedAttachment,
 } from './image/useComposerAttachments'
+import { hasSpaceOrFileDrag, readSpaceFileDrag } from '@/shared/lib/spaceFileDrag'
+import { formatMarkdownQuote, mergeQuotedMarkdown } from './messageMenu/formatMarkdownQuote'
 import type { ImageAttachment } from '@/features/chat/types'
 
 const props = defineProps<{
@@ -129,17 +134,21 @@ const handleTouchEnd = (event: TouchEvent) => {
 }
 
 const imageInputRef = ref<HTMLInputElement | null>(null)
+const photoOnlyInputRef = ref<HTMLInputElement | null>(null)
 const {
   selectedImages,
   selectionError,
+  effectiveMaxImages,
   unsupportedFileError,
   imageLimitError,
   imageError,
   canUploadImages,
+  canAddAnyAttachment,
   abortUploads,
   uploadImage,
   uploadUrlImages,
   addImageFiles,
+  addSpaceAttachments,
   addReferenceImage,
   moveImage,
   removeImage,
@@ -268,9 +277,21 @@ const settleImagePicker = () => {
 }
 
 const openImagePicker = () => {
-  if (!canUploadImages() || !imageInputRef.value) return
+  if (!canAddAnyAttachment() || !imageInputRef.value) return
   releaseViewport = holdVisualViewport()
   imageInputRef.value.click()
+}
+
+const openPhotoOnlyPicker = () => {
+  if (!canUploadImages()) {
+    if (effectiveMaxImages.value > 0) {
+      selectionError.value = `最多添加 ${effectiveMaxImages.value} 张图片`
+    }
+    return
+  }
+  if (!photoOnlyInputRef.value) return
+  releaseViewport = holdVisualViewport()
+  photoOnlyInputRef.value.click()
 }
 
 onBeforeUnmount(() => {
@@ -299,9 +320,9 @@ const handlePaste = (event: ClipboardEvent) => {
 
 const handleDragOver = (event: DragEvent) => {
   if (props.enableDropZone === false) return
-  if (!event.dataTransfer?.types.includes('Files')) return
+  if (!hasSpaceOrFileDrag(event)) return
   event.preventDefault()
-  if (!canUploadImages()) {
+  if (!canAddAnyAttachment()) {
     isDragOver.value = false
     return
   }
@@ -320,9 +341,22 @@ const handleDragLeave = (event: DragEvent) => {
 
 const handleDrop = async (event: DragEvent) => {
   if (props.enableDropZone === false) return
-  if (!event.dataTransfer?.types.includes('Files')) return
+  if (!hasSpaceOrFileDrag(event)) return
   event.preventDefault()
   isDragOver.value = false
+  const parsed = readSpaceFileDrag(event)
+  if (parsed) {
+    addSpaceAttachments([
+      buildPickedAttachment({
+        fileId: parsed.fileId,
+        name: parsed.name,
+        contentType: parsed.contentType,
+        size: parsed.size,
+        spacePath: parsed.path,
+      }),
+    ])
+    return
+  }
   const files = Array.from(event.dataTransfer?.files || [])
   await addImageFiles(files)
 }
@@ -331,17 +365,20 @@ const handleSend = () => {
   if (!canSend.value) return
   emit('send', {
     text: input.value,
-    // A stored or quoted image keeps its preview as the display URL (it has no bytes);
+    // A stored, quoted, or space-referenced image keeps its preview as the display URL (it has no bytes);
     // a session reload uses the server's signed URL instead.
     attachments: selectedImages.value.map((image) =>
-      toImageAttachment(image, image.s3Key || image.quotedRef ? image.previewUrl : undefined)
+      toImageAttachment(
+        image,
+        image.s3Key || image.quotedRef || image.fileId ? image.previewUrl : undefined
+      )
     ),
   })
   input.value = ''
   selectionError.value = ''
   // Only revoke ObjectURLs for images NOT sent with s3Key (those need previewUrl for display)
   selectedImages.value.forEach((img) => {
-    if (!img.s3Key && !img.quotedRef) revokePreviewUrl(img)
+    if (!img.s3Key && !img.quotedRef && !img.fileId) revokePreviewUrl(img)
   })
   selectedImages.value = []
   if (props.composerKey) {
@@ -443,8 +480,11 @@ function setText(text: string, attachments?: ImageAttachment[]) {
 let restoredImageSeq = 0
 function restoreQueuedInput() {
   if (!props.composerKey) return
-  const room = Math.max(MAX_IMAGE_COUNT - selectedImages.value.length, 0)
-  const restores = chatStore.takeComposerRestores(props.composerKey, room)
+  const currentImages = selectedImages.value.filter((item) => item.kind !== 'file').length
+  const currentFiles = selectedImages.value.length - currentImages
+  const imageRoom = Math.max(MAX_IMAGE_COUNT - currentImages, 0)
+  const fileRoom = props.allowAnyFile ? Math.max(MAX_FILE_ATTACHMENTS - currentFiles, 0) : 0
+  const restores = chatStore.takeComposerRestores(props.composerKey, imageRoom, fileRoom)
   if (!restores.length) return
   const texts = restores.map((item) => item.text.trim()).filter(Boolean)
   if (input.value.trim()) texts.push(input.value)
@@ -532,11 +572,34 @@ watch(
   restoreQueuedInput
 )
 
+function insertQuote(rawText: string, options?: { code?: boolean }) {
+  const block = formatMarkdownQuote(rawText, options)
+  if (!block) return
+  const textarea = textareaRef.value
+  const currentCaret = textarea ? textarea.selectionEnd : input.value.length
+  const merged = mergeQuotedMarkdown(input.value, block, currentCaret)
+  input.value = merged.value
+  saveDraft()
+  textarea?.focus({ preventScroll: true })
+  textarea?.setSelectionRange(merged.caret, merged.caret)
+  void nextTick(() => {
+    adjustHeight()
+    if (textarea) {
+      textarea.setSelectionRange(merged.caret, merged.caret)
+      if (merged.caret >= input.value.length) textarea.scrollTop = textarea.scrollHeight
+    }
+  })
+}
+
 defineExpose({
   setText,
+  insertQuote,
   openImagePicker,
+  openPhotoOnlyPicker,
   addImageFiles,
+  addSpaceAttachments: (items: SpacePickedAttachment[]) => addSpaceAttachments(items),
   addReferenceImage,
+  selectedImages,
   focus: () => {
     const textarea = textareaRef.value
     textarea?.focus({ preventScroll: true })
@@ -560,6 +623,15 @@ defineExpose({
       ref="imageInputRef"
       type="file"
       :accept="allowAnyFile ? undefined : chatImages.CHAT_IMAGE_TYPES.join(',')"
+      multiple
+      class="hidden"
+      @change="handleImageSelect"
+      @cancel="settleImagePicker"
+    />
+    <input
+      ref="photoOnlyInputRef"
+      type="file"
+      :accept="chatImages.CHAT_IMAGE_TYPES.join(',')"
       multiple
       class="hidden"
       @change="handleImageSelect"
@@ -615,11 +687,11 @@ defineExpose({
       <button
         v-if="showUploadButton !== false"
         type="button"
-        :disabled="!canUploadImages()"
+        :disabled="!canAddAnyAttachment()"
         :class="
           cn(
             'p-2 rounded-full transition-all duration-200 flex items-center justify-center shrink-0',
-            !canUploadImages()
+            !canAddAnyAttachment()
               ? 'bg-transparent text-ink-2 cursor-not-allowed opacity-50'
               : 'bg-fill-1 text-ink-2 hover:bg-fill-2'
           )
@@ -768,17 +840,6 @@ defineExpose({
   border-radius: 6px;
   background: transparent;
   outline: none;
-}
-/* The whole composer owns focus, rather than a second ring around its textarea.
-   The mark takes the edge, so the lit rim steps aside while focused. */
-.chat-input-integrated:has(textarea:focus-visible) {
-  box-shadow:
-    inset 0 0 0 1px var(--mark),
-    0 0 0 3px var(--fill-1),
-    var(--elev-1);
-}
-.chat-input-integrated:has(textarea:focus-visible)::after {
-  opacity: 0;
 }
 .chat-input-toolbar {
   display: flex;

@@ -36,6 +36,7 @@ const emit = defineEmits<{
   closeFile: []
   closeToolSource: []
   closeTerminal: []
+  fileSaved: []
   openInDestination: [
     target: { source: 'cloud-space' | 'container'; path: string; containerId?: string },
   ]
@@ -121,6 +122,7 @@ const mobileStyle = computed(() => {
         hosted
         :closing="closing"
         @close="emit('closeFile')"
+        @saved="emit('fileSaved')"
         @open-in="emit('openInDestination', $event)"
       />
       <ToolSourcePane
@@ -184,6 +186,7 @@ const mobileStyle = computed(() => {
         hosted
         :closing="closing"
         @close="emit('closeFile')"
+        @saved="emit('fileSaved')"
         @open-in="emit('openInDestination', $event)"
       />
       <ToolSourcePane

@@ -1,7 +1,46 @@
-import { ref } from 'vue'
+import { ref, type Component } from 'vue'
+import { BookOpenText, Code2, Download, FileText, Folder, Image, Upload, Zap } from '@/shared/icons'
 import type { CloudFile } from '@/features/cloud-space'
+import { formatSpaceUri as escapeSpaceUri } from '@/shared/uri/resourceUri'
 
 export const HOME_FOLDER_ORDER = ['Documents', 'Pictures', 'Projects', 'Downloads', 'Uploads']
+
+const SPACE_FOLDER_ICONS: Record<string, Component> = {
+  Documents: FileText,
+  Pictures: Image,
+  Projects: Code2,
+  Downloads: Download,
+  Uploads: Upload,
+  memories: BookOpenText,
+  skills: Zap,
+}
+
+export const spaceFolderIcon = (name: string): Component => SPACE_FOLDER_ICONS[name] ?? Folder
+
+export interface UploadFolderTreeActivity {
+  readonly unchanged?: boolean
+  readonly deleted?: boolean
+  readonly version: number
+  readonly branches: readonly { readonly primary?: boolean; readonly title?: string }[]
+}
+
+/**
+ * Resolves the live title for a server-bound conversation upload folder (`session_tree`).
+ * Returns `''` when the entry is not a bound conversation folder, has been deleted, or has no title.
+ */
+export const resolveUploadFolderTitle = (
+  entry: Pick<CloudFile, 'is_dir' | 'session_tree' | 'session_title' | 'session_version'>,
+  treeActivities: Readonly<Record<string, UploadFolderTreeActivity | undefined>>
+): string => {
+  if (!entry.session_tree || !entry.is_dir) return ''
+  const tree = treeActivities[entry.session_tree]
+  if (!tree || tree.unchanged || tree.version < (entry.session_version ?? 0)) {
+    return entry.session_title || ''
+  }
+  if (tree.deleted) return ''
+  const branch = tree.branches.find((b) => b.primary) ?? tree.branches[0]
+  return branch?.title || ''
+}
 
 /** Shared hidden-files toggle (Finder Cmd+Shift+. mental model) across master tree & detail view. */
 export const fileSpaceShowHidden = ref(false)
@@ -27,10 +66,8 @@ export const splitSpacePath = (raw?: string | null): string[] => {
   return norm ? norm.split('/').filter(Boolean) : []
 }
 
-export const formatSpaceUri = (raw?: string | null): string => {
-  const norm = normalizeSpacePath(raw)
-  return norm ? `space:/${norm}` : 'space:/'
-}
+export const formatSpaceUri = (raw?: string | null): string =>
+  escapeSpaceUri(normalizeSpacePath(raw))
 
 export const isHiddenSegment = (name: string): boolean => name.startsWith('.')
 

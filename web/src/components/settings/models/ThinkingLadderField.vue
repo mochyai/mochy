@@ -494,8 +494,9 @@ defineExpose({ valid: () => !ladderProblem(words.value) })
 .ladder-name-input {
   width: min(100%, 16ch);
   text-align: center;
-  background: var(--field);
-  box-shadow: inset 0 0 0 1px var(--mark);
+  background: var(--fill-2);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
+  border-radius: var(--radius-sm);
   outline: none;
 }
 .ladder-name-input[aria-invalid='true'] {

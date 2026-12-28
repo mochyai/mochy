@@ -21,6 +21,7 @@ import (
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
+	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
@@ -43,41 +44,43 @@ const smallBody = 16 << 10
 
 // UseCases holds the concrete use cases registered by Register.
 type UseCases struct {
-	Admission    *app.Admission
-	SendNow      *app.SendNow
-	Queries      *app.Queries
-	Stop         *app.StopByKey
-	Delete       app.DeleteBranch
-	Files        *filesapp.Keys
-	Router       *modelapp.Router
-	Models       *modelapp.Catalog
-	Tools        *toolsapp.Catalog
-	SetDelivery  *inboxapp.SetDelivery
-	Turns        *inboxapp.ListTurns
-	Exec         *execapp.Service
-	Conversation *convapp.Service
-	Configs      *app.Configs
-	Branches     *actapp.BranchAccess
-	Log          *slog.Logger
+	Admission         *app.Admission
+	SendNow           *app.SendNow
+	Queries           *app.Queries
+	Stop              *app.StopByKey
+	Delete            app.DeleteBranch
+	Files             *filesapp.Keys
+	DisableCloudSpace bool
+	Router            *modelapp.Router
+	Models            *modelapp.Catalog
+	Tools             *toolsapp.Catalog
+	SetDelivery       *inboxapp.SetDelivery
+	Turns             *inboxapp.ListTurns
+	Exec              *execapp.Service
+	Conversation      *convapp.Service
+	Configs           *app.Configs
+	Branches          *actapp.BranchAccess
+	Log               *slog.Logger
 }
 
 type handler struct {
-	admission   *app.Admission
-	sendNow     *app.SendNow
-	queries     *app.Queries
-	stop        *app.StopByKey
-	del         app.DeleteBranch
-	files       *filesapp.Keys
-	router      *modelapp.Router
-	models      *modelapp.Catalog
-	tools       *toolsapp.Catalog
-	setDelivery *inboxapp.SetDelivery
-	turns       *inboxapp.ListTurns
-	exec        *execapp.Service
-	conv        *convapp.Service
-	configs     *app.Configs
-	branches    *actapp.BranchAccess
-	log         *slog.Logger
+	admission         *app.Admission
+	sendNow           *app.SendNow
+	queries           *app.Queries
+	stop              *app.StopByKey
+	del               app.DeleteBranch
+	files             *filesapp.Keys
+	disableCloudSpace bool
+	router            *modelapp.Router
+	models            *modelapp.Catalog
+	tools             *toolsapp.Catalog
+	setDelivery       *inboxapp.SetDelivery
+	turns             *inboxapp.ListTurns
+	exec              *execapp.Service
+	conv              *convapp.Service
+	configs           *app.Configs
+	branches          *actapp.BranchAccess
+	log               *slog.Logger
 }
 
 // Register adds the run routes over u to mux. Every request must carry the
@@ -88,22 +91,23 @@ func Register(mux *http.ServeMux, u UseCases) {
 		log = slog.Default()
 	}
 	h := &handler{
-		admission:   u.Admission,
-		sendNow:     u.SendNow,
-		queries:     u.Queries,
-		stop:        u.Stop,
-		del:         u.Delete,
-		files:       u.Files,
-		router:      u.Router,
-		models:      u.Models,
-		tools:       u.Tools,
-		setDelivery: u.SetDelivery,
-		turns:       u.Turns,
-		exec:        u.Exec,
-		conv:        u.Conversation,
-		configs:     u.Configs,
-		branches:    u.Branches,
-		log:         log,
+		admission:         u.Admission,
+		sendNow:           u.SendNow,
+		queries:           u.Queries,
+		stop:              u.Stop,
+		del:               u.Delete,
+		files:             u.Files,
+		disableCloudSpace: u.DisableCloudSpace,
+		router:            u.Router,
+		models:            u.Models,
+		tools:             u.Tools,
+		setDelivery:       u.SetDelivery,
+		turns:             u.Turns,
+		exec:              u.Exec,
+		conv:              u.Conversation,
+		configs:           u.Configs,
+		branches:          u.Branches,
+		log:               log,
 	}
 	mux.HandleFunc("POST /branches/{id}/messages", h.send)
 	mux.HandleFunc("POST /branches/{id}/send-now", h.sendNowRoute)
@@ -251,7 +255,8 @@ func classifyError(err error) (status int, code, msg string) {
 	case errors.Is(err, inboxdomain.ErrNotPending), errors.Is(err, inboxdomain.ErrItemClaimed),
 		errors.Is(err, inboxdomain.ErrItemWithdrawn):
 		return http.StatusConflict, "inbox_not_pending", http.StatusText(http.StatusConflict)
-	case errors.Is(err, store.ErrVersionConflict), errors.Is(err, agentdomain.ErrConflict):
+	case errors.Is(err, store.ErrVersionConflict), errors.Is(err, agentdomain.ErrConflict),
+		errors.Is(err, filesdomain.ErrVersionConflict):
 		return http.StatusConflict, "conflict", http.StatusText(http.StatusConflict)
 	}
 	return http.StatusInternalServerError, "internal_error", http.StatusText(http.StatusInternalServerError)

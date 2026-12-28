@@ -34,10 +34,10 @@ func TestRunToolOrder(t *testing.T) {
 	matrix.Run(t, wire.Migrations(), func(t *testing.T, db store.DB) {
 		p, up := toolOrderRig(t, db, 11, memorydomain.Config{})
 		full := []string{"exec_command", "Environment",
-			"Read", "Edit", "Write", "Delete", "Glob", "Tree", "Grep", "update_plan", "Copy", "Move", "FileInfo", "FileDownloadLink",
+			"Read", "Edit", "Write", "Delete", "Glob", "Tree", "Grep", "update_plan", "Copy", "Move", "FileInfo",
 			"WebSearch", "WebFetch",
 			"activate_skill", "TaskStop", "write_stdin", "AskUserQuestion", "Monitor", "MonitorList", "MonitorOutput", "Preview", "SetSessionTitle"}
-		s3Only := []string{"Read", "Edit", "Write", "Delete", "Glob", "Tree", "Copy", "Move", "FileInfo", "FileDownloadLink",
+		s3Only := []string{"Read", "Edit", "Write", "Delete", "Glob", "Tree", "Copy", "Move", "FileInfo",
 			"TaskStop", "write_stdin", "AskUserQuestion", "MonitorList", "SetSessionTitle"}
 		everyAgent := []string{"Read", "TaskStop", "write_stdin", "AskUserQuestion", "MonitorList", "SetSessionTitle"}
 		pdf := []string{"pdf"}
@@ -56,7 +56,7 @@ func TestRunToolOrder(t *testing.T) {
 				[]string{"exec_command", "Environment", "Read", "TaskStop", "write_stdin", "AskUserQuestion",
 					"Monitor", "MonitorList", "MonitorOutput", "Preview", "SetSessionTitle"}},
 			{tool.Selection{Mode: "agent", Groups: []string{"fs", "todo"}},
-				[]string{"Read", "Edit", "Write", "Delete", "Glob", "Tree", "Grep", "update_plan", "Copy", "Move", "FileInfo", "FileDownloadLink",
+				[]string{"Read", "Edit", "Write", "Delete", "Glob", "Tree", "Grep", "update_plan", "Copy", "Move", "FileInfo",
 					"TaskStop", "write_stdin", "AskUserQuestion", "MonitorList", "SetSessionTitle"}},
 			{tool.Selection{Mode: "agent", Groups: []string{"image"}},
 				[]string{"Read", "generate_image", "TaskStop", "write_stdin", "AskUserQuestion", "MonitorList", "SetSessionTitle"}},
@@ -205,7 +205,7 @@ func TestToolSchemasAreClosed(t *testing.T) {
 
 // Desktop deployments disable cloud space: Copy and Move remain registered in
 // the fs group (for local/world and attachment transfers), while cloud-only
-// FileInfo and FileDownloadLink are omitted.
+// FileInfo is omitted.
 func TestDesktopDisableCloudSpaceToolOrder(t *testing.T) {
 	t.Parallel()
 	matrix.One(t, wire.Migrations(), func(t *testing.T, db store.DB) {

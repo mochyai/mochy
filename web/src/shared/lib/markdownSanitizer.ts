@@ -2,10 +2,11 @@ import createDOMPurify, { type Config } from 'dompurify'
 import JSON5 from 'json5'
 import type { Mermaid } from 'mermaid'
 import {
-  formatAttachmentUri,
-  mayHoldAttachmentUri,
-  parseAttachmentUri,
-} from '@/shared/uri/resourceUri'
+  classifyDeliverableIcon,
+  deliverableIconSvg,
+  type DeliverableIconKind,
+} from '@/shared/icons/markdownIcons'
+import { mayHoldDeliverableUri, parseDeliverableUri } from '@/shared/uri/deliverableUri'
 
 /**
  * md-editor renders model and user Markdown with raw HTML enabled and an identity
@@ -21,39 +22,106 @@ const CODE_TAB_ONCLICK =
 
 export interface SanitizeOptions {
   /**
-   * The address an image's attachment:/ reference shows from, by its canonical form;
+   * The address an image's attachment:/ or space:/ reference shows from, by its canonical form;
    * undefined while unknown, and the image keeps no source.
    */
   resolveAttachmentSrc?: (canonicalRef: string) => string | { objectUrl: string } | undefined
+  /**
+   * When true, inline `<a href="space:/...">` and `<a href="attachment:/...">` links are
+   * preserved as safe clickable deliverable buttons (`data-deliverable-ref`).
+   */
+  allowDeliverableLinks?: boolean
+  /**
+   * Optional resolver supplying the file-type icon kind, disambiguating native `title`,
+   * and unavailable state for an inline deliverable link (`space:/`, `attachment:/`, or env path).
+   */
+  resolveDeliverableLink?: (
+    canonicalRef: string,
+    label: string
+  ) =>
+    | {
+        icon?: DeliverableIconKind
+        title?: string
+        unavailable?: boolean
+        unavailableReason?: string
+      }
+    | undefined
 }
 
-// What a resolved attachment may show from: a link, the server's blob path, or inline bytes.
-const ATTACHMENT_SRC = /^(?:https?:\/\/|\/api\/blob\/|data:image\/)/i
-// The resolver of the sanitize call in progress (sanitizing is synchronous).
+// What a resolved attachment/space/env image may show from: an HTTP link, the server's
+// blob/space/environment content path, or inline bytes.
+const ATTACHMENT_SRC =
+  /^(?:https?:\/\/|\/api\/(?:blob\/|cloud-space\/files\/|environments\/[^/?#]+\/files\/content(?:\?|$))|data:image\/)/i
+// The resolver & options of the sanitize call in progress (sanitizing is synchronous).
 let resolveAttachmentSrc: SanitizeOptions['resolveAttachmentSrc']
+let allowDeliverableLinks = false
+let verifiedDeliverables: WeakMap<Element, string> | null = null
+let verifiedAttachments: WeakMap<Element, string> | null = null
+
+const SPOOFABLE_DELIVERABLE_ATTRS = new Set([
+  'data-deliverable-ref',
+  'data-deliverable-icon',
+  'data-deliverable-label',
+  'data-deliverable-unavailable',
+  'data-attachment-ref',
+])
 
 purify.addHook('uponSanitizeAttribute', (node, data) => {
+  if (SPOOFABLE_DELIVERABLE_ATTRS.has(data.attrName)) {
+    data.keepAttr = false
+    return
+  }
+  if (
+    data.attrName === 'class' &&
+    (data.attrValue.includes('deliverable-inline-link') ||
+      data.attrValue.includes('is-unavailable'))
+  ) {
+    const cleaned = data.attrValue
+      .split(/\s+/)
+      .filter((token) => token && token !== 'deliverable-inline-link' && token !== 'is-unavailable')
+      .join(' ')
+    if (cleaned) data.attrValue = cleaned
+    else data.keepAttr = false
+    return
+  }
   if (data.attrName === 'onclick' && node.nodeName === 'LABEL')
     data.forceKeepAttr = CODE_TAB_ONCLICK.test(data.attrValue)
-  // An attachment:/ image takes the address it resolves to before DOMPurify judges the
-  // source; an unresolved one is left to DOMPurify, which drops the unknown scheme.
+  if (data.attrName === 'href' && node.nodeName === 'A' && allowDeliverableLinks) {
+    const canonical = parseDeliverableUri(data.attrValue)?.canonical
+    if (canonical) {
+      data.attrValue = '#'
+      verifiedDeliverables?.set(node, canonical)
+    }
+    return
+  }
+  // An attachment:/, space:/, or environment file image takes the address it resolves to before
+  // DOMPurify judges the source; an unresolved one drops `src` so relative env paths never fire
+  // bogus app-origin requests.
   if (data.attrName !== 'src' || node.nodeName !== 'IMG' || !resolveAttachmentSrc) return
-  const ref = parseAttachmentUri(data.attrValue)
-  if (!ref) return
-  const canonical = formatAttachmentUri(ref)
+  const canonical = parseDeliverableUri(data.attrValue)?.canonical
+  if (!canonical) return
   const src = resolveAttachmentSrc(canonical)
-  if (!src) return
+  if (!src) {
+    data.keepAttr = false
+    return
+  }
   if (typeof src === 'string') {
-    if (!ATTACHMENT_SRC.test(src)) return
+    if (!ATTACHMENT_SRC.test(src)) {
+      data.keepAttr = false
+      return
+    }
     data.attrValue = src
   } else {
     // Only the resolver can supply a local object URL it created. Never admit
     // blob: from Markdown or the server's link fields into the general allowlist.
-    if (!src.objectUrl.startsWith('blob:')) return
+    if (!src.objectUrl.startsWith('blob:')) {
+      data.keepAttr = false
+      return
+    }
     node.setAttribute('src', src.objectUrl)
     data.forceKeepAttr = true
   }
-  node.setAttribute('data-attachment-ref', canonical)
+  verifiedAttachments?.set(node, canonical)
 })
 
 const CONFIG: Config & { RETURN_DOM: true } = {
@@ -119,18 +187,89 @@ function neutralizeCharts(root: HTMLElement) {
   }
 }
 
+const iconNodes = new Map<DeliverableIconKind, Element>()
+function cloneDeliverableIcon(kind: DeliverableIconKind, doc: Document): Node | null {
+  let cached = iconNodes.get(kind)
+  if (!cached) {
+    const parsed = new DOMParser().parseFromString(deliverableIconSvg(kind), 'text/html')
+    const svg = parsed.body.firstElementChild
+    if (!svg) return null
+    iconNodes.set(kind, svg)
+    cached = svg
+  }
+  return doc.importNode(cached, true)
+}
+
+function decorateDeliverableLinks(
+  root: HTMLElement,
+  verified: WeakMap<Element, string>,
+  resolve?: SanitizeOptions['resolveDeliverableLink']
+) {
+  const doc = root.ownerDocument
+  for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a')) {
+    const ref = verified.get(anchor)
+    if (!ref) continue
+    anchor.setAttribute('data-deliverable-ref', ref)
+    const existingClass = anchor.getAttribute('class') ?? ''
+    if (!existingClass.split(/\s+/).includes('deliverable-inline-link')) {
+      anchor.setAttribute('class', `${existingClass} deliverable-inline-link`.trim())
+    }
+    const label = (anchor.textContent ?? '').trim()
+    const parsed = parseDeliverableUri(ref)
+    const info = resolve?.(ref, label)
+    const fallbackName = parsed?.kind === 'space' || parsed?.kind === 'env' ? parsed.name : label
+    const iconKind = info?.icon ?? classifyDeliverableIcon(fallbackName)
+    const labelSpan = doc.createElement('span')
+    labelSpan.className = 'deliverable-inline-label'
+    labelSpan.setAttribute('data-deliverable-label', '')
+    while (anchor.firstChild) labelSpan.appendChild(anchor.firstChild)
+    const svg = cloneDeliverableIcon(iconKind, doc)
+    if (svg) anchor.appendChild(svg)
+    anchor.appendChild(labelSpan)
+    const fallbackTitle =
+      (parsed?.kind === 'space' || parsed?.kind === 'env') && parsed.path !== label
+        ? parsed.path
+        : ''
+    if (info?.unavailable) {
+      anchor.setAttribute('data-deliverable-unavailable', 'true')
+      anchor.setAttribute('aria-disabled', 'true')
+      const classes = anchor.getAttribute('class') ?? ''
+      if (!classes.split(/\s+/).includes('is-unavailable')) {
+        anchor.setAttribute('class', `${classes} is-unavailable`.trim())
+      }
+    }
+    const title = info ? (info.title ?? info.unavailableReason ?? '') : fallbackTitle
+    if (title && !anchor.hasAttribute('title')) anchor.setAttribute('title', title)
+  }
+}
+
 /** Sanitized body for callers that edit the DOM before serializing it once. */
 export function sanitizeMarkdownDom(html: string | Node, options?: SanitizeOptions): HTMLElement {
   resolveAttachmentSrc = options?.resolveAttachmentSrc
+  allowDeliverableLinks = Boolean(options?.allowDeliverableLinks)
+  const deliverables = new WeakMap<Element, string>()
+  const attachments = new WeakMap<Element, string>()
+  verifiedDeliverables = deliverables
+  verifiedAttachments = attachments
   let body: HTMLElement
   try {
     // RETURN_DOM hands back the parsed document's body.
     body = purify.sanitize(html, CONFIG) as HTMLElement
   } finally {
     resolveAttachmentSrc = undefined
+    allowDeliverableLinks = false
+    verifiedDeliverables = null
+    verifiedAttachments = null
+  }
+  for (const img of body.querySelectorAll<HTMLImageElement>('img')) {
+    const ref = attachments.get(img)
+    if (ref && img.hasAttribute('src')) img.setAttribute('data-attachment-ref', ref)
   }
   for (const style of body.querySelectorAll('style')) keepDiagramRules(style)
   neutralizeCharts(body)
+  if (options?.allowDeliverableLinks) {
+    decorateDeliverableLinks(body, deliverables, options.resolveDeliverableLink)
+  }
   return body
 }
 
@@ -182,8 +321,10 @@ export function createStreamingSanitizer(
     for (const block of blocks) {
       const key =
         block instanceof Element ? block.outerHTML : `${block.nodeType}:${block.textContent}`
-      // A block naming an attachment shows what it resolves to now, which may have changed.
-      const reusable = !options?.resolveAttachmentSrc || !mayHoldAttachmentUri(key)
+      // A block naming an attachment or space deliverable shows what it resolves to now, which may have changed.
+      const reusable =
+        (!options?.resolveAttachmentSrc && !options?.allowDeliverableLinks) ||
+        !mayHoldDeliverableUri(key)
       let clean = next.get(key) ?? (reusable ? cache.get(key) : undefined)
       if (!clean) {
         const body = sanitizeMarkdownDom(block, options)

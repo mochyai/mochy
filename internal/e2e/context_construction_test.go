@@ -396,8 +396,8 @@ func TestToolSetMonotonicAcrossModeAndPresetSwitches(t *testing.T) {
 				t.Fatalf("added tools did not append cleanly: base=%v more=%v", baseTools, moreTools)
 			}
 			tail := moreTools[len(baseTools):]
-			if !slices.Contains(tail, "FileDownloadLink") || !slices.Contains(tail, "FileInfo") {
-				t.Fatalf("appended tools %v missing s3 tools", tail)
+			if !slices.Contains(tail, "FileInfo") || slices.Contains(tail, "FileDownloadLink") {
+				t.Fatalf("appended tools %v want FileInfo without retired FileDownloadLink", tail)
 			}
 		})
 	}
@@ -559,7 +559,7 @@ func TestCompactionRebakeAndCrashRecovery(t *testing.T) {
 			}
 			oldTools := wireToolNames(t, reqs[0].Body)
 			newTools := wireToolNames(t, reqs[4].Body)
-			if !slices.Contains(oldTools, "WebSearch") || !slices.Contains(oldTools, "FileDownloadLink") {
+			if !slices.Contains(oldTools, "WebSearch") || !slices.Contains(oldTools, "FileInfo") {
 				t.Fatalf("old epoch tools %v missing web/s3 tools", oldTools)
 			}
 			for _, zombie := range []string{"WebSearch", "WebFetch", "FileDownloadLink", "FileInfo"} {

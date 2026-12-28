@@ -393,6 +393,7 @@ onBeforeUnmount(() => {
             <input
               v-model="searchQuery"
               type="text"
+              role="searchbox"
               placeholder="筛选文件…"
               aria-label="筛选文件"
               class="surface-input h-7 w-full rounded-md pl-7 pr-2 text-xs text-ink placeholder:text-ink-3"

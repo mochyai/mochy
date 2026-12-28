@@ -32,6 +32,7 @@ const place = ref<{ left: number; top: number } | null>(null)
 // One handle per bubble shown: moving to the next, this one fades out as that one fades in.
 const shown = ref(0)
 let leaveTimer: ReturnType<typeof setTimeout> | undefined
+let lastHoveredTarget: Element | null = null
 
 const show = (el: HTMLElement | null) => {
   clearTimeout(leaveTimer)
@@ -41,7 +42,10 @@ const show = (el: HTMLElement | null) => {
 }
 const leave = () => {
   clearTimeout(leaveTimer)
-  leaveTimer = setTimeout(() => (surface.value = null), LEAVE_GRACE_MS)
+  leaveTimer = setTimeout(() => {
+    surface.value = null
+    lastHoveredTarget = null
+  }, LEAVE_GRACE_MS)
 }
 
 // From the document: anything else pointed at, the list's gaps or outside it, lets the
@@ -55,8 +59,12 @@ useEventListener<PointerEvent>(
     if (handle.value?.contains(target)) return show(surface.value)
     const hit = props.enabled && props.root?.contains(target)
     const over = hit ? target.closest<HTMLElement>('[data-message-surface]') : null
-    if (over) show(over)
-    else if (surface.value) leave()
+    if (over) {
+      lastHoveredTarget = target
+      show(over)
+    } else if (surface.value) {
+      leave()
+    }
   }
 )
 
@@ -100,12 +108,16 @@ onBeforeUnmount(() => {
 
 function open() {
   const el = surface.value
-  const hit = el ? menuSurfaceAt(el) : null
+  const inlineLink = lastHoveredTarget?.closest('a[data-deliverable-ref]')
+  const target =
+    lastHoveredTarget && !inlineLink && el?.contains(lastHoveredTarget) ? lastHoveredTarget : el
+  const hit = target ? menuSurfaceAt(target) : null
   if (!hit || !handle.value) return
   const box = handle.value.getBoundingClientRect()
   // Below the handle, as a button's menu: it does not cover what opened it.
   const point = { x: box.left, y: box.bottom + GAP }
-  emit('open', menuRequest(hit, point, 'pointer', false, selectionWithin(hit.surface)?.text ?? ''))
+  const sel = selectionWithin(hit.surface)
+  emit('open', menuRequest(hit, point, 'pointer', false, sel?.text ?? '', sel?.code ?? false))
 }
 </script>
 

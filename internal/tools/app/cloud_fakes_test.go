@@ -664,14 +664,6 @@ func (s *memSpace) Delete(ctx context.Context, _ kernel.OwnerID, p filesdomain.P
 	return nil
 }
 
-func (s *memSpace) URL(_ context.Context, _ kernel.OwnerID, p filesdomain.Path) (filesapp.Signed, filesdomain.EntryView, error) {
-	v, err := s.Stat(context.Background(), owner, p)
-	if err != nil {
-		return filesapp.Signed{}, v, err
-	}
-	return filesapp.Signed{URL: "https://signed.url/" + p.String(), ExpiresAt: fixedNow.Add(time.Hour)}, v, nil
-}
-
 var fixedNow = time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 
 type fixedClock struct{}

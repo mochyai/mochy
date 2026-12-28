@@ -220,25 +220,6 @@
     "compat_version": 1
   },
   {
-    "hash": "c2347dfa9b57b6408c7ad4aa6c80f8d2617bedec336fd09a007189f1e737c7ab",
-    "name": "FileDownloadLink",
-    "desc": "Generate a temporary download URL for a file in space:/. Returns url and expires_in (lifetime in seconds).",
-    "params_json": {
-      "additionalProperties": false,
-      "properties": {
-        "path": {
-          "description": "Path of the file in space:/ (e.g. space:/docs/report.pdf).",
-          "type": "string"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "type": "object"
-    },
-    "compat_version": 1
-  },
-  {
     "hash": "4b10feef09ed95122044f3c42a1833454285490deef1003b903686508e4f5a31",
     "name": "FileInfo",
     "desc": "Get a file's size in bytes and content type, plus its ID and modification time when available. Use Tree or Glob for directories.",

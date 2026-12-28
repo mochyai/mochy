@@ -264,8 +264,8 @@ button.name:focus-visible {
 }
 .name-input {
   width: calc(100% + 6px);
-  background: var(--field);
-  box-shadow: inset 0 0 0 1px var(--mark);
+  background: var(--fill-2);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
   outline: none;
 }
 </style>

@@ -17,6 +17,8 @@ interface CloudDownloadUrlResponse {
   mode?: 'direct' | 'proxy' | (string & {})
   size?: number
   content_type?: string
+  entry_token?: string
+  version?: number
 }
 
 interface CloudPreviewUrlInfo {
@@ -25,6 +27,17 @@ interface CloudPreviewUrlInfo {
   mode: 'direct' | 'proxy'
   size?: number
   contentType?: string
+  entryToken?: string
+  version?: number
+}
+
+export interface CloudEntrySaveResponse {
+  id: string
+  entry_token?: string
+  version?: number
+  size: number
+  content_type: string
+  updated_at?: string
 }
 
 const CLOUD_URL_REFRESH_MARGIN_MS = 30_000
@@ -131,12 +144,58 @@ const resolveCloudPreviewUrl = async (
     mode: isDirect ? 'direct' : 'proxy',
     size: typeof data.size === 'number' ? data.size : undefined,
     contentType: typeof data.content_type === 'string' ? data.content_type : undefined,
+    entryToken: typeof data.entry_token === 'string' ? data.entry_token : undefined,
+    version: typeof data.version === 'number' ? data.version : undefined,
   }
 
   if (epoch === accountEpoch && info.expiresAt - CLOUD_URL_REFRESH_MARGIN_MS > Date.now()) {
     cloudPreviewUrlCache.set(fileId, info)
   }
   return info
+}
+
+export const fetchCloudEntryMeta = async (
+  fileId: string,
+  signal?: AbortSignal
+): Promise<{
+  entryToken?: string
+  version?: number
+  size?: number
+  contentType?: string
+} | null> => {
+  const info = await resolveCloudPreviewUrl(fileId, signal)
+  if (!info) return null
+  return {
+    entryToken: info.entryToken,
+    version: info.version,
+    size: info.size,
+    contentType: info.contentType,
+  }
+}
+
+export const saveCloudPreviewContent = async (
+  fileId: string,
+  content: string,
+  expectedToken: string,
+  signal?: AbortSignal
+): Promise<CloudEntrySaveResponse> => {
+  const result = await requestWithPolicy(
+    async (requestSignal) => {
+      const response = await chatApiClient.put<CloudEntrySaveResponse>(
+        `/api/cloud-space/entries/${encodeURIComponent(fileId)}/content`,
+        {
+          content,
+          expected_token: expectedToken,
+        },
+        { signal: requestSignal }
+      )
+      return response.data
+    },
+    { retryCount: 0, timeoutMs: 30000 },
+    signal
+  )
+  invalidateCloudPreviewUrl(fileId)
+  return result
 }
 
 export const fetchCloudDownloadTarget = async (
@@ -164,6 +223,58 @@ export const buildPreviewContentUrl = (file: PreviewFile): string => {
   }
   const query = params.toString()
   return query ? `${path}?${query}` : path
+}
+
+/** Canonical runtime URL for streaming an online environment file (used for confirmed-online images). */
+export const envFileContentUrl = (envId: string, absPath: string): string =>
+  buildPreviewContentUrl({
+    source: 'container',
+    id: `${envId}:${absPath}`,
+    containerId: envId,
+    name: absPath.split('/').pop() || 'file',
+    path: absPath,
+    size: -1,
+    contentType: 'application/octet-stream',
+    previewKind: 'unsupported',
+    previewable: false,
+  })
+
+/** Sends a 1-byte Range probe (with download=1) to verify environment file size before buffering. */
+export const probeEnvFileSize = async (
+  envId: string,
+  absPath: string,
+  signal?: AbortSignal
+): Promise<{ total: number; empty: boolean }> => {
+  const file: PreviewFile = {
+    source: 'container',
+    id: `${envId}:${absPath}`,
+    containerId: envId,
+    name: absPath.split('/').pop() || 'file',
+    path: absPath,
+    size: -1,
+    contentType: 'application/octet-stream',
+    previewKind: 'unsupported',
+    previewable: false,
+  }
+  try {
+    const response: AxiosResponse<ArrayBuffer> = await chatApiClient.get<ArrayBuffer>(
+      contentPath(file),
+      {
+        signal,
+        params: contentParams(file, true),
+        responseType: 'arraybuffer',
+        headers: { Range: 'bytes=0-0' },
+      }
+    )
+    const { total } = parseContentRange(response, 0)
+    return { total, empty: total === 0 }
+  } catch (error) {
+    const normalized = normalizeApiError(error)
+    if (normalized.status === 416 || normalized.code === 'range_not_satisfiable') {
+      return { total: 0, empty: true }
+    }
+    throw normalized
+  }
 }
 
 const parseContentRange = (
@@ -195,10 +306,14 @@ const toPreviewChunk = (
   file: PreviewFile,
   start: number,
   end: number,
-  knownTotal?: number
+  knownTotal?: number,
+  entryToken?: string
 ): PreviewChunk => {
   const rawBytes = new Uint8Array(response.data)
   const contentType = String(response.headers['content-type'] ?? file.contentType)
+  const headerToken = response.headers['x-entry-token']
+  const resolvedToken =
+    typeof headerToken === 'string' && headerToken.trim() ? headerToken.trim() : entryToken
   const hasContentRange = /^bytes\s+\d+-\d+\/\d+$/i.test(
     String(response.headers['content-range'] ?? '')
   )
@@ -213,6 +328,7 @@ const toPreviewChunk = (
       start: sliceStart,
       end: sliced.byteLength === 0 ? sliceStart - 1 : sliceStart + sliced.byteLength - 1,
       total,
+      ...(resolvedToken ? { entryToken: resolvedToken } : {}),
     }
   }
   const range = parseContentRange(response, start, knownTotal)
@@ -220,6 +336,7 @@ const toPreviewChunk = (
     bytes: rawBytes,
     contentType,
     ...range,
+    ...(resolvedToken ? { entryToken: resolvedToken } : {}),
   }
 }
 
@@ -283,7 +400,14 @@ export const fetchPreviewRange = async (
           { retryCount: 0, timeoutMs: 30000 },
           signal
         )
-        return toPreviewChunk(directResponse, file, start, end, cloudInfo.size ?? file.size)
+        return toPreviewChunk(
+          directResponse,
+          file,
+          start,
+          end,
+          cloudInfo.size ?? file.size,
+          cloudInfo.entryToken
+        )
       } catch (error) {
         if (isAbortFailure(error, signal)) throw normalizeApiError(error)
         invalidateCloudPreviewUrl(file.id)

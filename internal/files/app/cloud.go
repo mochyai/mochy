@@ -104,6 +104,21 @@ func (s *Space) PutExpected(ctx context.Context, owner kernel.OwnerID, p domain.
 	return s.write.Do(ctx, WriteRequest{Actor: userOf(owner), Path: p, Data: data, MediaType: mediaType, Expected: expected, Check: check})
 }
 
+// PutExpectedFile writes data to p only when p currently holds expected token
+// and (when expectedFileID is non-empty) that exact immutable FileID.
+func (s *Space) PutExpectedFile(ctx context.Context, owner kernel.OwnerID, p domain.Path, data []byte, mediaType string, expected domain.EntryToken, expectedFileID domain.FileID,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+	return s.write.Do(ctx, WriteRequest{
+		Actor:          userOf(owner),
+		Path:           p,
+		Data:           data,
+		MediaType:      mediaType,
+		Expected:       expected,
+		ExpectedFileID: expectedFileID,
+		Check:          check,
+	})
+}
+
 // Delete removes the entry at p whatever it holds; a missing entry is
 // domain.ErrNotFound. When non-nil, check runs inside the transaction that
 // removes the entry.

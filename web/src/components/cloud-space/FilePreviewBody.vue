@@ -1,8 +1,16 @@
 <script setup lang="ts">
 /* eslint-disable vue/no-v-html -- renderSafeMarkdown strips HTML, links, and images */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { AlertCircle, Download, FileQuestion, Loader2, RefreshCw } from '@/shared/icons'
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  Download,
+  FileQuestion,
+  Loader2,
+  RefreshCw,
+} from '@/shared/icons'
 import {
   renderSafeMarkdown,
   type useFilePreviewStore,
@@ -19,6 +27,10 @@ const props = withDefaults(
   }
 )
 
+const emit = defineEmits<{
+  save: []
+}>()
+
 const store = props.store
 const {
   currentFile,
@@ -32,12 +44,22 @@ const {
   wrapText,
   hasMore,
   isTruncated,
+  isEditing,
+  draftText,
+  isSaving,
+  saveError,
+  conflictDetected,
+  markdownEditTab,
 } = storeToRefs(store)
 
 const downloadError = ref('')
+const copiedDraft = ref(false)
+const copyDraftFailed = ref(false)
+let copyDraftTimer: ReturnType<typeof setTimeout> | undefined
 
 const lines = computed(() => text.value.split('\n'))
 const renderedMarkdown = computed(() => renderSafeMarkdown(text.value))
+const renderedDraftMarkdown = computed(() => renderSafeMarkdown(draftText.value))
 
 const formatSize = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`
@@ -53,12 +75,80 @@ const handleDownload = async () => {
     downloadError.value = error instanceof Error ? error.message : '下载失败'
   }
 }
+
+const handleCopyDraft = async () => {
+  copyDraftFailed.value = false
+  if (!navigator.clipboard?.writeText) {
+    copyDraftFailed.value = true
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(draftText.value)
+    copiedDraft.value = true
+    clearTimeout(copyDraftTimer)
+    copyDraftTimer = setTimeout(() => {
+      copiedDraft.value = false
+    }, 1800)
+  } catch {
+    copyDraftFailed.value = true
+  }
+}
+
+const handleEditorKeydown = (event: KeyboardEvent) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    emit('save')
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    store.cancelEdit()
+  }
+}
+
+onBeforeUnmount(() => clearTimeout(copyDraftTimer))
 </script>
 
 <template>
   <div v-if="currentFile" class="file-preview-body flex min-h-0 flex-1 flex-col">
     <p v-if="downloadError" class="bg-danger-soft px-4 py-2 text-xs text-danger-ink" role="alert">
       {{ downloadError }}
+    </p>
+
+    <div
+      v-if="conflictDetected"
+      data-testid="file-preview-conflict-banner"
+      class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-danger-soft px-4 py-2 text-xs text-danger-ink"
+      role="alert"
+    >
+      <span>{{ saveError }}</span>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <button type="button" class="ms-btn ms-btn-quiet ms-btn-sm" @click="handleCopyDraft">
+          <Check v-if="copiedDraft" class="h-3.5 w-3.5 text-ok-ink" aria-hidden="true" />
+          <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{{
+            copiedDraft ? '已复制' : copyDraftFailed ? '复制失败，请手动全选复制' : '复制我的修改'
+          }}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="file-preview-reload-conflict"
+          class="ms-btn ms-btn-primary ms-btn-sm"
+          @click="store.reload"
+        >
+          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>重新加载最新内容</span>
+        </button>
+      </div>
+    </div>
+
+    <p
+      v-else-if="saveError"
+      data-testid="file-preview-save-error"
+      class="bg-danger-soft px-4 py-2 text-xs text-danger-ink"
+      role="alert"
+    >
+      {{ saveError }}
     </p>
 
     <div
@@ -96,6 +186,27 @@ const handleDownload = async () => {
         <Download class="h-3.5 w-3.5" aria-hidden="true" />
         <span>下载文件</span>
       </button>
+    </div>
+
+    <div
+      v-else-if="
+        isEditing && currentFile.previewKind === 'markdown' && markdownEditTab === 'preview'
+      "
+      data-testid="file-preview-edit-markdown"
+      class="preview-markdown prose prose-sm dark:prose-invert max-w-none flex-1 overflow-auto px-5 py-4"
+      v-html="renderedDraftMarkdown"
+    />
+
+    <div v-else-if="isEditing" class="flex min-h-0 flex-1 flex-col p-3">
+      <textarea
+        v-model="draftText"
+        data-testid="file-preview-editor"
+        :disabled="isSaving"
+        aria-label="编辑文件内容"
+        spellcheck="false"
+        class="file-preview-editor min-h-0 flex-1 resize-none rounded-lg border border-edge bg-fill-1 p-3 font-mono text-code leading-5 text-ink focus:border-line focus:bg-fill-2 focus:outline-none disabled:opacity-60"
+        @keydown="handleEditorKeydown"
+      />
     </div>
 
     <div
@@ -144,7 +255,7 @@ const handleDownload = async () => {
     />
 
     <div
-      v-if="hasMore || isTruncated || (isLoading && !!text)"
+      v-if="!isEditing && (hasMore || isTruncated || (isLoading && !!text))"
       class="flex shrink-0 items-center justify-between gap-2 px-4 py-1.5 text-meta text-ink-3"
     >
       <span>{{ formatSize(loadedBytes) }} / {{ formatSize(totalBytes) }}</span>

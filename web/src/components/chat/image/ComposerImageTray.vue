@@ -1,16 +1,8 @@
 <script setup lang="ts">
-import {
-  ChevronLeft,
-  ChevronRight,
-  File,
-  FileText,
-  Image,
-  Quote,
-  RefreshCw,
-  X,
-} from '@/shared/icons'
+import { ChevronLeft, ChevronRight, Image, Quote, RefreshCw, X } from '@/shared/icons'
+import { filePreviewIcon, fileTypeLabel } from '@/features/file-preview'
 import { useImageSources } from './useImageSources'
-import { isChatImageAttachment } from '@/features/chat/utils/chatImages'
+import { isChatImageAttachment, isIndirectModelAttachment } from '@/features/chat/utils/chatImages'
 import type { ComposerImageAttachment } from '@/features/chat/types'
 import { injectImageLightbox } from './imageLightboxContext'
 import { formatImageSize, uploadLabel } from './useComposerAttachments'
@@ -31,14 +23,12 @@ const emit = defineEmits<{
 const lightbox = injectImageLightbox()
 
 const isImageItem = (image: ComposerImageAttachment) => isChatImageAttachment(image)
+const isSpaceEntry = (image: ComposerImageAttachment) =>
+  Boolean(image.fileId && !image.file && !image.s3Key)
+const hasQuoteBadge = (image: ComposerImageAttachment) => isIndirectModelAttachment(image)
 
-const fileIconOf = (image: ComposerImageAttachment) => {
-  const mime = image.mimeType.toLowerCase()
-  if (mime.startsWith('text/') || mime === 'application/pdf' || mime === 'application/json') {
-    return FileText
-  }
-  return File
-}
+const fileIconOf = (image: ComposerImageAttachment) =>
+  filePreviewIcon(image.name || '', image.mimeType)
 
 const srcOf = (image: ComposerImageAttachment) =>
   isImageItem(image)
@@ -48,12 +38,22 @@ const srcOf = (image: ComposerImageAttachment) =>
 const nameOf = (image: ComposerImageAttachment) =>
   image.name || (image.quotedRef ? '引用的图片' : isImageItem(image) ? '图片' : '文件')
 
+const fileMetaOf = (image: ComposerImageAttachment) =>
+  [
+    fileTypeLabel(image.name || '', image.mimeType),
+    image.size ? formatImageSize(image.size) : '',
+    isSpaceEntry(image) ? '文件空间' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
 const titleOf = (image: ComposerImageAttachment) =>
   image.quotedRef
     ? '引用的图片'
     : [
         image.name || (isImageItem(image) ? '待发送图片' : '待发送文件'),
         image.size ? formatImageSize(image.size) : '',
+        isSpaceEntry(image) ? '文件空间' : '',
       ]
         .filter(Boolean)
         .join(' · ')
@@ -100,7 +100,10 @@ function preview(index: number) {
         :key="image.id"
         data-testid="composer-image"
         class="composer-tile"
-        :class="{ 'is-quote': image.quotedRef, 'is-file': !isImageItem(image) }"
+        :class="{
+          'is-quote': hasQuoteBadge(image),
+          'is-file file-card-surface': !isImageItem(image),
+        }"
       >
         <div
           v-if="!isImageItem(image)"
@@ -108,16 +111,13 @@ function preview(index: number) {
           class="composer-file-inner"
           :title="titleOf(image)"
         >
-          <component
-            :is="fileIconOf(image)"
-            :size="18"
-            class="shrink-0 text-ink-2"
-            aria-hidden="true"
-          />
+          <span class="composer-file-icon" aria-hidden="true">
+            <component :is="fileIconOf(image)" :size="18" />
+          </span>
           <div class="min-w-0 flex-1">
             <p class="truncate text-xs font-medium text-ink">{{ nameOf(image) }}</p>
-            <p v-if="image.size" class="truncate text-meta tabular-nums text-ink-3">
-              {{ formatImageSize(image.size) }}
+            <p v-if="fileMetaOf(image)" class="mt-0.5 truncate text-meta tabular-nums text-ink-3">
+              {{ fileMetaOf(image) }}
             </p>
           </div>
         </div>
@@ -144,21 +144,21 @@ function preview(index: number) {
         </button>
 
         <span
-          v-if="images.length >= 2"
-          data-testid="composer-image-order"
-          class="composer-tile-order media-theme-dark tabular-nums"
-          aria-hidden="true"
-        >
-          {{ index + 1 }}
-        </span>
-        <span
-          v-if="image.quotedRef"
+          v-if="hasQuoteBadge(image)"
           data-testid="composer-image-quote"
           class="composer-tile-quote"
           role="img"
           aria-label="引用"
         >
           <Quote :size="12" aria-hidden="true" />
+        </span>
+        <span
+          v-if="images.length >= 2"
+          data-testid="composer-image-order"
+          class="composer-tile-order media-theme-dark tabular-nums"
+          aria-hidden="true"
+        >
+          {{ index + 1 }}
         </span>
 
         <div
@@ -233,6 +233,7 @@ function preview(index: number) {
 .composer-image-list {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -246,6 +247,8 @@ function preview(index: number) {
   height: 64px;
   overflow: hidden;
   border-radius: var(--radius-lg);
+}
+.composer-tile:not(.is-file) {
   border: 1px solid var(--line-strong);
   background: var(--fill-1);
   box-shadow: var(--elev-thumb);
@@ -255,26 +258,44 @@ function preview(index: number) {
   height: 54px;
   border-radius: var(--radius-md);
 }
-.composer-tile.is-quote {
+.composer-tile.is-quote:not(.is-file) {
   border-color: color-mix(in oklab, var(--accent-color) 52%, var(--line-strong));
   background: var(--accent-fill-1);
 }
 .composer-tile.is-file {
+  --file-card-bg: var(--file-card-tray-base);
   width: auto;
-  min-width: 144px;
-  max-width: 220px;
-  height: 64px;
+  min-width: 196px;
+  max-width: 264px;
+  height: 58px;
+  border: 0;
+  border-radius: var(--radius-lg);
 }
 .is-editing .composer-tile.is-file {
-  height: 54px;
+  height: 50px;
 }
 .composer-file-inner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   height: 100%;
-  padding: 0 24px 0 12px;
+  padding: 0 24px 0 10px;
+}
+.composer-file-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklch, var(--accent-fill-1) 72%, transparent);
+  color: var(--accent-ink);
+}
+.is-editing .composer-file-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
 }
 .composer-tile-open {
   display: grid;
@@ -298,8 +319,8 @@ function preview(index: number) {
 .composer-tile-img.is-uploading {
   filter: blur(4px);
 }
-/* Corner marks: the place among several on the media scrim, top left; a quote in the
-   accent, bottom left. */
+/* Corner marks: a quote in the accent, top left (matching opening-quote intuition);
+   the sequence index on the media scrim, bottom left (paired with bottom-right reorder). */
 .composer-tile-order,
 .composer-tile-quote {
   position: absolute;
@@ -315,16 +336,16 @@ function preview(index: number) {
   font-weight: 600;
   pointer-events: none;
 }
-.composer-tile-order {
-  top: 4px;
-  background: var(--color-media-scrim);
-  color: var(--ink);
-}
 .composer-tile-quote {
-  bottom: 4px;
+  top: 4px;
   padding: 0 2px;
   background: var(--accent-color);
   color: var(--on-accent);
+}
+.composer-tile-order {
+  bottom: 4px;
+  background: var(--color-media-scrim);
+  color: var(--ink);
 }
 .composer-tile-cover {
   position: absolute;
@@ -383,7 +404,7 @@ function preview(index: number) {
 .composer-tile-remove:hover {
   background: var(--danger);
 }
-/* One pill split in two, narrow enough to sit beside the quote mark on an editing card. */
+/* One pill split in two, narrow enough to sit opposite the order badge on an editing card. */
 .composer-tile-reorder {
   bottom: 4px;
   display: flex;

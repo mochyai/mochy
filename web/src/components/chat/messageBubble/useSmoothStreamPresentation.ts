@@ -181,6 +181,8 @@ export function useSmoothStreamPresentation(options: {
   root: Ref<HTMLElement | null | undefined>
   displayed: Ref<string>
   live: Ref<boolean>
+  /** Identifies the active text segment when a streaming reply splits across multiple bubbles. */
+  segment?: Ref<string>
   /** A row new to the reader: text it already has when it mounts appears, not history. */
   land?: boolean
   /** True while text is released to catch up on a step already over (fast-forward). */
@@ -393,7 +395,8 @@ export function useSmoothStreamPresentation(options: {
 
   watch(
     options.root,
-    (root) => {
+    (root, oldRoot) => {
+      if (oldRoot && oldRoot !== root) clearRootEffects(oldRoot)
       disconnectObservers()
       positioned.value = false
       caretHeight = 0
@@ -412,6 +415,32 @@ export function useSmoothStreamPresentation(options: {
     },
     { flush: 'post' }
   )
+
+  if (options.segment) {
+    watch(
+      options.segment,
+      () => {
+        clearRootEffects(options.root.value)
+        clearLineMask()
+        clearTimeout(fadeTimer)
+        if (fadeFrame !== undefined) {
+          cancelAnimationFrame(fadeFrame)
+          fadeFrame = undefined
+        }
+        previousHtml = ''
+        previousText = ''
+        reveals = []
+        sanitizeStreaming = undefined
+        unreached.value = false
+        fading.value = false
+        positioned.value = false
+        entered = -Infinity
+        lineStarts = []
+        syncObservers()
+      },
+      { flush: 'sync' }
+    )
+  }
 
   const track = (previous: string, text: string, now: number) => {
     const max = Math.min(previous.length, text.length)
@@ -481,9 +510,9 @@ export function useSmoothStreamPresentation(options: {
 
   // Finished fades leave spans with frozen negative delays; a later re-attach or
   // display:none reflow would replay them, so the settled DOM goes back to plain text.
-  const unwrapFades = () => {
+  const unwrapFades = (target: HTMLElement | null | undefined = options.root.value) => {
     const parents = new Set<Node>()
-    for (const span of options.root.value?.querySelectorAll('.stream-glyph-enter') ?? []) {
+    for (const span of target?.querySelectorAll('.stream-glyph-enter') ?? []) {
       if (span.parentNode) parents.add(span.parentNode)
       span.replaceWith(span.textContent ?? '')
     }
@@ -592,6 +621,25 @@ export function useSmoothStreamPresentation(options: {
   // Text that streams on (or under two lines) keeps the caret-led glyph fade.
   let appearing = !!options.land && !!options.displayed.value.trim()
   let lineFrame: number | undefined
+  let maskedRoot: HTMLElement | undefined
+  const clearLineMask = (target: HTMLElement | null | undefined = maskedRoot) => {
+    if (lineFrame !== undefined) {
+      cancelAnimationFrame(lineFrame)
+      lineFrame = undefined
+    }
+    target?.style.removeProperty('mask-image')
+    target?.style.removeProperty('-webkit-mask-image')
+    if (target === maskedRoot) maskedRoot = undefined
+  }
+  const clearRootEffects = (target: HTMLElement | null | undefined) => {
+    if (!target) return
+    if (maskedRoot === target) clearLineMask(target)
+    else {
+      target.style.removeProperty('mask-image')
+      target.style.removeProperty('-webkit-mask-image')
+    }
+    unwrapFades(target)
+  }
   const lineIn = (root: HTMLElement) => {
     appearing = false
     if (reducedMotion() || typeof requestAnimationFrame !== 'function') return false
@@ -648,8 +696,7 @@ export function useSmoothStreamPresentation(options: {
       lineFrame = undefined
       const t = performance.now() - begun
       if (t >= end) {
-        root.style.removeProperty('mask-image')
-        root.style.removeProperty('-webkit-mask-image')
+        clearLineMask(root)
         updateHeadFading()
         return
       }
@@ -660,6 +707,7 @@ export function useSmoothStreamPresentation(options: {
         stops.push(stop(alpha, unit.top), stop(alpha, unit.bottom))
       })
       const mask = `linear-gradient(to bottom, ${stops.join(', ')})`
+      maskedRoot = root
       root.style.setProperty('mask-image', mask)
       root.style.setProperty('-webkit-mask-image', mask)
       lineFrame = requestAnimationFrame(paint)
@@ -880,7 +928,7 @@ export function useSmoothStreamPresentation(options: {
   onScopeDispose(() => {
     clearTimeout(fadeTimer)
     if (fadeFrame !== undefined) cancelAnimationFrame(fadeFrame)
-    if (lineFrame !== undefined) cancelAnimationFrame(lineFrame)
+    clearLineMask()
     disconnectObservers()
   })
   return { pending, positioned, renderHtml, unreached, headFading, syncTailBoundary }

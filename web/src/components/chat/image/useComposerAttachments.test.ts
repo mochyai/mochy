@@ -1,10 +1,18 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import {
+  MAX_FILE_ATTACHMENTS,
+  buildPickedAttachment,
+  formatImageSize,
+  revokePreviewUrl,
+  toComposerPickedAttachment,
   toImageAttachment,
   toSelectedImage,
+  uploadLabel,
   useComposerAttachments,
+  type SpacePickedAttachment,
 } from './useComposerAttachments'
-import type { ImageAttachment } from '@/features/chat/types'
+import type { ComposerImageAttachment, ImageAttachment } from '@/features/chat/types'
 
 vi.mock('@/shared/composables/useFileUpload', () => ({
   uploadFileToS3: vi.fn(async () => ({ s3Key: 'images/uploaded/x.png', method: 'direct' })),
@@ -70,5 +78,258 @@ describe('composer images', () => {
     expect(selectedImages.value[2]).toMatchObject({ quotedRef: 'attachment:/n1/0' })
     moveImage('missing', 1)
     expect(ids()).toEqual(['a', 'b', 'attachment:/n1/0'])
+  })
+
+  describe('space picked attachments and composer limits', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('builds normalized picked attachments for images and generic files', () => {
+      expect(
+        buildPickedAttachment({
+          fileId: 'f-img',
+          s3Key: 'k-img',
+          name: 'diagram.png',
+          contentType: '',
+          size: 512,
+          spacePath: 'space:///Pictures/diagram.png',
+          previewUrl: 'https://cdn.example/diagram.png',
+        })
+      ).toEqual({
+        fileId: 'f-img',
+        s3Key: 'k-img',
+        name: 'diagram.png',
+        mimeType: 'image/png',
+        size: 512,
+        kind: 'image',
+        spacePath: 'Pictures/diagram.png',
+        previewUrl: 'https://cdn.example/diagram.png',
+      })
+
+      expect(
+        buildPickedAttachment({
+          name: '',
+          spacePath: '/Documents/spec.pdf',
+        })
+      ).toEqual({
+        name: '文件',
+        mimeType: 'application/octet-stream',
+        size: 0,
+        kind: 'file',
+        spacePath: 'Documents/spec.pdf',
+      })
+
+      expect(
+        buildPickedAttachment({
+          fileId: 'f-doc',
+          name: 'notes.md',
+          contentType: '',
+        })
+      ).toEqual({
+        fileId: 'f-doc',
+        name: 'notes.md',
+        mimeType: 'text/markdown',
+        size: 0,
+        kind: 'file',
+      })
+    })
+
+    it('converts picked attachments into ready-to-send composer entries', () => {
+      const imgWithFileId = toComposerPickedAttachment({
+        fileId: 'f/1',
+        name: 'shot.png',
+        mimeType: 'image/png',
+        size: 120,
+        kind: 'image',
+        spacePath: 'Pictures/shot.png',
+      })
+      expect(imgWithFileId.id).toBeTruthy()
+      expect(imgWithFileId.kind).toBeUndefined()
+      expect(imgWithFileId.fileId).toBe('f/1')
+      expect(imgWithFileId.spacePath).toBe('Pictures/shot.png')
+      expect(imgWithFileId.previewUrl).toContain('/api/cloud-space/files/f%2F1/content')
+
+      const imgWithExplicitPreview = toComposerPickedAttachment({
+        s3Key: 'uploads/shot.png',
+        name: 'shot.png',
+        mimeType: '',
+        size: 120,
+        kind: 'image',
+        previewUrl: 'https://signed/shot.png',
+      })
+      expect(imgWithExplicitPreview.kind).toBeUndefined()
+      expect(imgWithExplicitPreview.mimeType).toBe('image/png')
+      expect(imgWithExplicitPreview.previewUrl).toBe('https://signed/shot.png')
+
+      // An image without fileId or previewUrl falls back to a file card
+      const imgWithoutPreview = toComposerPickedAttachment({
+        s3Key: 'uploads/no-preview.png',
+        name: 'no-preview.png',
+        mimeType: '',
+        size: 120,
+        kind: 'image',
+      })
+      expect(imgWithoutPreview.kind).toBe('file')
+      expect(imgWithoutPreview.mimeType).toBe('application/octet-stream')
+      expect(imgWithoutPreview.previewUrl).toBeUndefined()
+
+      const docItem = toComposerPickedAttachment({
+        fileId: 'f-pdf',
+        name: 'report.pdf',
+        mimeType: 'application/pdf',
+        size: 2048,
+        kind: 'file',
+        spacePath: 'Documents/report.pdf',
+      })
+      expect(docItem.kind).toBe('file')
+      expect(docItem.previewUrl).toBeUndefined()
+      expect(docItem.fileId).toBe('f-pdf')
+    })
+
+    it('admits, deduplicates, and enforces image and file caps in addSpaceAttachments', () => {
+      const maxImages = ref(2)
+      const allowAnyFile = ref(false)
+      const composer = useComposerAttachments({
+        maxImages: () => maxImages.value,
+        allowAnyFile: () => allowAnyFile.value,
+      })
+
+      expect(composer.addSpaceAttachments([])).toEqual({ added: 0, duplicate: false })
+
+      // Items lacking both fileId and s3Key are ignored
+      expect(
+        composer.addSpaceAttachments([
+          { name: 'orphan.txt', mimeType: 'text/plain', size: 1, kind: 'file' },
+        ])
+      ).toEqual({ added: 0, duplicate: false })
+
+      // Non-image rejected when allowAnyFile is false
+      const docItem: SpacePickedAttachment = {
+        fileId: 'f-doc',
+        name: 'spec.md',
+        mimeType: 'text/markdown',
+        size: 100,
+        kind: 'file',
+        spacePath: 'Documents/spec.md',
+      }
+      expect(composer.addSpaceAttachments([docItem])).toEqual({
+        added: 0,
+        duplicate: false,
+        error: '当前模式仅支持图片附件，请切换回 Agent 模式',
+      })
+
+      // Images rejected when maxImages === 0
+      maxImages.value = 0
+      const img1: SpacePickedAttachment = {
+        fileId: 'f-img-1',
+        name: 'a.png',
+        mimeType: 'image/png',
+        size: 10,
+        kind: 'image',
+      }
+      expect(composer.addSpaceAttachments([img1])).toEqual({
+        added: 0,
+        duplicate: false,
+        error: '当前模型不支持图片输入',
+      })
+
+      // Enable images (cap 2) and arbitrary files
+      maxImages.value = 2
+      allowAnyFile.value = true
+      expect(composer.canUploadImages()).toBe(true)
+      expect(composer.canUploadFiles()).toBe(true)
+      expect(composer.canAddAnyAttachment()).toBe(true)
+
+      const img2: SpacePickedAttachment = {
+        s3Key: 's3-img-2',
+        name: 'b.png',
+        mimeType: 'image/png',
+        size: 20,
+        kind: 'image',
+        previewUrl: 'https://signed/b.png',
+      }
+      const img3: SpacePickedAttachment = {
+        fileId: 'f-img-3',
+        name: 'c.png',
+        mimeType: 'image/png',
+        size: 30,
+        kind: 'image',
+      }
+      expect(composer.addSpaceAttachments([img1, img1, img2, img2, img3])).toEqual({
+        added: 2,
+        duplicate: true,
+        error: '最多添加 2 张图片',
+      })
+      expect(composer.imageCount.value).toBe(2)
+      expect(composer.canUploadImages()).toBe(false)
+
+      // Add up to MAX_FILE_ATTACHMENTS non-image files, then verify cap refusal
+      const docs: SpacePickedAttachment[] = Array.from(
+        { length: MAX_FILE_ATTACHMENTS + 1 },
+        (_, i) => ({
+          fileId: `f-doc-${i}`,
+          name: `file-${i}.txt`,
+          mimeType: 'text/plain',
+          size: 10,
+          kind: 'file',
+        })
+      )
+      expect(composer.addSpaceAttachments(docs)).toEqual({
+        added: MAX_FILE_ATTACHMENTS,
+        duplicate: false,
+        error: `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件`,
+      })
+      expect(composer.fileCount.value).toBe(MAX_FILE_ATTACHMENTS)
+      expect(composer.canUploadFiles()).toBe(false)
+      expect(composer.canAddAnyAttachment()).toBe(false)
+
+      // Switching back to Chat mode surfaces unsupportedFileError via imageError
+      allowAnyFile.value = false
+      expect(composer.unsupportedFileError.value).toContain('当前模式仅支持图片附件')
+      expect(composer.imageError.value).toBe(composer.unsupportedFileError.value)
+
+      // Removing an item clears selectionError and revokes blob preview URLs
+      const revokeObjectURL = vi.fn()
+      vi.stubGlobal(
+        'URL',
+        class extends URL {
+          static revokeObjectURL = revokeObjectURL
+        }
+      )
+      const blobEntry: ComposerImageAttachment = {
+        id: 'blob-1',
+        name: 'local.png',
+        mimeType: 'image/png',
+        data: '',
+        size: 5,
+        file: new File(['x'], 'local.png', { type: 'image/png' }),
+        previewUrl: 'blob:local-1',
+        uploading: true,
+      }
+      composer.selectedImages.value.push(blobEntry)
+      composer.abortUploads()
+      expect(blobEntry.uploading).toBe(false)
+      expect(blobEntry.uploadError).toBe('上传已中断，请重试')
+
+      composer.removeImage('blob-1')
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:local-1')
+      expect(composer.selectionError.value).toBe('')
+      revokePreviewUrl({ ...blobEntry, previewUrl: 'https://example.com/a.png' })
+      expect(revokeObjectURL).toHaveBeenCalledTimes(1)
+    })
+
+    it('formats attachment sizes and upload progress labels', () => {
+      expect(formatImageSize(512)).toBe('512 B')
+      expect(formatImageSize(2048)).toBe('2.0 KB')
+      expect(formatImageSize(3 * 1024 * 1024)).toBe('3.0 MB')
+
+      const base = { id: '1', name: 'a.png', mimeType: 'image/png', data: '', size: 1 }
+      expect(uploadLabel(base)).toBe('正在读取…')
+      const withFile = { ...base, file: new File(['a'], 'a.png', { type: 'image/png' }) }
+      expect(uploadLabel(withFile)).toBe('正在上传…')
+      expect(uploadLabel({ ...withFile, uploadProgress: 42 })).toBe('上传 42%')
+      expect(uploadLabel({ ...withFile, uploadProgress: 100 })).toBe('正在确认…')
+    })
   })
 })

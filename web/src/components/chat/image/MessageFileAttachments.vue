@@ -1,175 +1,93 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
-import {
-  Check,
-  Code2,
-  Download,
-  Eye,
-  File,
-  FileQuestion,
-  FileText,
-  FolderPlus,
-  Loader2,
-} from '@/shared/icons'
-import { normalizeApiError } from '@/shared/api/errors'
-import { hostUi } from '@/shared/services/hostUi'
-import { saveOnHost } from '@/shared/api/hostUiApi'
-import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
-import { fetchAttachmentBlob } from '@/features/chat/api/branchFilesApi'
-import { injectSessionImageRefresh } from '@/features/chat/composables/imageRefreshContext'
+import { onBeforeUnmount, useId, watchEffect } from 'vue'
+import { FileQuestion, Loader2, Quote } from '@/shared/icons'
 import type { ImageAttachment } from '@/features/chat/types'
-import { saveAttachmentToCloudSpace } from '@/features/cloud-space'
-import { normalizePreviewKind, useFilePreviewStore } from '@/features/file-preview'
+import { isIndirectModelAttachment } from '@/features/chat/utils/chatImages'
+import { filePreviewIcon, fileTypeLabel } from '@/features/file-preview'
+import { injectMenuTargetRegistry } from '../messageMenu/menuTargetActions'
+import { envStatusLabel } from './deliverableEnvHelpers'
+import { deliverableItemKey, useFileDeliverableActions } from './useFileDeliverableActions'
 import { formatImageSize } from './useComposerAttachments'
 
 const props = defineProps<{
   attachments: readonly ImageAttachment[]
   conversationId?: string | null
   align?: 'start' | 'end'
+  showQuoteBadge?: boolean
 }>()
 
-const capabilities = useCapabilitiesStore()
-const filePreview = useFilePreviewStore()
-const refreshHost = injectSessionImageRefresh()
+const uid = useId()
+const menuTargets = injectMenuTargetRegistry()
+const actions = useFileDeliverableActions({
+  conversationId: () => props.conversationId,
+})
+const { busyAction, errorByKey } = actions
 
-const deletedKeys = reactive(new Set<string>())
-const busyAction = reactive(new Map<string, 'download' | 'save'>())
-const savedKeys = reactive(new Set<string>())
-const errorByKey = reactive(new Map<string, string>())
+const targetIdOf = (index: number) => `file-${uid}-${index}`
+const itemKey = (item: ImageAttachment, index: number) => deliverableItemKey(item, index)
+const isDeleted = (item: ImageAttachment, index: number) =>
+  actions.isDeleted(item, itemKey(item, index))
+const isEnvInactive = (item: ImageAttachment): boolean =>
+  Boolean(item.envPath && item.envStatus !== 'online')
+const deletedLabelOf = (item: ImageAttachment): string =>
+  item.missing ? '[文件不存在]' : '[附件已删除]'
+const iconOf = (item: ImageAttachment) => filePreviewIcon(item.name || '', item.mimeType)
+const titleOf = (item: ImageAttachment) => item.displayName || item.name || '文件'
 
-const itemKey = (item: ImageAttachment, index: number) =>
-  item.ref || item.fileId || item.s3Key || `${item.name ?? 'file'}-${index}`
-
-const branchId = computed(
-  () => refreshHost?.branchOf(props.conversationId) || props.conversationId || ''
-)
-
-const isDeleted = (item: ImageAttachment, index: number): boolean =>
-  Boolean(item.deleted || deletedKeys.has(itemKey(item, index)))
-
-const isDeletedError = (error: unknown): boolean => {
-  const { status, code } = normalizeApiError(error)
-  return status === 410 || code === 'attachment_deleted'
-}
-
-const iconOf = (item: ImageAttachment) => {
-  const kind = normalizePreviewKind(undefined, item.name || '', item.mimeType)
-  if (kind === 'markdown') return FileText
-  if (kind === 'text') return Code2
-  return File
-}
-
-const canPreview = (item: ImageAttachment): boolean => {
-  const kind = normalizePreviewKind(undefined, item.name || '', item.mimeType)
-  if (kind === 'unsupported') return false
-  return Boolean(item.fileId || (item.ref && branchId.value))
-}
-
-const canDownload = (item: ImageAttachment): boolean =>
-  Boolean(item.url || (item.ref && branchId.value))
-
-const canSaveToSpace = (item: ImageAttachment): boolean =>
-  Boolean(capabilities.cloudSpace && item.ref && branchId.value)
-
-function handlePreview(item: ImageAttachment) {
-  const name = item.name || '附件'
-  const previewKind = normalizePreviewKind(undefined, name, item.mimeType)
-  if (item.fileId && capabilities.cloudSpace) {
-    void filePreview.open({
-      source: 'cloud-space',
-      id: item.fileId,
-      name,
-      path: name,
-      size: item.size ?? 0,
-      contentType: item.mimeType || 'application/octet-stream',
-      previewKind,
-      previewable: previewKind !== 'unsupported',
-    })
-    return
-  }
-  if (item.ref && branchId.value) {
-    void filePreview.open({
-      source: 'attachment',
-      id: item.ref,
-      branchId: branchId.value,
-      ref: item.ref,
-      name,
-      path: item.ref,
-      size: item.size ?? 0,
-      contentType: item.mimeType || 'application/octet-stream',
-      previewKind,
-      previewable: previewKind !== 'unsupported',
-    })
-  }
-}
-
-async function handleDownload(item: ImageAttachment, index: number) {
+const metaLabelOf = (item: ImageAttachment, index: number): string => {
   const key = itemKey(item, index)
-  if (busyAction.has(key)) return
-  errorByKey.delete(key)
-  busyAction.set(key, 'download')
-  try {
-    let blob: Blob
-    if (item.ref && branchId.value) {
-      blob = await fetchAttachmentBlob(branchId.value, item.ref)
-    } else if (item.url) {
-      const response = await fetch(item.url)
-      if (response.status === 410) {
-        deletedKeys.add(key)
-        return
-      }
-      if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`)
-      blob = await response.blob()
-    } else {
-      return
+  const kind = fileTypeLabel(item.name || '', item.mimeType)
+  const size = item.size !== undefined && item.size >= 0 ? formatImageSize(item.size) : ''
+  if (item.envPath) {
+    if (isEnvInactive(item)) {
+      const parts = [kind, envStatusLabel(item.envStatus), item.envName || ''].filter(Boolean)
+      return parts.join(' · ')
     }
-    const filename = item.name || 'attachment'
-    if (hostUi.available) {
-      await saveOnHost(filename, blob)
-      return
-    }
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = filename
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
-  } catch (error) {
-    if (isDeletedError(error)) {
-      deletedKeys.add(key)
-    } else {
-      errorByKey.set(key, normalizeApiError(error, '下载失败').message)
-    }
-  } finally {
-    busyAction.delete(key)
+    const parts = [kind, size, item.envName || '工作区'].filter(Boolean)
+    return parts.join(' · ')
   }
+  const isSpace = Boolean(
+    item.spaceEntryId || actions.effectiveFileId(item, key) || actions.effectiveSpacePath(item, key)
+  )
+  const parts = [kind, size, isSpace ? '文件空间' : ''].filter(Boolean)
+  return parts.length ? parts.join(' · ') : item.mimeType || ''
 }
 
-async function handleSaveToSpace(item: ImageAttachment, index: number) {
-  const key = itemKey(item, index)
-  if (!item.ref || !branchId.value || busyAction.has(key)) return
-  errorByKey.delete(key)
-  busyAction.set(key, 'save')
-  try {
-    const filename = (item.name || 'attachment').replace(/^\/+/, '')
-    await saveAttachmentToCloudSpace({
-      branch_id: branchId.value,
-      ref: item.ref,
-      dest_path: `Downloads/${filename}`,
-    })
-    savedKeys.add(key)
-  } catch (error) {
-    if (isDeletedError(error)) {
-      deletedKeys.add(key)
-    } else {
-      errorByKey.set(key, normalizeApiError(error, '保存失败').message)
-    }
-  } finally {
-    busyAction.delete(key)
-  }
+const canOpenCard = (item: ImageAttachment, index: number): boolean =>
+  actions.canOpen(item, itemKey(item, index))
+
+const cardActionLabel = (item: ImageAttachment, index: number): string =>
+  actions.canPreview(item, itemKey(item, index))
+    ? `预览 ${item.name || '文件'}`
+    : `下载 ${item.name || '文件'}`
+
+function handleCardActivate(item: ImageAttachment, index: number) {
+  actions.activate(item, itemKey(item, index))
 }
+
+const registeredIds = new Set<string>()
+const clearRegistered = () => {
+  if (!menuTargets) return
+  for (const id of registeredIds) menuTargets.unregister(id)
+  registeredIds.clear()
+}
+watchEffect(() => {
+  clearRegistered()
+  if (!menuTargets) return
+  props.attachments.forEach((item, index) => {
+    const id = targetIdOf(index)
+    const key = itemKey(item, index)
+    registeredIds.add(id)
+    menuTargets.register(
+      id,
+      actions.menuHandlerOf(
+        () => item,
+        () => key
+      )
+    )
+  })
+})
+onBeforeUnmount(clearRegistered)
 </script>
 
 <template>
@@ -184,91 +102,83 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
       <div
         v-if="isDeleted(item, index)"
         data-testid="chat-file-deleted"
-        class="chat-file-card is-deleted"
+        class="chat-file-card file-card-surface is-deleted"
         role="status"
       >
-        <FileQuestion :size="16" class="shrink-0 text-ink-3" aria-hidden="true" />
+        <span class="chat-file-icon" aria-hidden="true">
+          <FileQuestion :size="20" />
+        </span>
         <div class="min-w-0 flex-1">
-          <p class="truncate text-xs text-ink-3">[附件已删除]</p>
-          <p v-if="item.name" class="truncate text-meta text-ink-3">{{ item.name }}</p>
+          <p class="truncate text-sm leading-5 text-ink-3">{{ deletedLabelOf(item) }}</p>
+          <p v-if="item.name" class="mt-0.5 truncate text-xs text-ink-3">{{ item.name }}</p>
         </div>
       </div>
 
-      <div v-else data-testid="chat-file-card" class="chat-file-card">
-        <component :is="iconOf(item)" :size="18" class="shrink-0 text-ink-2" aria-hidden="true" />
-        <div class="min-w-0 flex-1">
-          <p class="truncate text-xs font-medium text-ink" :title="item.name || '文件'">
-            {{ item.name || '文件' }}
-          </p>
-          <p class="truncate text-meta tabular-nums text-ink-3">
-            {{ item.size ? formatImageSize(item.size) : item.mimeType }}
-          </p>
-          <p v-if="errorByKey.get(itemKey(item, index))" class="mt-0.5 text-meta text-danger-ink">
-            {{ errorByKey.get(itemKey(item, index)) }}
-          </p>
-        </div>
-        <div class="chat-file-actions" data-share-ui="true">
-          <button
-            v-if="canPreview(item)"
-            type="button"
-            data-testid="chat-file-preview"
-            class="chat-file-action-btn"
-            :aria-label="`预览 ${item.name || '文件'}`"
-            title="预览"
-            @click.stop="handlePreview(item)"
-          >
-            <Eye :size="14" aria-hidden="true" />
-          </button>
-          <button
-            v-if="canDownload(item)"
-            type="button"
-            data-testid="chat-file-download"
-            class="chat-file-action-btn"
-            :disabled="busyAction.get(itemKey(item, index)) === 'download'"
-            :aria-label="`下载 ${item.name || '文件'}`"
-            title="下载"
-            @click.stop="handleDownload(item, index)"
-          >
-            <Loader2
-              v-if="busyAction.get(itemKey(item, index)) === 'download'"
-              :size="14"
-              class="animate-spin"
-              aria-hidden="true"
-            />
-            <Download v-else :size="14" aria-hidden="true" />
-          </button>
-          <button
-            v-if="canSaveToSpace(item)"
-            type="button"
-            data-testid="chat-file-save-space"
-            class="chat-file-action-btn"
-            :disabled="
-              busyAction.get(itemKey(item, index)) === 'save' || savedKeys.has(itemKey(item, index))
-            "
-            :aria-label="
-              savedKeys.has(itemKey(item, index))
-                ? `${item.name || '文件'} 已保存到文件空间`
-                : `保存 ${item.name || '文件'} 到文件空间`
-            "
-            :title="savedKeys.has(itemKey(item, index)) ? '已保存到文件空间' : '保存到文件空间'"
-            @click.stop="handleSaveToSpace(item, index)"
-          >
-            <Loader2
-              v-if="busyAction.get(itemKey(item, index)) === 'save'"
-              :size="14"
-              class="animate-spin"
-              aria-hidden="true"
-            />
-            <Check
-              v-else-if="savedKeys.has(itemKey(item, index))"
-              :size="14"
-              class="text-ok-ink"
-              aria-hidden="true"
-            />
-            <FolderPlus v-else :size="14" aria-hidden="true" />
-          </button>
+      <div
+        v-else
+        data-testid="chat-file-card"
+        :data-menu-target-id="targetIdOf(index)"
+        :data-env-status="item.envPath ? item.envStatus : undefined"
+        class="chat-file-card file-card-surface"
+        :class="{
+          'is-clickable': canOpenCard(item, index),
+          'is-muted': isEnvInactive(item),
+        }"
+        @click="canOpenCard(item, index) && handleCardActivate(item, index)"
+      >
+        <span
+          v-if="showQuoteBadge && isIndirectModelAttachment(item)"
+          data-testid="chat-file-quote"
+          class="chat-file-quote"
+          role="img"
+          aria-label="引用"
+        >
+          <Quote :size="12" aria-hidden="true" />
+        </span>
+        <button
+          v-if="canOpenCard(item, index)"
+          type="button"
+          data-testid="chat-file-preview"
+          data-message-press
+          class="chat-file-main"
+          :title="cardActionLabel(item, index)"
+          :aria-label="cardActionLabel(item, index)"
+          @click.stop="handleCardActivate(item, index)"
+        >
+          <span class="chat-file-icon" aria-hidden="true">
+            <Loader2 v-if="busyAction.has(itemKey(item, index))" :size="20" class="animate-spin" />
+            <component :is="iconOf(item)" v-else :size="20" />
+          </span>
+          <span class="min-w-0 flex-1 text-left">
+            <span class="block truncate text-sm leading-5 font-medium text-ink">
+              {{ titleOf(item) }}
+            </span>
+            <span class="mt-0.5 block truncate text-xs tabular-nums text-ink-3">
+              {{ metaLabelOf(item, index) }}
+            </span>
+          </span>
+        </button>
+        <div v-else class="chat-file-main is-static">
+          <span class="chat-file-icon" aria-hidden="true">
+            <component :is="iconOf(item)" :size="20" />
+          </span>
+          <div class="min-w-0 flex-1">
+            <p
+              class="truncate text-sm leading-5 font-medium"
+              :class="isEnvInactive(item) ? 'text-ink-3' : 'text-ink'"
+              :title="item.name || '文件'"
+            >
+              {{ titleOf(item) }}
+            </p>
+            <p class="mt-0.5 truncate text-xs tabular-nums text-ink-3">
+              {{ metaLabelOf(item, index) }}
+            </p>
+          </div>
         </div>
       </div>
+      <p v-if="errorByKey.get(itemKey(item, index))" class="mt-0.5 px-1 text-meta text-danger-ink">
+        {{ errorByKey.get(itemKey(item, index)) }}
+      </p>
     </li>
   </ul>
 </template>
@@ -278,7 +188,7 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -288,50 +198,88 @@ async function handleSaveToSpace(item: ImageAttachment, index: number) {
   align-items: flex-end;
 }
 .chat-file-card {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 200px;
-  max-width: min(320px, 100%);
-  padding: 8px 12px;
+  gap: 12px;
+  width: fit-content;
+  min-width: min(204px, 100%);
+  max-width: min(268px, 100%);
+  padding: 10px 16px 10px 10px;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--edge);
-  background: var(--fill-1);
+  border: 0;
+  transition:
+    background-color var(--motion-fade-duration) var(--motion-fade),
+    box-shadow var(--motion-fade-duration) var(--motion-fade);
 }
-.chat-file-card.is-deleted {
-  min-width: 160px;
+.chat-file-card.is-clickable {
+  cursor: pointer;
+}
+.chat-file-card.is-clickable:hover {
+  --file-card-bg: var(--file-card-hover);
+  box-shadow: var(--elev-0);
+}
+.chat-file-card.is-deleted,
+.chat-file-card.is-muted {
   color: var(--ink-3);
 }
-.chat-file-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-.chat-file-action-btn {
+.chat-file-quote {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 1;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 2px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-color);
+  color: var(--on-accent);
+  pointer-events: none;
+}
+.chat-file-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  background-color: color-mix(in oklch, var(--accent-fill-1) 72%, transparent);
+  color: var(--accent-ink);
+  transition: background-color var(--motion-fade-duration) var(--motion-fade);
+}
+.chat-file-card.is-clickable:hover .chat-file-icon {
+  background-color: var(--accent-fill-1);
+}
+.chat-file-card.is-deleted .chat-file-icon,
+.chat-file-card.is-muted .chat-file-icon {
+  background-color: var(--fill-1);
+  color: var(--ink-3);
+}
+.chat-file-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--ink-2);
   cursor: pointer;
-  transition:
-    background-color var(--motion-fade-duration) var(--motion-fade),
-    color var(--motion-fade-duration) var(--motion-fade);
 }
-.chat-file-action-btn:hover:not(:disabled) {
-  background: var(--fill-2);
-  color: var(--ink);
-}
-.chat-file-action-btn:disabled {
-  opacity: 0.5;
+.chat-file-main.is-static {
   cursor: default;
 }
-.chat-file-action-btn:focus-visible {
+.chat-file-main:focus-visible {
   outline: 2px solid var(--mark);
-  outline-offset: 1px;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-file-card,
+  .chat-file-icon {
+    transition: none;
+  }
 }
 </style>

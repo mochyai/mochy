@@ -15,6 +15,7 @@ import (
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg"
@@ -103,6 +104,10 @@ type SendInput struct {
 	// EnvPolicy, when set to "isolated" on an existing branch, verifies the
 	// branch is already isolated and fails with ErrEnvPolicyMismatch otherwise.
 	EnvPolicy string
+	// ShareTargets binds logical file_id attachments resolved in Phase 1 to
+	// their observed ObjectIDs so Phase 3 authorizes sharing atomically inside
+	// the admission transaction after all validation passes.
+	ShareTargets []filesapp.FileShareTarget
 }
 
 // Send admits a run on an idle branch or queues the message for the run
@@ -116,7 +121,7 @@ func (a *Admission) Send(ctx context.Context, p kernel.Principal, in SendInput) 
 func sendAdmission(p kernel.Principal, in SendInput) admission {
 	return admission{owner: p.Owner, target: domain.ExistingBranch(in.Branch), kind: domain.KindUser,
 		key: in.Key, message: in.Message, sent: in.Sent, clientID: in.ClientID, agent: in.Agent, queueIfBusy: !in.RejectBusy,
-		queue: in.Queue, deliver: in.Deliver, mount: in.Mount, envPolicy: in.EnvPolicy}
+		queue: in.Queue, deliver: in.Deliver, mount: in.Mount, envPolicy: in.EnvPolicy, shareTargets: in.ShareTargets}
 }
 
 // AdmitRunInput starts a run on a new tree or on a fork; Sent and ClientID
@@ -138,6 +143,9 @@ type AdmitRunInput struct {
 	// LockEnv, when non-nil on a new tree, explicitly sets whether the tree
 	// starts with environment locking enabled, overriding preset default_lock_env.
 	LockEnv *bool
+	// ShareTargets binds logical file_id attachments resolved in Phase 1 to
+	// their observed ObjectIDs for atomic Phase 3 sharing on admission commit.
+	ShareTargets []filesapp.FileShareTarget
 }
 
 func (a *Admission) AdmitRun(ctx context.Context, p kernel.Principal, in AdmitRunInput) (AdmitOutput, error) {
@@ -149,7 +157,7 @@ func (a *Admission) AdmitRun(ctx context.Context, p kernel.Principal, in AdmitRu
 		return AdmitOutput{}, fmt.Errorf("%w: invalid env_policy %q", domain.ErrInvalidRun, in.EnvPolicy)
 	}
 	return a.admit(ctx, admission{owner: p.Owner, target: in.Target, kind: domain.KindUser,
-		key: in.Key, message: in.Message, sent: in.Sent, clientID: in.ClientID, agent: in.Agent, queue: in.Queue, mount: in.Mount, envPolicy: in.EnvPolicy, lockEnv: in.LockEnv})
+		key: in.Key, message: in.Message, sent: in.Sent, clientID: in.ClientID, agent: in.Agent, queue: in.Queue, mount: in.Mount, envPolicy: in.EnvPolicy, lockEnv: in.LockEnv, shareTargets: in.ShareTargets})
 }
 
 // RegenerateInput reruns Branch on a new branch of its tree, appending no
@@ -254,6 +262,7 @@ type admission struct {
 	lockEnv       *bool
 	switchChannel bool
 	channel       string
+	shareTargets  []filesapp.FileShareTarget
 }
 
 // admit retries once, in every mode, when a concurrent admission won the
@@ -299,10 +308,10 @@ func (a *Admission) admitOnce(ctx context.Context, in admission, hash, sentHash 
 		return replayed(built.replay), nil
 	}
 	if built.queue {
-		return a.commitQueued(ctx, built.plan)
+		return a.commitQueued(ctx, built.plan, in.shareTargets)
 	}
 	plan, r := built.plan, *built.run
-	c, err := a.stores.Admit(ctx, plan)
+	c, err := a.commitAdmit(ctx, plan, in.shareTargets)
 	if errors.Is(err, ErrBranchHeld) && plan.Message != nil {
 		if !plan.QueueIfBusy {
 			return AdmitOutput{}, fmt.Errorf("%w: %w", domain.ErrSlotBusy, err)
@@ -310,7 +319,7 @@ func (a *Admission) admitOnce(ctx context.Context, in admission, hash, sentHash 
 		// The branch's writer key is held with no run active: the message
 		// waits in the inbox for the wake its queuing enqueues.
 		plan.Run = nil
-		return a.commitQueued(ctx, plan)
+		return a.commitQueued(ctx, plan, in.shareTargets)
 	}
 	if err != nil {
 		return AdmitOutput{}, err
@@ -371,7 +380,7 @@ func (a *Admission) buildAdmissionPlanAt(ctx context.Context, in admission, req 
 	if err != nil {
 		return builtAdmission{}, err
 	}
-	ic, err := a.checkImages(ctx, in.owner, message)
+	ic, err := a.checkImages(ctx, in.owner, message, in.shareTargets)
 	if err != nil {
 		return builtAdmission{}, err
 	}
@@ -531,8 +540,29 @@ func (a *Admission) configOf(ctx context.Context, in admission, b kernel.BranchI
 	return a.config.Resolve(ctx, in.owner, b, in.agent)
 }
 
-func (a *Admission) commitQueued(ctx context.Context, plan AdmissionPlan) (AdmitOutput, error) {
-	c, err := a.stores.Admit(ctx, plan)
+func (a *Admission) commitAdmit(ctx context.Context, plan AdmissionPlan, shareTargets []filesapp.FileShareTarget) (AdmitCommitted, error) {
+	if len(shareTargets) == 0 {
+		return a.stores.Admit(ctx, plan)
+	}
+	var out AdmitCommitted
+	err := a.stores.inTx(ctx, func(ctx context.Context, tx store.Tx, l *actapp.Listing) error {
+		c, err := a.stores.admitIn(ctx, l, plan)
+		if err != nil {
+			return err
+		}
+		if !c.Replayed {
+			if err := a.shareFileIDsInTx(ctx, tx, plan.Owner, shareTargets); err != nil {
+				return err
+			}
+		}
+		tx.OnCommit(func() { out = c })
+		return nil
+	})
+	return out, err
+}
+
+func (a *Admission) commitQueued(ctx context.Context, plan AdmissionPlan, shareTargets []filesapp.FileShareTarget) (AdmitOutput, error) {
+	c, err := a.commitAdmit(ctx, plan, shareTargets)
 	if err != nil {
 		return AdmitOutput{}, err
 	}

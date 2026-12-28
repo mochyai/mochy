@@ -203,7 +203,7 @@ type slot struct {
 var modelOrder = []slot{
 	{name: ToolExecCommand}, {name: ToolEnvironment},
 	{name: "Read"}, {name: "Edit"}, {name: "Write"}, {name: "Delete"}, {name: "Glob"}, {name: ToolTree}, {name: "Grep"}, {name: ToolUpdatePlan},
-	{name: ToolCopy}, {name: ToolMove}, {name: ToolFileInfo}, {name: ToolFileDownloadLink},
+	{name: ToolCopy}, {name: ToolMove}, {name: ToolFileInfo},
 	{name: "Agent"},
 	{name: "WebSearch"}, {name: "WebFetch"}, {name: "Read", brought: true}, {name: "Grep", brought: true},
 	{name: ToolGenerateImage},
@@ -218,7 +218,7 @@ var modelOrder = []slot{
 func isS3LegacyTool(name tool.ToolName) bool {
 	switch string(name) {
 	case ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree,
-		ToolCopy, ToolMove, ToolFileInfo, ToolFileDownloadLink:
+		ToolCopy, ToolMove, ToolFileInfo:
 		return true
 	default:
 		return false

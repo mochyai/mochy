@@ -13,7 +13,7 @@ export function useReplySplit(options: {
   /** The reply as it arrived, before the typewriter. */
   rawText: () => string
 }) {
-  const splits = computed(() => options.segments.value.some((s) => s.kind === 'images'))
+  const splits = computed(() => options.segments.value.some((s) => s.kind !== 'text'))
   const leadText = computed(() => {
     const first = options.segments.value[0]
     return first?.kind === 'text' ? first.markdown : ''
@@ -25,6 +25,8 @@ export function useReplySplit(options: {
   const bubbleText = computed(() => (splits.value ? leadText.value : options.rawText()))
   const bubbleMarkdown = computed(() => (splits.value ? leadText.value : options.markdown.value))
   // The stream types and its caret stands in the reply's last text.
-  const leadIsLast = computed(() => !tailSegments.value.some((s) => s.kind === 'text'))
-  return { tailSegments, bubbleText, bubbleMarkdown, leadIsLast }
+  const lastTailTextKey = computed(() => tailSegments.value.findLast((s) => s.kind === 'text')?.key)
+  const leadIsLast = computed(() => !lastTailTextKey.value)
+  const activeSegmentKey = computed(() => lastTailTextKey.value ?? 'lead')
+  return { tailSegments, bubbleText, bubbleMarkdown, leadIsLast, activeSegmentKey }
 }

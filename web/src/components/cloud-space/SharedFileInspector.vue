@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap } from '@/shared/icons'
 import { FileInspectorSheet, useInspectorPreviewStore } from '@/features/file-preview'
+import FilePreviewEditActions from './FilePreviewEditActions.vue'
 import FilePreviewBody from './FilePreviewBody.vue'
 
 const props = defineProps<{
@@ -23,10 +24,24 @@ const emit = defineEmits<{
   closed: []
   grow: []
   shrink: []
+  saved: []
 }>()
 
 const filePreview = useInspectorPreviewStore()
-const { currentFile, text: previewText, wrapText } = storeToRefs(filePreview)
+const {
+  currentFile,
+  text: previewText,
+  wrapText,
+  canEdit,
+  isEditing,
+  isSaving,
+  markdownEditTab,
+} = storeToRefs(filePreview)
+
+const handleSaveEdit = async () => {
+  const ok = await filePreview.saveEdit()
+  if (ok) emit('saved')
+}
 
 const contentCopied = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
@@ -43,7 +58,10 @@ const subtitle = computed(() => {
   if (!f) return ''
   const kindLabel =
     f.previewKind === 'image' ? '图片' : f.previewKind === 'markdown' ? 'Markdown' : '文件'
-  return `${kindLabel} · ${formatSize(f.size)}`
+  if (Number.isFinite(f.size) && f.size >= 0) {
+    return `${kindLabel} · ${formatSize(f.size)}`
+  }
+  return kindLabel
 })
 const filePath = computed(() => {
   const raw = currentFile.value?.path ?? ''
@@ -96,42 +114,56 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     @shrink="emit('shrink')"
   >
     <template #actions>
-      <slot name="extra-actions" />
-      <button
-        v-if="isText"
-        type="button"
-        class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
-        :class="wrapText ? 'bg-fill-2 text-ink' : ''"
-        :aria-pressed="wrapText"
-        :title="wrapText ? '取消自动换行' : '开启自动换行'"
-        aria-label="自动换行"
-        @click="wrapText = !wrapText"
-      >
-        <TextWrap :size="14" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
-        :title="contentCopied ? '已复制' : '复制'"
-        aria-label="复制"
-        @click="copyText(previewText || filePath)"
-      >
-        <Check v-if="contentCopied" :size="14" class="text-ok-ink" aria-hidden="true" />
-        <Copy v-else :size="14" aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
-        title="下载文件"
-        aria-label="下载文件"
-        @click="filePreview.download()"
-      >
-        <Download :size="14" aria-hidden="true" />
-      </button>
+      <slot v-if="!isEditing" name="extra-actions" />
+      <FilePreviewEditActions
+        v-model:tab="markdownEditTab"
+        :can-edit="canEdit"
+        :is-editing="isEditing"
+        :is-saving="isSaving"
+        :is-markdown="currentFile?.previewKind === 'markdown'"
+        test-id-prefix="inspector"
+        compact-icon-button
+        @start="filePreview.startEdit"
+        @cancel="filePreview.cancelEdit"
+        @save="handleSaveEdit"
+      />
+      <template v-if="!isEditing">
+        <button
+          v-if="isText"
+          type="button"
+          class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
+          :class="wrapText ? 'bg-fill-2 text-ink' : ''"
+          :aria-pressed="wrapText"
+          :title="wrapText ? '取消自动换行' : '开启自动换行'"
+          aria-label="自动换行"
+          @click="wrapText = !wrapText"
+        >
+          <TextWrap :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
+          :title="contentCopied ? '已复制' : '复制'"
+          aria-label="复制"
+          @click="copyText(previewText || filePath)"
+        >
+          <Check v-if="contentCopied" :size="14" class="text-ok-ink" aria-hidden="true" />
+          <Copy v-else :size="14" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
+          title="下载文件"
+          aria-label="下载文件"
+          @click="filePreview.download()"
+        >
+          <Download :size="14" aria-hidden="true" />
+        </button>
+      </template>
     </template>
 
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <FilePreviewBody :store="filePreview" />
+      <FilePreviewBody :store="filePreview" @save="handleSaveEdit" />
       <slot name="below-body" />
     </div>
   </FileInspectorSheet>

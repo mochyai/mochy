@@ -110,9 +110,6 @@ func TestAllCloudSpaceToolsEnforcePathPolicy(t *testing.T) {
 	if o := call(domain.ToolFileInfo, map[string]any{"path": resourceuri.FormatSpace("locked/file.md")}); o.IsError {
 		t.Fatalf("FileInfo locked file failed: %s", text(o))
 	}
-	if o := call(domain.ToolFileDownloadLink, map[string]any{"path": resourceuri.FormatSpace("locked/file.md")}); o.IsError {
-		t.Fatalf("FileDownloadLink locked file failed: %s", text(o))
-	}
 	// 2. Every mutating cloud tool rejects writes into DenyWrite prefixes.
 	for _, tc := range []struct {
 		tool string

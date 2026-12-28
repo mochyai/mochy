@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, useId, watchEffect } from 'vue'
 import { useImageSources } from './useImageSources'
 import { FileQuestion, Image, Quote } from '@/shared/icons'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import type { ImageAttachment } from '@/features/chat/types'
 import { isChatImageAttachment } from '@/features/chat/utils/chatImages'
 import { attachmentSrc } from '@/features/chat/utils/imageQuote'
+import {
+  injectImageReference,
+  quotableAttachmentRef,
+} from '@/features/chat/composables/useImageReference'
+import { injectMenuTargetRegistry } from '../messageMenu/menuTargetActions'
 import ChatImages from './ChatImages.vue'
 import MessageFileAttachments from './MessageFileAttachments.vue'
 import { injectImageLightbox } from './imageLightboxContext'
@@ -17,7 +22,11 @@ const props = defineProps<{
   conversationId?: string | null
 }>()
 
+const uid = useId()
 const lightbox = injectImageLightbox()
+const imageRefHost = injectImageReference()
+const menuTargets = injectMenuTargetRegistry()
+const targetIdOf = (index: number) => `user-img-${uid}-${index}`
 
 const imageAttachments = computed(() => props.attachments.filter(isChatImageAttachment))
 const fileAttachments = computed(() =>
@@ -66,6 +75,29 @@ function open(index: number) {
     conversationId: props.conversationId,
   })
 }
+
+const registeredMenuIds = new Set<string>()
+const clearMenuTargets = () => {
+  if (!menuTargets) return
+  for (const id of registeredMenuIds) menuTargets.unregister(id)
+  registeredMenuIds.clear()
+}
+watchEffect(() => {
+  clearMenuTargets()
+  if (!menuTargets || (layout.value !== 'quotes' && layout.value !== 'band')) return
+  items.value.forEach((item, index) => {
+    const id = targetIdOf(index)
+    registeredMenuIds.add(id)
+    menuTargets.register(id, {
+      kind: 'image',
+      canQuote: () => !deleted(item) && Boolean(imageRefHost && quotableAttachmentRef(item)),
+      quote: () => {
+        imageRefHost?.insertReference(item)
+      },
+    })
+  })
+})
+onBeforeUnmount(clearMenuTargets)
 </script>
 
 <template>
@@ -90,6 +122,7 @@ function open(index: number) {
         type="button"
         data-message-press
         data-testid="sent-quote-thumb"
+        :data-menu-target-id="targetIdOf(index)"
         class="sent-quote-thumb"
         :disabled="deleted(item)"
         :aria-label="deleted(item) ? '附件已删除' : `查看引用的第 ${index + 1} 张图片`"
@@ -142,6 +175,7 @@ function open(index: number) {
           type="button"
           data-message-press
           data-testid="sent-band-cell"
+          :data-menu-target-id="targetIdOf(index)"
           class="sent-band-cell"
           :class="{ 'is-quote': quoted[index] }"
           :disabled="deleted(item)"
@@ -166,17 +200,17 @@ function open(index: number) {
             @error="onError(item)"
           />
           <Image v-else :size="20" class="text-ink-3" aria-hidden="true" />
-          <span class="sent-order media-theme-dark tabular-nums" aria-hidden="true">
-            {{ index + 1 }}
-          </span>
           <span
             v-if="quoted[index]"
             data-testid="sent-band-quote"
             class="sent-band-quote"
-            aria-hidden="true"
+            role="img"
+            aria-label="引用"
           >
-            <Quote :size="12" />
-            <span>引用</span>
+            <Quote :size="12" aria-hidden="true" />
+          </span>
+          <span class="sent-order media-theme-dark tabular-nums" aria-hidden="true">
+            {{ index + 1 }}
           </span>
         </button>
       </li>
@@ -187,6 +221,7 @@ function open(index: number) {
       :attachments="fileAttachments"
       :conversation-id="conversationId"
       align="end"
+      show-quote-badge
     />
   </div>
 </template>
@@ -215,7 +250,7 @@ function open(index: number) {
 }
 .sent-order {
   position: absolute;
-  top: 4px;
+  bottom: 4px;
   left: 4px;
   display: grid;
   place-items: center;
@@ -269,12 +304,12 @@ function open(index: number) {
   cursor: zoom-in;
 }
 .sent-quote-thumb .sent-order {
-  top: 0;
+  bottom: 0;
   left: 0;
   min-width: 12px;
   height: 12px;
   padding: 0 2px;
-  border-radius: 0 0 var(--radius-sm) 0;
+  border-radius: 0 var(--radius-sm) 0 0;
 }
 .sent-quote-meta {
   display: flex;
@@ -345,19 +380,16 @@ function open(index: number) {
 }
 .sent-band-quote {
   position: absolute;
+  top: 4px;
   left: 4px;
-  bottom: 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
   height: 16px;
-  padding: 0 4px 0 2px;
+  padding: 0 2px;
   border-radius: var(--radius-sm);
   background: var(--accent-color);
   color: var(--on-accent);
-  font-size: var(--text-label-sm);
-  line-height: 1;
-  font-weight: 500;
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {

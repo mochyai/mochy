@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap, X } from '@/shared/icons'
 import { useFilePreviewStore } from '@/features/file-preview'
 import FilePreviewBody from '@/components/cloud-space/FilePreviewBody.vue'
+import FilePreviewEditActions from '@/components/cloud-space/FilePreviewEditActions.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -18,11 +19,18 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: []
+  saved: []
   openIn: [target: { source: 'cloud-space' | 'container'; path: string; containerId?: string }]
 }>()
 
 const store = useFilePreviewStore()
-const { currentFile, text, encoding, wrapText } = storeToRefs(store)
+const { currentFile, text, encoding, wrapText, canEdit, isEditing, isSaving, markdownEditTab } =
+  storeToRefs(store)
+
+const handleSaveEdit = async () => {
+  const ok = await store.saveEdit()
+  if (ok) emit('saved')
+}
 const downloadError = ref('')
 const copiedContent = ref(false)
 const copiedPath = ref(false)
@@ -37,6 +45,11 @@ const formatSize = (bytes: number): string => {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
+
+const formattedSize = computed(() => {
+  const size = currentFile.value?.size
+  return typeof size === 'number' && Number.isFinite(size) && size >= 0 ? formatSize(size) : ''
+})
 
 const sourceLabel = computed(() => {
   if (currentFile.value?.source === 'cloud-space') return '文件空间'
@@ -163,7 +176,7 @@ onScopeDispose(() => {
     ]"
     :aria-hidden="closing || undefined"
     :inert="closing"
-    aria-label="File preview"
+    aria-label="文件预览"
   >
     <header class="file-preview-head flex h-12 shrink-0 items-center gap-2 pl-4 pr-2">
       <div class="file-preview-title-wrap min-w-0 flex-1">
@@ -171,50 +184,62 @@ onScopeDispose(() => {
           {{ currentFile.name }}
         </h2>
         <p class="truncate text-meta text-ink-3" :title="displayPath || currentFile.path">
-          {{ sourceLabel }} · {{ formatSize(currentFile.size)
-          }}<template v-if="currentFile.previewKind === 'text' && encoding">
+          {{ sourceLabel }}<template v-if="formattedSize"> · {{ formattedSize }}</template
+          ><template v-if="currentFile.previewKind === 'text' && encoding">
             · {{ encoding.toUpperCase() }}</template
           >
         </p>
       </div>
       <div class="flex shrink-0 items-center gap-1">
-        <button
-          v-if="currentFile.previewKind === 'text'"
-          class="inspector-action-btn"
-          :class="{ 'is-active-action': wrapText }"
-          type="button"
-          title="自动换行"
-          aria-label="自动换行"
-          :aria-pressed="wrapText"
-          @click="wrapText = !wrapText"
-        >
-          <TextWrap class="h-4 w-4" />
-        </button>
-        <button
-          v-if="canCopyText"
-          class="inspector-action-btn"
-          type="button"
-          :title="copiedContent ? '已复制' : '复制内容'"
-          aria-label="复制内容"
-          @click="handleCopyContent"
-        >
-          <Check v-if="copiedContent" class="h-4 w-4 text-ok-ink" />
-          <Copy v-else class="h-4 w-4" />
-        </button>
-        <button
-          class="inspector-action-btn"
-          type="button"
-          title="下载"
-          aria-label="Download file"
-          @click="handleDownload"
-        >
-          <Download class="h-4 w-4" />
-        </button>
+        <FilePreviewEditActions
+          v-model:tab="markdownEditTab"
+          :can-edit="canEdit"
+          :is-editing="isEditing"
+          :is-saving="isSaving"
+          :is-markdown="currentFile.previewKind === 'markdown'"
+          @start="store.startEdit"
+          @cancel="store.cancelEdit"
+          @save="handleSaveEdit"
+        />
+        <template v-if="!isEditing">
+          <button
+            v-if="currentFile.previewKind === 'text'"
+            class="inspector-action-btn"
+            :class="{ 'is-active-action': wrapText }"
+            type="button"
+            title="自动换行"
+            aria-label="自动换行"
+            :aria-pressed="wrapText"
+            @click="wrapText = !wrapText"
+          >
+            <TextWrap class="h-4 w-4" />
+          </button>
+          <button
+            v-if="canCopyText"
+            class="inspector-action-btn"
+            type="button"
+            :title="copiedContent ? '已复制' : '复制内容'"
+            aria-label="复制内容"
+            @click="handleCopyContent"
+          >
+            <Check v-if="copiedContent" class="h-4 w-4 text-ok-ink" />
+            <Copy v-else class="h-4 w-4" />
+          </button>
+          <button
+            class="inspector-action-btn"
+            type="button"
+            title="下载"
+            aria-label="下载文件"
+            @click="handleDownload"
+          >
+            <Download class="h-4 w-4" />
+          </button>
+        </template>
         <button
           class="inspector-action-btn"
           type="button"
           title="关闭预览"
-          aria-label="Close file preview"
+          aria-label="关闭预览"
           @click="emit('close')"
         >
           <X class="h-4 w-4" />
@@ -226,7 +251,7 @@ onScopeDispose(() => {
       {{ downloadError }}
     </p>
 
-    <FilePreviewBody :store="store" pdf-title-prefix="PDF preview: " />
+    <FilePreviewBody :store="store" @save="handleSaveEdit" />
 
     <footer
       v-if="displayPath || (openInLabel && props.hosted)"

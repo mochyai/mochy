@@ -173,6 +173,18 @@ func (images) ProbeImage(context.Context, kernel.OwnerID, string) (filesapp.Imag
 	return filesapp.ImageProbe{Format: "png", MIME: "image/png", Width: 16, Height: 16}, nil
 }
 
+func (images) VerifyFileIDTarget(context.Context, kernel.OwnerID, filesapp.FileShareTarget) error {
+	return nil
+}
+
+func (images) ProbeFileIDImage(context.Context, kernel.OwnerID, filesapp.FileShareTarget) (filesapp.ImageProbe, error) {
+	return filesapp.ImageProbe{Format: "png", MIME: "image/png", Width: 16, Height: 16}, nil
+}
+
+func (images) ShareFileIDs(context.Context, store.Tx, kernel.OwnerID, []filesapp.FileShareTarget) error {
+	return nil
+}
+
 func (images) Capabilities(context.Context, kernel.OwnerID, modeldomain.ModelID) (modelapp.Capabilities, error) {
 	return modelapp.Capabilities{Out: []modeldomain.Modality{modeldomain.ModalityText}, SupportsTools: true}, nil
 }

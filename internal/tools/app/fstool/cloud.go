@@ -45,14 +45,13 @@ func CoreTools(d Deps) []toolrt.Tool {
 	}
 }
 
-// SpaceInfoTools returns FileInfo and FileDownloadLink when CloudSpace is enabled.
+// SpaceInfoTools returns FileInfo when CloudSpace is enabled.
 func SpaceInfoTools(d Deps) []toolrt.Tool {
 	if d.CloudSpace == nil {
 		return nil
 	}
 	return []toolrt.Tool{
 		fileInfoTool(d.CloudSpace),
-		fileDownloadLinkTool(d.CloudSpace, d.Clock),
 	}
 }
 
@@ -93,8 +92,7 @@ func isDeleteConfirmErr(err error) bool {
 }
 
 // spacePathArg parses a space:/ file reference (or a relative space path) for
-// FileInfo and FileDownloadLink, rejecting directories, attachments, and
-// unknown schemes.
+// FileInfo, rejecting directories, attachments, and unknown schemes.
 func spacePathArg(raw string) (filesdomain.Path, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -176,52 +174,6 @@ func fileInfoTool(space toolbase.CloudSpace) toolrt.Tool {
 				Size:        v.Size,
 				ContentType: v.MediaType,
 				ModTime:     mod,
-			})
-		},
-	)
-}
-
-func fileDownloadLinkTool(space toolbase.CloudSpace, clock kernel.Clock) toolrt.Tool {
-	return toolbase.NewFn(
-		toolbase.Info(domain.ToolFileDownloadLink, "Generate a temporary download URL for a file in space:/. Returns url and expires_in (lifetime in seconds).", map[string]*llm.ParameterInfo{
-			"path": toolbase.Str("Path of the file in space:/ (e.g. space:/docs/report.pdf)."),
-		}, "path"),
-		spaceInfoTraits(),
-		func(ctx context.Context, sc toolrt.Scope, args string) (string, error) {
-			if space == nil {
-				return "", errCloudUnavailable
-			}
-			if !FSPerms(sc, space).AllowSpaceFS {
-				return "", errSpaceFSDenied
-			}
-			var a pathArgs
-			if err := toolbase.Decode(args, &a); err != nil {
-				return "", err
-			}
-			p, err := spacePathArg(a.Path)
-			if err != nil {
-				return "", err
-			}
-			if err := sc.PathPolicy.Check(toolrt.PathSpaceCloud, toolrt.PathRead, p.String()); err != nil {
-				return "", err
-			}
-			type downloadLinkOut struct {
-				Path      string `json:"path"`
-				URL       string `json:"url"`
-				ExpiresIn int    `json:"expires_in,omitempty"`
-			}
-			s, _, err := space.URL(ctx, sc.Owner, p)
-			if err != nil {
-				return "", fmt.Errorf("generate download link: %w", err)
-			}
-			secs := 0
-			if !s.ExpiresAt.IsZero() && clock != nil {
-				secs = max(int((s.ExpiresAt.Sub(clock.Now())+time.Second/2)/time.Second), 0)
-			}
-			return resultJSON(downloadLinkOut{
-				Path:      resourceuri.FormatSpace(p.String()),
-				URL:       s.URL,
-				ExpiresIn: secs,
 			})
 		},
 	)

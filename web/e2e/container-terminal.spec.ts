@@ -137,6 +137,10 @@ test('connects a live terminal and previews files in the desktop environments wo
   await installTerminalApiMocks(page)
   await page.goto('/chat/c/e2e-terminal')
   await page.getByRole('button', { name: '环境', exact: true }).click()
+  await expect(
+    page.locator('[data-line]', { hasText: 'Chat remains visible beside terminal' })
+  ).toBeVisible()
+  await page.getByRole('button', { name: /terminal/ }).click()
 
   const detail = page.getByTestId('environment-detail-view')
   const terminalRows = page.locator('.xterm-rows')

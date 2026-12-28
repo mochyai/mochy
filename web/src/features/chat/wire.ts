@@ -6,7 +6,7 @@ import type { ChatMessageRole, JsonValue, NativeAgentSelection } from '@/shared/
 export interface TurnInputContentPart {
   // image_quote: an image already in the conversation, named by its attachment:/
   // reference; the server resolves its stored key and type.
-  type: 'text' | 'binary' | 's3_key' | 'image_quote' | 'file'
+  type: 'text' | 'binary' | 's3_key' | 'file_id' | 'image_quote' | 'file'
   text?: string
   data?: string
   mimeType?: string
@@ -314,11 +314,13 @@ export interface NativeMessageView {
 // An attachment:/ reference resolved by the server: in history's view and from
 // POST /api/branches/{id}/attachments/resolve.
 export interface ResolvedAttachment {
+  kind?: 'image' | 'file'
   key: string
   mime: string
   file_id?: string
   name?: string
   size?: number
+  space_path?: string
   deleted?: boolean
   url?: string
   // Inline bytes (base64) where the server sends no link, as on the desktop.

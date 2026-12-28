@@ -5,6 +5,10 @@ import { storeToRefs } from 'pinia'
 import { useChatShell } from '@/features/chat'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { useDraftStore } from '@/features/chat/stores/draftStore'
+import {
+  buildPickedAttachment,
+  toComposerPickedAttachment,
+} from '@/components/chat/image/useComposerAttachments'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
 import { SHELL_CHROME } from '@/shared/theme/shell'
@@ -22,7 +26,15 @@ import {
   useOfficialChannelStore,
   useProviderStore,
 } from '@/features/provider'
-import { useInspectorMetrics, type PreviewFile } from '@/features/file-preview'
+import { useAuth } from '@/features/auth/composables/useAuth'
+import { cloudEntryKey, type CloudFile } from '@/features/cloud-space'
+import {
+  normalizePreviewKind,
+  useFilePreviewStore,
+  useInspectorMetrics,
+  type PreviewFile,
+} from '@/features/file-preview'
+import { bumpFileSpaceTree, normalizeSpacePath } from '@/components/cloud-space/fileSpaceState'
 import { MOTION } from '@/shared/motion/tokens'
 import { useSidebarCapabilities, type SidebarView } from './useSidebarCapabilities'
 import { useDesktopSidebar } from './useDesktopSidebar'
@@ -121,7 +133,9 @@ const runSessionAction = async (id: string, action: () => Promise<void>) => {
 }
 
 const isMobile = useMediaQuery('(max-width: 767.98px)')
-const chatStore = useChatStore()
+const { isAuthEnabled } = useAuth()
+const chatFilePreview = useFilePreviewStore()
+const chatCardRef = ref<InstanceType<typeof ChatCard> | null>(null)
 const drafts = useDraftStore()
 const shownKey = computed(() => activeConversationId.value ?? drafts.openKey)
 
@@ -170,17 +184,32 @@ const { showCloudSpace, showContainers, resolveView } = useSidebarCapabilities(
 )
 
 // Keep the active sidebar view aligned with top-level destination routes.
+// On desktop, browsing File Space or Environments in the left sidebar stays
+// active alongside the conversation glass pane until the user switches back.
 watch(
   [isFiles, isEnvironments, isSettings],
   ([files, environments, settings]) => {
     if (files && showCloudSpace.value) setSidebarView('cloud-space')
     else if (environments && showContainers.value) setSidebarView('containers')
-    else if (!settings && !files && !environments && sidebarView.value !== 'conversations') {
+    else if (
+      isMobile.value &&
+      !settings &&
+      !files &&
+      !environments &&
+      sidebarView.value !== 'conversations'
+    ) {
       setSidebarView('conversations')
     }
   },
   { immediate: true }
 )
+
+const effectiveSettingsSection = computed<SettingsSection | ''>(() => {
+  if (!isSettings.value) return ''
+  if (settingsSection.value) return settingsSection.value
+  if (isMobile.value) return ''
+  return isAuthEnabled.value ? 'account' : 'features'
+})
 
 const handleNavigate = async (view: SidebarView) => {
   if (compact.value && !isSettings.value && view === sidebarView.value) {
@@ -192,13 +221,15 @@ const handleNavigate = async (view: SidebarView) => {
   const before = sidebarView.value
   const resolved = resolveView(view)
   setSidebarView(resolved)
-  if (resolved === 'cloud-space') {
-    if (await goToFiles()) setSidebarView(resolveView(before))
-    return
-  }
-  if (resolved === 'containers') {
-    if (await goToEnvironments()) setSidebarView(resolveView(before))
-    return
+  if (isMobile.value) {
+    if (resolved === 'cloud-space') {
+      if (await goToFiles()) setSidebarView(resolveView(before))
+      return
+    }
+    if (resolved === 'containers') {
+      if (await goToEnvironments()) setSidebarView(resolveView(before))
+      return
+    }
   }
   if (isDestination.value && (await leaveDestination())) setSidebarView(resolveView(before))
 }
@@ -208,24 +239,82 @@ const handleSelectEnvironment = (id: string) => {
   void goToEnvironments(id)
 }
 
-const handleSelectFilesPath = (path: string) => {
+const openFilesPath = (path: string) => {
   closeDrawer()
   void goToFiles(path, { openMobile: isMobile.value })
 }
 
-const handleQuoteFile = (file: { id: string; name: string; path: string }) => {
+const handleTreePreviewFile = (entry: CloudFile) => {
+  if (entry.is_dir) return
+  closeDrawer()
+  const key = cloudEntryKey(entry)
+  const previewKind = normalizePreviewKind(entry.preview_kind, entry.name, entry.content_type)
+  const previewPayload: PreviewFile = {
+    source: 'cloud-space',
+    id: key,
+    ...(entry.entry_token ? { entryToken: entry.entry_token } : {}),
+    ...(entry.version !== undefined ? { version: entry.version } : {}),
+    name: entry.name,
+    path: entry.path,
+    size: entry.size ?? 0,
+    contentType: entry.content_type || 'application/octet-stream',
+    previewKind,
+    previewable: entry.previewable ?? previewKind !== 'unsupported',
+  }
+  if (isFiles.value) {
+    const clean = normalizeSpacePath(entry.path)
+    const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : ''
+    fileSelection.value = { directory: dir, entryId: entry.id, file: previewPayload }
+    void goToFiles(dir, { openMobile: isMobile.value })
+    return
+  }
+  void chatFilePreview.open(previewPayload)
+}
+
+type QuotedSpaceFileInput = {
+  id: string
+  fileId?: string
+  name: string
+  path: string
+  size?: number
+  contentType?: string
+}
+
+const chatStore = useChatStore()
+
+const handleQuoteFile = (file: QuotedSpaceFileInput) => {
+  // If already in continuous chat with a live AgentChatCard, route straight into
+  // its single quote admission path (cap/mode check, focus, and toast).
+  if (!isDestination.value && chatCardRef.value?.quoteSpaceFile) {
+    chatCardRef.value.quoteSpaceFile(file)
+    return
+  }
+
   const existingKey = shownKey.value ?? displayedKey.value
   const targetKey = existingKey ?? drafts.ensureEmptyDraft().key
-  const token = file.path.trim()
-  if (token) {
-    const recovered = chatStore.inboxComposerDrafts[targetKey]
-    const prev = recovered?.text ?? chatStore.drafts[targetKey] ?? ''
-    const sep = prev && !/\s$/.test(prev) ? ' ' : ''
-    const next = `${prev}${sep}${token} `
-    chatStore.setDraft(targetKey, next)
-    if (recovered) chatStore.saveInboxComposerDraft(targetKey, next, recovered.attachments)
+  if (
+    chatCardRef.value?.quoteSpaceFile &&
+    displayedKey.value !== null &&
+    displayedKey.value === targetKey
+  ) {
+    chatCardRef.value.quoteSpaceFile(file)
+  } else {
+    const resolvedFileId = file.fileId || file.id
+    const picked = toComposerPickedAttachment(
+      buildPickedAttachment({
+        fileId: resolvedFileId,
+        name: file.name,
+        contentType: file.contentType || 'application/octet-stream',
+        size: file.size ?? 0,
+        spacePath: file.path,
+      })
+    )
+    const currentDraftAttachments = chatStore.composerImageDrafts.get(targetKey) ?? []
+    if (!currentDraftAttachments.some((item) => item.fileId === resolvedFileId)) {
+      chatStore.composerImageDrafts.set(targetKey, [...currentDraftAttachments, picked])
+    }
   }
-  setSidebarView('conversations')
+  if (isMobile.value) setSidebarView('conversations')
   if (shownKey.value) {
     void leaveDestination()
   } else if (existingKey) {
@@ -483,6 +572,7 @@ const toolSourceRunActive = computed(() =>
 const mobileWorkspaceOverlay = computed(
   () => isMobile.value && workspaceOpen.value && !isDestination.value
 )
+const sidebarOffscreen = computed(() => isMobile.value && contentActive.value && !slideOut.value)
 
 const RESIZE_STEP = 16
 // Only the selection survives a destination switch. The panes release requests,
@@ -680,7 +770,7 @@ watch(
         isMobile && !suppressBreakpointTransition && !instantBack
           ? 'transition-transform ease-layout duration-(--motion-layout-duration)'
           : 'transition-none',
-        isMobile && contentActive && !slideOut ? '-translate-x-full' : '',
+        sidebarOffscreen ? '-translate-x-full' : '',
         slideOut ? '!translate-x-0' : '',
       ]"
       @transitionend.self="onTrackTransitionEnd"
@@ -689,8 +779,8 @@ watch(
       <div
         ref="sidebarEl"
         tabindex="-1"
-        :inert="(mobileConversationStack && contentActive) || mobileWorkspaceOverlay || undefined"
-        :aria-hidden="mobileWorkspaceOverlay || undefined"
+        :inert="sidebarOffscreen || mobileWorkspaceOverlay || undefined"
+        :aria-hidden="(sidebarOffscreen && isDestination) || mobileWorkspaceOverlay || undefined"
         class="w-full shrink-0 h-full relative sidebar-container z-30 flex md:flex-row md:gap-[var(--shell-seam)] md:py-[var(--shell-edge)] md:pl-[var(--shell-edge)] md:pr-0"
         :class="[
           slideOut
@@ -714,14 +804,6 @@ watch(
           @navigate="handleNavigate"
           @settings="toggleSettings"
         />
-        <SettingsList
-          v-if="mobileSettings"
-          embedded
-          :full-bleed="fullBleed"
-          :active-section="settingsSection"
-          class="flex-1 min-w-0 min-h-0"
-          @select="goToSettings"
-        />
         <div
           class="sidebar-list contents md:flex flex-1 min-w-0 min-h-0"
           :class="{
@@ -734,9 +816,18 @@ watch(
           :style="compact ? { width: `${drawerWidth - SHELL_CHROME}px` } : undefined"
           :inert="listHidden || undefined"
         >
+          <SettingsList
+            v-if="isSettings"
+            embedded
+            :collapsed="sidebarCollapsed"
+            :full-bleed="fullBleed"
+            :active-section="effectiveSettingsSection"
+            class="flex-1 min-w-0 min-h-0"
+            @select="goToSettings"
+          />
           <ChatSidebar
             v-if="sidebarView === 'conversations' && !isFiles && !isEnvironments"
-            v-show="!mobileSettings"
+            v-show="!isSettings"
             class="flex-1 min-w-0 min-h-0"
             :class="{
               'mobile-message-list': mobileConversationStack && conversationPeek && listInsetReady,
@@ -759,17 +850,32 @@ watch(
             @create="handleCreateConversation"
           />
           <FileSpaceMasterTree
-            v-if="showCloudSpace && !mobileSettings && (isFiles || sidebarView === 'cloud-space')"
+            v-else-if="showCloudSpace && !isSettings && (isFiles || sidebarView === 'cloud-space')"
             class="flex-1 min-w-0 min-h-0"
             :active-path="filesPath"
+            :active-file-id="!isFiles ? chatFilePreview.currentFile?.id : fileSelection?.file.id"
             :collapsed="sidebarCollapsed"
+            :in-chat="!isFiles && !isMobile"
             embedded
             :full-bleed="fullBleed"
-            @select="handleSelectFilesPath"
+            @select="openFilesPath"
+            @open-manager="openFilesPath"
+            @preview-file="handleTreePreviewFile"
+            @quote-file="
+              (f) =>
+                handleQuoteFile({
+                  id: f.id,
+                  fileId: f.file_id || f.id,
+                  name: f.name,
+                  path: f.path,
+                  size: f.size,
+                  contentType: f.content_type,
+                })
+            "
           />
           <EnvironmentsMasterList
-            v-if="
-              showContainers && !mobileSettings && (isEnvironments || sidebarView === 'containers')
+            v-else-if="
+              showContainers && !isSettings && (isEnvironments || sidebarView === 'containers')
             "
             class="flex-1 min-w-0 min-h-0"
             :active-id="environmentId"
@@ -862,7 +968,7 @@ watch(
           :full-bleed="fullBleed"
           class="w-full h-full"
           @back="leaveFilesDetail"
-          @navigate="handleSelectFilesPath"
+          @navigate="openFilesPath"
           @quote-file="handleQuoteFile"
         />
 
@@ -896,6 +1002,7 @@ watch(
             class="split-main flex-1 min-w-0 min-h-0 h-full flex flex-col"
           >
             <ChatCard
+              ref="chatCardRef"
               :configuration-active="!isDestination && !!displayedKey && !initialContentPending"
               :connected="activityFeed.state.value === 'live'"
               :conversation="displayedConversation"
@@ -935,6 +1042,7 @@ watch(
               "
               @stop="stopStreaming(displayedKey)"
               @back="goBack"
+              @open-files="openFilesPath"
               @open-settings="goToSettings"
             />
           </div>
@@ -957,6 +1065,7 @@ watch(
             @close-file="handleClosePreview"
             @close-tool-source="handleCloseToolSource"
             @close-terminal="handleCloseTerminalPane"
+            @file-saved="bumpFileSpaceTree"
             @open-in-destination="handleOpenInDestination"
             @grow="growChatInspector"
             @shrink="shrinkChatInspector"

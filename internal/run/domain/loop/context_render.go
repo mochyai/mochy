@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/mochyai/mochy/internal/msg/wire"
@@ -16,6 +17,7 @@ const (
 	untrustedDataNote   = untrustedDataPrefix + "."
 	// Legacy entries without structured note IDs match the original trailing prose.
 	legacyUntrustedDataNote = untrustedDataPrefix + ", and stop it with TaskStop when no longer needed."
+	chatFileLinksNote       = "In the chat interface where you interact with the user, a file or image link placed on its own line renders as a standalone card (typically suited for presenting key deliverables) and splits the surrounding text into separate text bubbles, whereas a file reference placed inline within a sentence renders as a compact inline button. Both cards and inline buttons can be clicked directly by the user to preview, download, and perform other actions. Adjust your pacing with this in mind to optimize the user's reading experience."
 )
 
 // desiredNotes returns the static system note IDs required when hasTools is true,
@@ -24,7 +26,7 @@ func desiredNotes(hasTools bool) []string {
 	if !hasTools {
 		return nil
 	}
-	return []string{wire.ContextNoteUntrustedData}
+	return []string{wire.ContextNoteUntrustedData, wire.ContextNoteChatFileLinks}
 }
 
 // renderNotes maps structured note IDs to their frozen prose in fixed order.
@@ -34,6 +36,8 @@ func renderNotes(ids []string) []string {
 		switch id {
 		case wire.ContextNoteUntrustedData:
 			out = append(out, untrustedDataNote)
+		case wire.ContextNoteChatFileLinks:
+			out = append(out, chatFileLinksNote)
 		}
 	}
 	return out
@@ -149,12 +153,16 @@ func renderEpochTodo(todoActive bool, compactedTodos []toolsdomain.TodoItem) str
 
 // renderEpochText renders the frozen model-visible prose of a ContextEpoch;
 // schemasUpdated adds the note that tool schemas changed. When tools are
-// declared, the Epoch head carries untrustedDataNote once (cached across
-// turns) so mid-conversation untrusted notices do not repeat a multi-line
-// preamble. Returns "" when no section applies (e.g., pure 0-tool chat with
-// no env prose) so CompileContext skips emitting an empty user message.
+// declared, the Epoch head carries untrustedDataNote at (1) and
+// chatFileLinksNote at (4) after File Space and Execution environment (cached
+// across turns) so mid-conversation notices do not repeat static preambles.
+// Returns "" when no section applies (e.g., pure 0-tool chat with no env
+// prose) so CompileContext skips emitting an empty user message.
 func renderEpochText(ep wire.ContextEpoch, recovered []PlannedRecoveredSkill, omitted []string, prevCS wire.CloudSpaceState, prevEE *wire.ExecEnvState, readActive, cloudActive, todoActive bool, compactedTodos []toolsdomain.TodoItem, schemasUpdated bool) string {
-	sections := renderNotes(ep.Notes)
+	var sections []string
+	if slices.Contains(ep.Notes, wire.ContextNoteUntrustedData) {
+		sections = append(sections, untrustedDataNote)
+	}
 	if cloudActive {
 		cs := ep.Env.CloudSpace
 		hint := renderFileSpace(cs, prevCS, readActive, false)
@@ -162,6 +170,9 @@ func renderEpochText(ep wire.ContextEpoch, recovered []PlannedRecoveredSkill, om
 	}
 	if s := renderExecEnv(ep.Env.ExecEnv, prevEE, true); s != "" {
 		sections = append(sections, s)
+	}
+	if slices.Contains(ep.Notes, wire.ContextNoteChatFileLinks) {
+		sections = append(sections, chatFileLinksNote)
 	}
 	if len(ep.DisabledTools) > 0 {
 		sections = append(sections, fmt.Sprintf(

@@ -20,33 +20,26 @@ import (
 	"github.com/mochyai/mochy/internal/resourceuri"
 )
 
-// resolvedAttachmentJSON is what one reference shows: the stored image, its
-// preview (Data only in history, within the response's inline budget), the
-// original a scaled copy was made from, the key that merges every
-// occurrence of the picture (wire.ImageOriginKey), the seconds its URL
-// still has, and Deleted when the attachment was revoked.
+// resolvedAttachmentJSON is what one reference shows: either an image with its
+// preview (Data only in history, within the response's inline budget) and
+// origin key, or a non-image file attachment from attachment:/.
 type resolvedAttachmentJSON struct {
-	Key       string `json:"key"`
+	Kind      string `json:"kind,omitempty"`
+	Key       string `json:"key,omitempty"`
 	FileID    string `json:"file_id,omitempty"`
-	Mime      string `json:"mime"`
+	Name      string `json:"name,omitempty"`
+	Mime      string `json:"mime,omitempty"`
 	Size      int64  `json:"size,omitempty"`
+	SpacePath string `json:"space_path,omitempty"`
 	URL       string `json:"url,omitempty"`
 	Data      string `json:"data,omitempty"`
 	SourceRef string `json:"source_ref,omitempty"`
-	OriginKey string `json:"origin_key"`
+	OriginKey string `json:"origin_key,omitempty"`
 	ExpiresIn *int   `json:"expires_in,omitempty"`
 	Deleted   bool   `json:"deleted,omitempty"`
 }
 
 func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, a app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool) resolvedAttachmentJSON {
-	out := resolvedAttachmentJSON{
-		Key:       a.Image.Key,
-		FileID:    a.Image.FileID,
-		Mime:      a.Image.Mime,
-		Size:      a.Image.Size,
-		SourceRef: a.Image.SourceRef.Format(),
-		OriginKey: a.OriginKey,
-	}
 	attBranch := a.SourceBranch
 	if attBranch == "" {
 		attBranch = fallbackBranch
@@ -54,6 +47,41 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBr
 	refID := ""
 	if attBranch != "" && a.Ref.Valid() {
 		refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
+	}
+	if a.IsFile {
+		out := resolvedAttachmentJSON{
+			Kind:      "file",
+			Key:       a.File.Key,
+			FileID:    a.File.FileID,
+			Name:      a.File.Name,
+			Mime:      a.File.Mime,
+			Size:      a.File.Size,
+			SpacePath: a.SpacePath,
+		}
+		if a.Deleted || deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(a.File.FileID), key: a.File.Key}] {
+			out.Deleted = true
+			return out
+		}
+		if mt, isImg := filesdomain.ImageMediaType(a.File.Mime); isImg && a.File.Key != "" {
+			out.Kind = "image"
+			out.Mime = mt
+			out.OriginKey = a.File.Key
+			p := h.preview(ctx, owner, a.File.Key, inlineRemaining)
+			out.URL = p.url
+			out.Data = p.data
+			out.ExpiresIn = p.expiresIn
+		}
+		return out
+	}
+	out := resolvedAttachmentJSON{
+		Kind:      "image",
+		Key:       a.Image.Key,
+		FileID:    a.Image.FileID,
+		Mime:      a.Image.Mime,
+		Size:      a.Image.Size,
+		SpacePath: a.SpacePath,
+		SourceRef: a.Image.SourceRef.Format(),
+		OriginKey: a.OriginKey,
 	}
 	if a.Deleted || deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(a.Image.FileID), key: a.Image.Key}] {
 		out.Deleted = true
@@ -127,7 +155,7 @@ func (h *handler) resolveAttachments(w http.ResponseWriter, r *http.Request) {
 	}
 	var checks []filesapp.RefCheckItem
 	for _, a := range found {
-		if a.Deleted || a.Image.Key == "" {
+		if a.Deleted {
 			continue
 		}
 		attBranch := a.SourceBranch
@@ -137,6 +165,16 @@ func (h *handler) resolveAttachments(w http.ResponseWriter, r *http.Request) {
 		refID := ""
 		if attBranch != "" && a.Ref.Valid() {
 			refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
+		}
+		if a.IsFile {
+			if a.File.Key == "" {
+				continue
+			}
+			checks = append(checks, filesapp.RefCheckItem{RefID: refID, FileID: filesdomain.FileID(a.File.FileID), Key: a.File.Key})
+			continue
+		}
+		if a.Image.Key == "" {
+			continue
 		}
 		checks = append(checks, filesapp.RefCheckItem{RefID: refID, FileID: filesdomain.FileID(a.Image.FileID), Key: a.Image.Key})
 	}
@@ -205,6 +243,9 @@ func (h *handler) attachmentContent(w http.ResponseWriter, r *http.Request) {
 	if auth.IsImage && auth.Image.Key != "" {
 		openKey = auth.Image.Key
 	}
+	isImage := auth.IsImage
+	attName := auth.Name
+	attMime := auth.Mime
 
 	rangeHdr := r.Header.Get("Range")
 	var (
@@ -236,27 +277,23 @@ func (h *handler) attachmentContent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	headers := w.Header()
-	if auth.IsImage {
+	if isImage {
 		mt, ok := filesdomain.ImageMediaType(http.DetectContentType(sample))
-		if !ok || (m.ID != "" && m.Use != filesdomain.UseAttachment) {
+		if !ok {
 			h.writeError(w, r, app.ErrImageNotFound)
 			return
 		}
 		headers.Set("Content-Type", mt)
 		headers.Set("Content-Disposition", "inline")
 	} else {
-		if m.ID != "" && m.Use != filesdomain.UseAttachment {
-			h.writeError(w, r, app.ErrImageNotFound)
-			return
-		}
-		name := auth.Name
+		name := attName
 		if name == "" {
 			name = m.Name
 		}
 		if name == "" {
 			name = "attachment"
 		}
-		ct := safeAttachmentContentType(auth.Mime, sample)
+		ct := safeAttachmentContentType(attMime, sample)
 		disp := "attachment"
 		if ct == "application/pdf" && (r.URL.Query().Get("inline") == "1" || r.URL.Query().Get("inline") == "true") {
 			disp = "inline"

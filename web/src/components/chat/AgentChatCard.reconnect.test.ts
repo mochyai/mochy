@@ -70,7 +70,7 @@ async function setup(connected: boolean) {
 const sendDisabled = (w: Awaited<ReturnType<typeof setup>>) =>
   w.get('[data-send]').attributes('disabled') !== undefined
 const uploadDisabled = (w: Awaited<ReturnType<typeof setup>>) =>
-  w.get('[aria-label="上传文件或图片"]').attributes('disabled') !== undefined
+  w.get('[aria-label="上传图片"]').attributes('disabled') !== undefined
 const responderState = (w: Awaited<ReturnType<typeof setup>>) =>
   w.get('[data-responder]').attributes('data-state')
 

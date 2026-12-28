@@ -5,8 +5,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatCard from './ChatCard.vue'
 import { useToolSourceStore } from '@/features/chat/stores/toolSourceStore'
 import type { Message } from '@/features/chat/types'
+import { useFilePreviewStore } from '@/features/file-preview'
+import type { CloudFile } from '@/features/cloud-space'
+import { notifyAccountReset } from '@/shared/lib/accountReset'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
+import { COMPOSER_FILE_QUOTE_KEY } from './image/composerFileQuote'
+import type { SpacePickedAttachment } from './image/useComposerAttachments'
+import { RESOLVE_DEBOUNCE_MS } from './messageBubble/useMarkdownAttachments'
 import { LONG_PRESS_MS } from './messageMenu/useMessageMenuTrigger'
 import { closeMessageMenu, menuActions, openMessageMenu } from '@/test/messageMenu'
+
+const spaceApi = vi.hoisted(() => ({
+  resolveCloudSpacePaths: vi.fn<() => Promise<Record<string, CloudFile>>>(),
+}))
+
+vi.mock('@/features/cloud-space', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/cloud-space')>()
+  return {
+    ...actual,
+    resolveCloudSpacePaths: spaceApi.resolveCloudSpacePaths,
+  }
+})
 
 vi.mock('@/features/chat/composables/useModelManagement', () => ({
   useModelManagement: () => ({ models: ref([]), getModelById: () => undefined }),
@@ -41,6 +60,8 @@ const msg = (id: string, role: Message['role'], extra: Partial<Message> = {}): M
 let wrapper: VueWrapper | undefined
 const writeText = vi.fn<(text: string) => Promise<void>>()
 beforeEach(() => {
+  notifyAccountReset()
+  spaceApi.resolveCloudSpacePaths.mockReset().mockResolvedValue({})
   writeText.mockResolvedValue(undefined)
   // jsdom lays nothing out, so it has no lines to move by: the selection stays put.
   Selection.prototype.modify ??= () => {}
@@ -52,6 +73,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
+  notifyAccountReset()
   document.getSelection()?.removeAllRanges()
   vi.useRealTimers()
 })
@@ -59,7 +81,7 @@ afterEach(() => {
 function setup(
   messages: Message[],
   props: Record<string, unknown> = {},
-  { teleport = false } = {}
+  { teleport = false, provide = {} }: { teleport?: boolean; provide?: Record<symbol, unknown> } = {}
 ) {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -68,6 +90,7 @@ function setup(
     props: { messages, conversationId: 'c', isStreaming: false, ...props },
     global: {
       plugins: [pinia],
+      provide,
       stubs: {
         MdPreview: mdPreviewStub,
         ChatInput: ChatInputStub,
@@ -190,6 +213,81 @@ describe('message menu: opening', () => {
     await flushPromises()
     for (const event of [shift, link]) expect(event.defaultPrevented).toBe(false)
     expect(menu(w).exists()).toBe(false)
+  })
+
+  it('right-clicking an inline file link opens the unified file menu without text selection, while surrounding prose keeps the message menu', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    spaceApi.resolveCloudSpacePaths.mockResolvedValueOnce({
+      'Projects/demo/config.json': {
+        id: 'enc-cfg',
+        file_id: 'f-cfg',
+        name: 'config.json',
+        path: 'Projects/demo/config.json',
+        is_dir: false,
+        size: 128,
+        content_type: 'application/json',
+        created_at: '2026-10-01T00:00:00Z',
+      },
+    })
+    const quoteSpaceFile = vi.fn<(item: SpacePickedAttachment) => void>()
+    const w = setup(
+      [
+        msg('u1', 'user'),
+        msg('a1', 'assistant', {
+          content:
+            '查看 [config.json](space:/Projects/demo/config.json) <a href="#" data-deliverable-ref="space:/Projects/demo/config.json"><span data-deliverable-label="">config.json</span></a> 或编辑',
+        }),
+      ],
+      {},
+      {
+        provide: {
+          [COMPOSER_FILE_QUOTE_KEY as symbol]: {
+            canQuote: () => true,
+            quoteSpaceFile,
+          },
+        },
+      }
+    )
+    useCapabilitiesStore().cloudSpace = true
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(RESOLVE_DEBOUNCE_MS)
+    await flushPromises()
+
+    const link = w.get('a[data-deliverable-ref]').element
+    selectText(link)
+    const event = rightClick(link)
+    await flushPromises()
+    expect(event.defaultPrevented).toBe(true)
+    expect(document.getSelection()!.isCollapsed).toBe(true)
+    expect(menuActions(w)).toEqual(['preview', 'quote', 'download', 'retry', 'share'])
+
+    const openSpy = vi.spyOn(useFilePreviewStore(), 'open').mockResolvedValue(undefined)
+    await item(w, 'preview').trigger('click')
+    await flushPromises()
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'cloud-space',
+        id: 'enc-cfg',
+        name: 'config.json',
+      })
+    )
+
+    rightClick(link)
+    await flushPromises()
+    await item(w, 'quote').trigger('click')
+    await flushPromises()
+    expect(quoteSpaceFile).toHaveBeenCalledTimes(1)
+    expect(quoteSpaceFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileId: 'f-cfg',
+        name: 'config.json',
+        spacePath: 'Projects/demo/config.json',
+      })
+    )
+
+    rightClick(w.get('[data-message-id="a1"] [data-message-text]').element)
+    await flushPromises()
+    expect(menuActions(w)).toEqual(['copy', 'retry', 'share'])
   })
 
   it('a reply that ends on a tool card opens its menu on the card: source, retry, share (no copy)', async () => {

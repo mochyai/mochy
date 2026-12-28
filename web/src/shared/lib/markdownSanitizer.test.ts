@@ -317,9 +317,55 @@ describe('markdown sanitizer: attachment images', () => {
   it.each([
     ['a plain link', 'http://cdn.test/a.png'],
     ["the server's blob path", '/api/blob/k1'],
+    ["the server's cloud-space path", '/api/cloud-space/files/id-1/content'],
+    [
+      "the server's environment content path",
+      '/api/environments/env-1/files/content?path=%2Fworkspace%2Fa.png',
+    ],
     ['inline bytes', 'data:image/png;base64,AAAA'],
   ])('accepts %s', (_, src) => {
     expect(img('<img src="attachment:/n1/2">', () => src)?.getAttribute('src')).toBe(src)
+  })
+
+  it('strips unresolved environment image src so relative paths never request the app origin', () => {
+    const unresolved = img('<img src="/workspace/chart.png" alt="chart">', () => undefined)
+    expect(unresolved?.hasAttribute('src')).toBe(false)
+    expect(unresolved?.hasAttribute('data-attachment-ref')).toBe(false)
+
+    const resolved = img('<img src="/workspace/chart.png" alt="chart">', (ref) =>
+      ref === '/workspace/chart.png'
+        ? '/api/environments/env-1/files/content?path=%2Fworkspace%2Fchart.png'
+        : undefined
+    )
+    expect(resolved?.getAttribute('src')).toBe(
+      '/api/environments/env-1/files/content?path=%2Fworkspace%2Fchart.png'
+    )
+    expect(resolved?.getAttribute('data-attachment-ref')).toBe('/workspace/chart.png')
+  })
+
+  it('re-evaluates streaming sanitizer blocks holding environment file links and images', () => {
+    const resolved: { src?: string } = {}
+    const sanitize = createStreamingSanitizer((node) => node.textContent ?? '', {
+      resolveAttachmentSrc: (ref) => (ref === '/workspace/chart.png' ? resolved.src : undefined),
+    })
+    const html = '<p><img src="/workspace/chart.png" alt="chart"></p>'
+    expect(
+      parse(
+        sanitize(html)
+          .map((b) => b.html)
+          .join('')
+      ).querySelector('img[src]')
+    ).toBeNull()
+    resolved.src = '/api/environments/env-1/files/content?path=%2Fworkspace%2Fchart.png'
+    expect(
+      parse(
+        sanitize(html)
+          .map((b) => b.html)
+          .join('')
+      )
+        .querySelector('img')
+        ?.getAttribute('src')
+    ).toBe('/api/environments/env-1/files/content?path=%2Fworkspace%2Fchart.png')
   })
 
   it.each([
@@ -502,5 +548,117 @@ describe('MdPreview with the sanitizer', () => {
     const labels = root.querySelectorAll('label')
     expect(labels).toHaveLength(2)
     labels.forEach((label) => expect(label.getAttribute('onclick')).toMatch(/^this\.getRootNode/))
+  })
+})
+
+describe('markdown sanitizer: inline deliverable links', () => {
+  it('prepends the file-type icon and sets a path title only when it differs from the label', () => {
+    const nested = parse(
+      sanitizeMarkdownHtml('<a href="space:/Project/config.json">config.json</a>', {
+        allowDeliverableLinks: true,
+      })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(nested?.getAttribute('href')).toBe('#')
+    expect(nested?.getAttribute('data-deliverable-ref')).toBe('space:/Project/config.json')
+    expect(nested?.getAttribute('title')).toBe('Project/config.json')
+    expect(
+      nested?.querySelector('svg[data-deliverable-icon]')?.getAttribute('data-deliverable-icon')
+    ).toBe('config')
+    expect(nested?.textContent?.trim()).toBe('config.json')
+
+    const rootFile = parse(
+      sanitizeMarkdownHtml('<a href="space:/spec.md">spec.md</a>', {
+        allowDeliverableLinks: true,
+      })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(rootFile?.hasAttribute('title')).toBe(false)
+    expect(
+      rootFile?.querySelector('svg[data-deliverable-icon]')?.getAttribute('data-deliverable-icon')
+    ).toBe('doc')
+  })
+
+  it.each([
+    ['space:/Reports/q4.xlsx', 'q4.xlsx', 'sheet'],
+    ['space:/Decks/roadmap.pptx', 'roadmap.pptx', 'slide'],
+    ['space:/Docs/proposal.docx', 'proposal.docx', 'doc'],
+    ['space:/src/engine.cpp', 'engine.cpp', 'code'],
+    ['space:/notebooks/train.ipynb', 'train.ipynb', 'code'],
+    ['space:/Dockerfile', 'Dockerfile', 'config'],
+    ['space:/scripts/deploy.sh', 'deploy.sh', 'script'],
+    ['space:/db/schema.sql', 'schema.sql', 'db'],
+    ['space:/dist/bundle.tar.gz', 'bundle.tar.gz', 'archive'],
+  ])('classifies %s as %s icon', (href, label, expected) => {
+    const link = parse(
+      sanitizeMarkdownHtml(`<a href="${href}">${label}</a>`, { allowDeliverableLinks: true })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(
+      link?.querySelector('svg[data-deliverable-icon]')?.getAttribute('data-deliverable-icon')
+    ).toBe(expected)
+  })
+
+  it('uses resolved attachment metadata for icon and title without leaking attachment URIs', () => {
+    const html = '<a href="attachment:/n1/0">这份报表</a>'
+    const link = parse(
+      sanitizeMarkdownHtml(html, {
+        allowDeliverableLinks: true,
+        resolveDeliverableLink: (ref) =>
+          ref === 'attachment:/n1/0' ? { icon: 'sheet', title: 'Q4-report.csv' } : undefined,
+      })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(link?.getAttribute('data-deliverable-ref')).toBe('attachment:/n1/0')
+    expect(link?.getAttribute('title')).toBe('Q4-report.csv')
+    expect(
+      link?.querySelector('svg[data-deliverable-icon]')?.getAttribute('data-deliverable-icon')
+    ).toBe('sheet')
+
+    const unresolved = parse(
+      sanitizeMarkdownHtml(html, { allowDeliverableLinks: true })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(unresolved?.hasAttribute('title')).toBe(false)
+    expect(
+      unresolved?.querySelector('svg[data-deliverable-icon]')?.getAttribute('data-deliverable-icon')
+    ).toBe('file')
+  })
+
+  it('decorates valid environment file links and rejects spoofed raw HTML deliverable attributes', () => {
+    const envLink = parse(
+      sanitizeMarkdownHtml('<a href="/workspace/report.pdf">report.pdf</a>', {
+        allowDeliverableLinks: true,
+      })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(envLink?.getAttribute('href')).toBe('#')
+    expect(envLink?.getAttribute('data-deliverable-ref')).toBe('/workspace/report.pdf')
+    expect(envLink?.getAttribute('title')).toBe('/workspace/report.pdf')
+    expect(envLink?.querySelector('span[data-deliverable-label]')?.textContent).toBe('report.pdf')
+
+    const unavailable = parse(
+      sanitizeMarkdownHtml('<a href="/workspace/report.pdf">report.pdf</a>', {
+        allowDeliverableLinks: true,
+        resolveDeliverableLink: () => ({
+          icon: 'doc',
+          unavailable: true,
+          unavailableReason: '所在环境已休眠',
+        }),
+      })
+    ).querySelector('a[data-deliverable-ref]')
+    expect(unavailable?.getAttribute('data-deliverable-unavailable')).toBe('true')
+    expect(unavailable?.getAttribute('aria-disabled')).toBe('true')
+    expect(unavailable?.getAttribute('title')).toBe('所在环境已休眠')
+
+    const spoofed = parse(
+      sanitizeMarkdownHtml(
+        '<a href="#" data-deliverable-ref="space:/secret.txt" data-deliverable-unavailable="true" class="deliverable-inline-link is-unavailable">spoof</a>' +
+          '<a href="https://evil.test" data-deliverable-ref="/workspace/a.txt">phish</a>' +
+          '<span data-deliverable-ref="space:/secret.txt">span</span>' +
+          '<img src="https://evil.test/x.png" data-attachment-ref="attachment:/n1/0">',
+        { allowDeliverableLinks: true, resolveAttachmentSrc: () => undefined }
+      )
+    )
+    expect(spoofed.querySelectorAll('[data-deliverable-ref]')).toHaveLength(0)
+    expect(spoofed.querySelectorAll('[data-deliverable-unavailable]')).toHaveLength(0)
+    expect(spoofed.querySelectorAll('[data-deliverable-icon]')).toHaveLength(0)
+    expect(spoofed.querySelectorAll('[data-attachment-ref]')).toHaveLength(0)
+    const phish = spoofed.querySelector('a[href="https://evil.test"]')
+    expect(phish?.textContent).toBe('phish')
   })
 })

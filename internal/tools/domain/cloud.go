@@ -20,7 +20,8 @@ const (
 )
 
 // IsCloudTool reports whether name is a cloud-space tool (current unified
-// file-space tools or retired legacy cloud/object tools for transcript compat).
+// file-space tools or retired tools such as FileDownloadLink, cloud_pull, and
+// get_download_url kept for historical transcript compatibility).
 func IsCloudTool(name string) bool {
 	switch name {
 	case ToolCopy, ToolMove, ToolFileInfo, ToolFileDownloadLink,

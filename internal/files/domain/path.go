@@ -75,3 +75,9 @@ func (p Path) Base() string { return p.s[strings.LastIndexByte(p.s, '/')+1:] }
 func (p Path) Within(dir Path) bool {
 	return dir.s == "" || p.s == dir.s || strings.HasPrefix(p.s, dir.s+"/")
 }
+
+// IsAgentsPath reports whether p is the reserved .agents directory or lies
+// beneath it.
+func IsAgentsPath(p Path) bool {
+	return p.s == ".agents" || strings.HasPrefix(p.s, ".agents/")
+}

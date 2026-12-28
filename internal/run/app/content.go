@@ -20,6 +20,8 @@ import (
 func content(m *msg.Message) (inboxdomain.Content, error) {
 	texts := make([]string, 0, len(m.UserInputMultiContent))
 	var files []string
+	var imageMetas []inboxdomain.ImageMeta
+	anyImageMeta := false
 	var attachments []inboxdomain.Attachment
 	var quoted []*resourceuri.AttachmentRef
 	anyQuoted := false
@@ -35,6 +37,14 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 				return inboxdomain.Content{}, fmt.Errorf("run: %w: %w: %s", ErrUnsupportedContent, domain.ErrImageMIME, p.Image.MIMEType)
 			}
 			files = append(files, inboxdomain.InlineImage(bare, *p.Image.Base64Data))
+			im := inboxdomain.ImageMeta{
+				FileID: msg.InputFileID(p),
+				Size:   msg.InputFileSize(p),
+			}
+			if im != (inboxdomain.ImageMeta{}) {
+				anyImageMeta = true
+			}
+			imageMetas = append(imageMetas, im)
 			quoted = append(quoted, nil)
 		case p.Type == "image_url" && p.Image != nil && p.Image.Base64Data == nil && p.Image.URL == nil:
 			key, ok := msg.InputBlobKey(p)
@@ -46,6 +56,14 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 				return inboxdomain.Content{}, err
 			}
 			files = append(files, f)
+			im := inboxdomain.ImageMeta{
+				FileID: msg.InputFileID(p),
+				Size:   msg.InputFileSize(p),
+			}
+			if im != (inboxdomain.ImageMeta{}) {
+				anyImageMeta = true
+			}
+			imageMetas = append(imageMetas, im)
 			var q *resourceuri.AttachmentRef
 			if ref := msg.InputQuotedRef(p); !ref.IsZero() {
 				q, anyQuoted = &ref, true
@@ -68,10 +86,13 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 			return inboxdomain.Content{}, fmt.Errorf("run: %w: %q", ErrUnsupportedContent, p.Type)
 		}
 	}
+	if !anyImageMeta {
+		imageMetas = nil
+	}
 	if !anyQuoted {
 		quoted = nil
 	}
-	c := inboxdomain.Content{Text: m.Content, Files: files, Attachments: attachments, Quoted: quoted}
+	c := inboxdomain.Content{Text: m.Content, Files: files, ImageMetas: imageMetas, Attachments: attachments, Quoted: quoted}
 	if c.Text == "" {
 		c.Text = domain.JoinText(texts)
 	}

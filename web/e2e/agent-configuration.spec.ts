@@ -525,7 +525,7 @@ for (const workspace of ['file', 'terminal'] as const) {
       await expect(page.getByRole('complementary', { name: '文件预览' })).toBeVisible()
       await page.getByRole('button', { name: '关闭预览', exact: true }).click()
     } else {
-      if (isMobile) await page.getByText('terminal', { exact: true }).first().click()
+      await page.getByText('terminal', { exact: true }).first().click()
       await page.getByText('终端', { exact: true }).first().click()
       await expect(page.getByText('ready')).toBeVisible()
     }

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,18 +37,34 @@ func (discardReclaims) EnqueueTx(context.Context, storepkg.Tx, workapp.EnqueueRe
 }
 
 // hookBlobs wraps a localfs store so a test can inject a deterministic
-// callback on Open (for example, overwriting an entry between sniff and read).
+// callback on Open or Put (for example, mutating an entry between read and write).
 type hookBlobs struct {
 	*localfs.Store
+	mu     sync.Mutex
 	onOpen func()
+	onPut  func()
 }
 
 func (h *hookBlobs) Get(ctx context.Context, key string, opts blob.GetOpts) (io.ReadCloser, blob.Info, error) {
-	if fn := h.onOpen; fn != nil {
-		h.onOpen = nil
+	h.mu.Lock()
+	fn := h.onOpen
+	h.onOpen = nil
+	h.mu.Unlock()
+	if fn != nil {
 		fn()
 	}
 	return h.Store.Get(ctx, key, opts)
+}
+
+func (h *hookBlobs) Put(ctx context.Context, key string, r io.Reader, opts blob.PutOpts) (blob.Info, error) {
+	h.mu.Lock()
+	fn := h.onPut
+	h.onPut = nil
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return h.Store.Put(ctx, key, r, opts)
 }
 
 type fixture struct {

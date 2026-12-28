@@ -1320,7 +1320,7 @@ describe('ChatLayout', () => {
       state.isDestination.value = true
       state.isSettings.value = true
       state.sidebarView.value = 'cloud-space'
-      state.goToEnvironments.mockResolvedValueOnce(true)
+      state.leaveDestination.mockResolvedValueOnce(true)
 
       const wrapper = mount(ChatLayout, { global: { stubs: paneStubs } })
       await flushPromises()
@@ -1328,7 +1328,7 @@ describe('ChatLayout', () => {
       await wrapper.get('nav[aria-label="主导航"] button[title="环境"]').trigger('click')
       await flushPromises()
 
-      expect(state.goToEnvironments).toHaveBeenCalledTimes(1)
+      expect(state.leaveDestination).toHaveBeenCalledTimes(1)
       expect(state.sidebarView.value).toBe('cloud-space')
       wrapper.unmount()
     })
@@ -1345,16 +1345,126 @@ describe('ChatLayout', () => {
 
       wrapper.findComponent({ name: 'FileSpaceDetailView' }).vm.$emit('quote-file', {
         id: 'f-1',
+        fileId: 'f-1',
         name: 'readme.md',
-        path: 'space:/docs/readme.md',
+        path: 'docs/readme.md',
+        size: 128,
+        contentType: 'text/markdown',
       })
       await flushPromises()
 
       expect(state.openDraft).toHaveBeenCalledTimes(1)
       const draftKey = state.openDraft.mock.calls[0]![0]
-      expect(useChatStore().drafts[draftKey]).toBe('space:/docs/readme.md ')
+      expect(useChatStore().drafts[draftKey]).toBeUndefined()
+      expect(useChatStore().composerImageDrafts.get(draftKey)).toEqual([
+        expect.objectContaining({
+          fileId: 'f-1',
+          name: 'readme.md',
+          spacePath: 'docs/readme.md',
+          kind: 'file',
+        }),
+      ])
       expect(state.leaveDestination).not.toHaveBeenCalled()
-      expect(state.sidebarView.value).toBe('conversations')
+      expect(state.sidebarView.value).toBe('cloud-space')
+      wrapper.unmount()
+    })
+
+    it('marks the offscreen sidebar inert on mobile file-space detail and restores it on the master list', async () => {
+      const state = setupMocks(true, null)
+      state.cloudSpace.value = true
+      state.isFiles.value = true
+      state.isDestination.value = true
+      state.sidebarView.value = 'cloud-space'
+      state.mobileFilesDetail.value = false
+
+      const wrapper = mount(ChatLayout, { global: { stubs } })
+      await flushPromises()
+
+      const tree = wrapper.getComponent({ name: 'FileSpaceMasterTree' }).element
+      const sidebar = tree.closest('[tabindex="-1"]')
+      expect(sidebar).not.toBeNull()
+      expect(sidebar?.hasAttribute('inert')).toBe(false)
+      expect(sidebar?.getAttribute('aria-hidden')).toBeNull()
+      expect(tree.closest('[inert]')).toBeNull()
+
+      state.mobileFilesDetail.value = true
+      await flushPromises()
+      expect(sidebar?.hasAttribute('inert')).toBe(true)
+      expect(sidebar?.getAttribute('aria-hidden')).toBe('true')
+      expect(tree.closest('[inert]')).toBe(sidebar)
+      expect(
+        wrapper.getComponent({ name: 'FileSpaceDetailView' }).element.closest('[inert]')
+      ).toBeNull()
+
+      state.mobileFilesDetail.value = false
+      await flushPromises()
+      expect(sidebar?.hasAttribute('inert')).toBe(false)
+      expect(sidebar?.getAttribute('aria-hidden')).toBeNull()
+      expect(tree.closest('[inert]')).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('keeps the file-space sidebar interactive on desktop regardless of mobileFilesDetail', async () => {
+      const state = setupMocks(false, null)
+      state.cloudSpace.value = true
+      state.isFiles.value = true
+      state.isDestination.value = true
+      state.sidebarView.value = 'cloud-space'
+      state.mobileFilesDetail.value = true
+
+      const wrapper = mount(ChatLayout, { global: { stubs } })
+      await flushPromises()
+
+      const tree = wrapper.getComponent({ name: 'FileSpaceMasterTree' }).element
+      const sidebar = tree.closest('[tabindex="-1"]')
+      expect(sidebar).not.toBeNull()
+      expect(sidebar?.hasAttribute('inert')).toBe(false)
+      expect(sidebar?.getAttribute('aria-hidden')).toBeNull()
+      expect(tree.closest('[inert]')).toBeNull()
+      expect(
+        wrapper.getComponent({ name: 'FileSpaceDetailView' }).element.closest('[inert]')
+      ).toBeNull()
+      wrapper.unmount()
+    })
+
+    it('routes cross-directory tree file clicks in /chat/files with normalized directory selection', async () => {
+      const state = setupMocks(false, null)
+      state.cloudSpace.value = true
+      state.isFiles.value = true
+      state.isDestination.value = true
+      state.sidebarView.value = 'cloud-space'
+      state.filesPath.value = 'Documents'
+
+      const detailStub = makeStub('FileSpaceDetailView', ['activePath', 'selection'])
+      const wrapper = mount(ChatLayout, {
+        global: { stubs: { ...stubs, FileSpaceDetailView: detailStub } },
+      })
+      await flushPromises()
+
+      wrapper.getComponent({ name: 'FileSpaceMasterTree' }).vm.$emit('preview-file', {
+        id: 'entry-demo',
+        file_id: 'f-demo',
+        name: 'demo.md',
+        path: '/Projects/demo.md',
+        is_dir: false,
+        size: 42,
+        content_type: 'text/markdown',
+        created_at: '2026-10-01T00:00:00Z',
+      })
+      await flushPromises()
+
+      expect(state.goToFiles).toHaveBeenCalledWith('Projects', { openMobile: false })
+      expect(wrapper.getComponent({ name: 'FileSpaceDetailView' }).props('selection')).toEqual({
+        directory: 'Projects',
+        entryId: 'entry-demo',
+        file: expect.objectContaining({
+          source: 'cloud-space',
+          id: 'f-demo',
+          name: 'demo.md',
+          path: '/Projects/demo.md',
+          previewKind: 'markdown',
+        }),
+      })
       wrapper.unmount()
     })
   })

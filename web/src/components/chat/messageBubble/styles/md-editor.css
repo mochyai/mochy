@@ -522,6 +522,66 @@
   text-decoration: underline !important;
 }
 
+/* 行内文件引用按钮：无描边、常态无底色、字重稍粗一号配文件类型图标，换行视为整体，悬停显底色 */
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link) {
+  display: inline-flex !important;
+  align-items: baseline;
+  gap: 2.5px;
+  max-width: 100%;
+  padding: 1px 6px 1px 4px;
+  margin: 0 1px;
+  border-radius: 6px;
+  border: 0 !important;
+  background-color: transparent;
+  color: var(--ink) !important;
+  font-size: inherit;
+  line-height: 1.4;
+  font-weight: 600 !important;
+  white-space: nowrap;
+  vertical-align: baseline;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: background-color var(--motion-fade-duration) var(--motion-fade);
+}
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link .deliverable-inline-icon) {
+  flex-shrink: 0;
+  align-self: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-2);
+  transition: color var(--motion-fade-duration) var(--motion-fade);
+}
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link .deliverable-inline-label) {
+  min-width: 0;
+  overflow-x: clip;
+  text-overflow: ellipsis;
+}
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link:hover) {
+  background-color: var(--fill-2);
+  color: var(--ink) !important;
+  text-decoration: none !important;
+}
+.assistant-content
+  :deep(.md-editor-preview a.deliverable-inline-link:hover .deliverable-inline-icon) {
+  color: var(--ink);
+}
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link:focus-visible) {
+  outline: 2px solid var(--mark);
+  outline-offset: 1px;
+}
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link.is-unavailable) {
+  color: var(--ink-3) !important;
+  opacity: 0.72;
+}
+.assistant-content
+  :deep(.md-editor-preview a.deliverable-inline-link.is-unavailable .deliverable-inline-icon) {
+  color: var(--ink-3);
+}
+.assistant-content :deep(.md-editor-preview a.deliverable-inline-link.is-unavailable:hover) {
+  background-color: var(--fill-1);
+  color: var(--ink-3) !important;
+}
+
 /* 行内 code — assistant 侧补齐（user 侧已在上方覆盖），统一中性玻璃底 */
 .assistant-content :deep(.md-editor-preview code) {
   background: var(--fill-1) !important;

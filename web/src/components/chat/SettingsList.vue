@@ -22,7 +22,8 @@
         >
           <ChevronLeft class="w-5 h-5" />
         </button>
-        <h1 class="text-lg font-medium text-ink px-2">设置</h1>
+        <h1 v-if="!collapsed" class="text-lg font-medium text-ink px-2">设置</h1>
+        <Settings v-else :size="18" class="mx-auto text-ink-2" aria-hidden="true" />
       </div>
     </div>
 
@@ -36,8 +37,9 @@
           v-if="isAuthEnabled"
           type="button"
           class="settings-navigation-row nav-row w-full rounded-md flex items-center gap-3 p-3 transition-colors duration-150 text-left"
-          :class="{ 'nav-selected': activeSection === 'account' }"
+          :class="{ 'nav-selected': activeSection === 'account', 'justify-center px-2': collapsed }"
           :aria-current="activeSection === 'account' ? 'page' : undefined"
+          :title="collapsed ? userDisplayName || '账户' : undefined"
           @click="emit('select', 'account')"
         >
           <div class="shrink-0">
@@ -55,7 +57,7 @@
               {{ userInitials }}
             </div>
           </div>
-          <div class="min-w-0 flex-1">
+          <div v-if="!collapsed" class="min-w-0 flex-1">
             <div class="text-sm text-ink truncate">
               {{ user ? userDisplayName : '未登录' }}
             </div>
@@ -64,17 +66,21 @@
             </div>
             <div v-else-if="!user" class="text-xs text-ink-2">点击登录</div>
           </div>
-          <ChevronRight class="w-4 h-4 text-ink-3 shrink-0" />
+          <ChevronRight v-if="!collapsed" class="w-4 h-4 text-ink-3 shrink-0" />
         </button>
 
         <!-- Local-user row (auth disabled) — not actionable. -->
-        <div v-else class="w-full flex items-center gap-3 p-3 rounded-xl">
+        <div
+          v-else
+          class="w-full flex items-center gap-3 p-3 rounded-xl"
+          :class="{ 'justify-center px-2': collapsed }"
+        >
           <div
             class="w-10 h-10 rounded-full bg-fill-1 flex items-center justify-center text-ink-3 shrink-0"
           >
             <User :size="20" />
           </div>
-          <div class="min-w-0 flex-1">
+          <div v-if="!collapsed" class="min-w-0 flex-1">
             <div class="text-sm text-ink">本地用户</div>
             <div class="text-xs text-ink-2">多用户认证未启用</div>
           </div>
@@ -86,14 +92,18 @@
           :key="item.section"
           type="button"
           class="settings-navigation-row nav-row w-full rounded-md flex items-center gap-3 p-3 transition-colors duration-150 text-left"
-          :class="{ 'nav-selected': activeSection === item.section }"
+          :class="{
+            'nav-selected': activeSection === item.section,
+            'justify-center px-2': collapsed,
+          }"
           :aria-current="activeSection === item.section ? 'page' : undefined"
+          :title="collapsed ? item.label : undefined"
           @click="emit('select', item.section)"
         >
           <component :is="item.icon" :size="20" class="nav-icon w-5 h-5 text-ink-3 shrink-0" />
-          <span class="flex-1 text-sm text-ink">{{ item.label }}</span>
-          <span v-if="item.note" class="text-xs text-warn-ink">{{ item.note }}</span>
-          <ChevronRight class="w-4 h-4 text-ink-3 shrink-0" />
+          <span v-if="!collapsed" class="flex-1 text-sm text-ink">{{ item.label }}</span>
+          <span v-if="!collapsed && item.note" class="text-xs text-warn-ink">{{ item.note }}</span>
+          <ChevronRight v-if="!collapsed" class="w-4 h-4 text-ink-3 shrink-0" />
         </button>
 
         <!-- Standalone deployment page: visually separated below core settings with an external-style arrow. -->
@@ -122,6 +132,7 @@
 
     <!-- Version footer -->
     <div
+      v-if="!collapsed"
       class="shrink-0 px-4 py-2 md:px-5 border-t border-edge flex items-center justify-center gap-1.5"
       :class="
         embedded
@@ -166,6 +177,7 @@ import {
   ChevronRight,
   GitCommitHorizontal,
   Server,
+  Settings,
   Loader2,
   User,
   SlidersHorizontal,
@@ -188,8 +200,9 @@ withDefaults(
     activeSection?: SettingsSection | ''
     embedded?: boolean
     fullBleed?: boolean
+    collapsed?: boolean
   }>(),
-  { activeSection: '', embedded: false, fullBleed: false }
+  { activeSection: '', embedded: false, fullBleed: false, collapsed: false }
 )
 
 const emit = defineEmits<{

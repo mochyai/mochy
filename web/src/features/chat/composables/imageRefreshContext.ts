@@ -3,6 +3,7 @@ import { normalizeApiError } from '@/shared/api/errors'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import type { ResolvedAttachment } from '@/features/chat/wire'
 import { parseImageItem } from '@/features/chat/mappers/displayMetadata'
+import { parseAttachmentUri } from '@/shared/uri/resourceUri'
 
 type Entry = string | null | undefined
 type Resolved = Record<string, ResolvedAttachment>
@@ -10,6 +11,8 @@ export const IMAGE_BATCH_MS = 24
 
 interface Preview {
   item?: MessageImageItem
+  resolved?: ResolvedAttachment
+  settled?: boolean
   deleted?: boolean
   pending?: Promise<Resolved>
   content?: Promise<Blob | undefined>
@@ -85,13 +88,14 @@ export function createSessionImageRefresh(
     manual = false
   ): Promise<Resolved> {
     const branch = branchOf(id)
-    if (!branch || !refs.length) return {}
+    const attachmentRefs = refs.filter((ref) => Boolean(parseAttachmentUri(ref)))
+    if (!branch || !attachmentRefs.length) return {}
     const { previews } = path.value
-    const missing = refs.filter((ref) => !preview(id, ref)?.pending)
+    const missing = attachmentRefs.filter((ref) => !preview(id, ref)?.pending)
     const batch = failed === undefined && missing.length ? resolve(branch, missing) : undefined
     const result: Resolved = {}
     await Promise.all(
-      refs.map(async (ref) => {
+      attachmentRefs.map(async (ref) => {
         const key = `${branch}:${ref}`
         let entry = previews.get(key)
         if (!entry) {
@@ -111,6 +115,8 @@ export function createSessionImageRefresh(
           const data = (await entry.pending)[ref]
           if (data) result[ref] = data
           if (!owner) return
+          entry.settled = true
+          if (data) entry.resolved = data
           if (data?.deleted) {
             entry.deleted = true
             entry.item = {
@@ -122,6 +128,9 @@ export function createSessionImageRefresh(
               ...(data.size !== undefined ? { size: data.size } : {}),
               ...(data.file_id ? { fileId: data.file_id } : {}),
             }
+            return
+          }
+          if (data?.kind === 'file') {
             return
           }
           const image = parseImageItem(data)

@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   fetchPairPreviewByToken: vi.fn(),
   confirmPairByToken: vi.fn(),
   fetchSessionMachine: vi.fn(),
+  lastBranchEnvironment: vi.fn(),
   putSessionMachine: vi.fn(),
   fetchDefaultMachine: vi.fn(),
   putDefaultMachine: vi.fn(),
@@ -298,6 +299,35 @@ describe('useMachineStore', () => {
       const store = useMachineStore()
       expect(store.mountOf('c1')).toBe('')
       expect(store.pendingMount('c1')).toBeUndefined()
+    })
+
+    it('preserves focus environment_id and never substitutes mountedMachineIds[0] when focus is sandbox or none', async () => {
+      api.fetchSessionMachine.mockResolvedValueOnce('')
+      api.lastBranchEnvironment.mockReturnValueOnce({
+        branch_id: 'b-1',
+        tree_id: 't-1',
+        trust: 'personal',
+        env_locked: false,
+        focus: {
+          kind: 'sandbox',
+          environment_id: 'env-short-1',
+          world_id: 'world-1',
+          name: 'Workspace',
+        },
+        mounts: [{ machine_id: 'm-1', attached_at: '2026-10-01T00:00:00Z' }],
+      })
+      const store = useMachineStore()
+      await store.loadMount('b-1')
+
+      expect(store.mountOf('b-1')).toBe('')
+      expect(store.branchEnvOf('b-1')).toMatchObject({
+        focusKind: 'sandbox',
+        focusMachineId: '',
+        focusEnvironmentId: 'env-short-1',
+        focusWorldId: 'world-1',
+        focusName: 'Workspace',
+        mountedMachineIds: ['m-1'],
+      })
     })
 
     it('reads the server mount without marking it pending', async () => {

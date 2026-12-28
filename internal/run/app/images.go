@@ -20,15 +20,25 @@ import (
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/run/domain"
+	"github.com/mochyai/mochy/internal/store"
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 )
 
-// ImageKeys is files' key-access and image-header probe port: Allowed checks
-// whether owner may name key in a message; ProbeImage streams the header of
-// a newly submitted stored image to reject corrupted files and pixel bombs.
+// MaxFileAttachments bounds non-image file attachments per user message,
+// independent of domain.MaxImages.
+const MaxFileAttachments = 20
+
+// ImageKeys is files' key-access, image-header probe, and file_id sharing
+// port: Allowed checks whether owner may name key in a message; ProbeImage
+// streams the header of a newly submitted stored image; VerifyFileIDTarget,
+// ProbeFileIDImage, and ShareFileIDs verify, probe, and atomically authorize
+// logical file_id attachments without runtime type assertions.
 type ImageKeys interface {
 	Allowed(ctx context.Context, owner kernel.OwnerID, key string) (bool, error)
 	ProbeImage(ctx context.Context, owner kernel.OwnerID, key string) (filesapp.ImageProbe, error)
+	VerifyFileIDTarget(ctx context.Context, owner kernel.OwnerID, target filesapp.FileShareTarget) error
+	ProbeFileIDImage(ctx context.Context, owner kernel.OwnerID, target filesapp.FileShareTarget) (filesapp.ImageProbe, error)
+	ShareFileIDs(ctx context.Context, tx store.Tx, owner kernel.OwnerID, targets []filesapp.FileShareTarget) error
 }
 
 // ImageModels is model's catalog: a model's capabilities as they are now.
@@ -137,9 +147,11 @@ func (a *Admission) canPullAttachments(cfg agentdomain.RunConfig) bool {
 }
 
 // checkImages applies the admission image and file limits to m, checks each
-// stored key's access, and probes newly submitted (non-quoted) images for
-// format validity and pixel bounds (deduplicated per key within the request).
-func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *msg.Message) (imageCheck, error) {
+// stored key's access (using read-only verification for pending file_id shares
+// so unaccepted requests never leak shared grants), and probes newly submitted
+// (non-quoted) images for format validity and pixel bounds (deduplicated per
+// key within the request).
+func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *msg.Message, shareTargets []filesapp.FileShareTarget) (imageCheck, error) {
 	images, err := imagesOf(m)
 	if err != nil {
 		return imageCheck{}, err
@@ -152,6 +164,9 @@ func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *ms
 		return imageCheck{}, nil
 	}
 	out := imageCheck{count: len(images), fileCount: len(fileKeys)}
+	if len(fileKeys) > MaxFileAttachments {
+		return out, fmt.Errorf("%w: too many file attachments: max %d", ErrUnsupportedContent, MaxFileAttachments)
+	}
 	var keys []string
 	if len(images) > 0 {
 		keys, err = domain.CheckImages(images)
@@ -159,9 +174,51 @@ func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *ms
 			return out, err
 		}
 	}
+	var pendingByKey map[string]filesapp.FileShareTarget
+	if len(shareTargets) > 0 {
+		if a.keys == nil {
+			return out, fmt.Errorf("%w: file_id verification unavailable", ErrUnsupportedContent)
+		}
+		pendingByKey = make(map[string]filesapp.FileShareTarget, len(shareTargets))
+		for _, t := range shareTargets {
+			if t.ObjectID == "" {
+				return out, filesdomain.ErrVersionConflict
+			}
+			pendingByKey[filesdomain.ObjectKey(owner, t.ObjectID)] = t
+		}
+	}
+	// Non-quoted pending file_id images are verified and header-probed in one
+	// read snapshot inside ProbeFileIDImage below, avoiding a duplicate DB read.
+	probePendingKeys := make(map[string]bool, len(images))
+	for _, img := range images {
+		if img.Quoted || img.Source != domain.ImageKey {
+			continue
+		}
+		k := strings.TrimSpace(img.Key)
+		if _, pending := pendingByKey[k]; pending {
+			probePendingKeys[k] = true
+		}
+	}
+	verifiedTargets := make(map[filesapp.FileShareTarget]bool, len(pendingByKey))
+	verifyTarget := func(t filesapp.FileShareTarget) error {
+		if verifiedTargets[t] {
+			return nil
+		}
+		if err := a.keys.VerifyFileIDTarget(ctx, owner, t); err != nil {
+			return MapFileIDErr(err)
+		}
+		verifiedTargets[t] = true
+		return nil
+	}
 	for _, fk := range fileKeys {
 		if !filesdomain.SafeKey(fk) || !filesdomain.OwnsKey(owner, fk) {
 			return out, domain.ErrImageKeyForbidden
+		}
+		if t, pending := pendingByKey[fk]; pending {
+			if err := verifyTarget(t); err != nil {
+				return out, err
+			}
+			continue
 		}
 		ok, err := a.keys.Allowed(ctx, owner, fk)
 		if err != nil {
@@ -172,6 +229,15 @@ func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *ms
 		}
 	}
 	for _, k := range keys {
+		if t, pending := pendingByKey[k]; pending {
+			if probePendingKeys[k] {
+				continue
+			}
+			if err := verifyTarget(t); err != nil {
+				return out, err
+			}
+			continue
+		}
 		ok, err := a.keys.Allowed(ctx, owner, k)
 		if err != nil {
 			return out, err
@@ -192,14 +258,20 @@ func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *ms
 				continue
 			}
 			probed[k] = true
-			if _, err := a.keys.ProbeImage(ctx, owner, k); err != nil {
-				if a.cloudSpaceEnabled && errors.Is(err, filesdomain.ErrImagePixelsTooLarge) {
+			var probeErr error
+			if t, pending := pendingByKey[k]; pending {
+				_, probeErr = a.keys.ProbeFileIDImage(ctx, owner, t)
+			} else {
+				_, probeErr = a.keys.ProbeImage(ctx, owner, k)
+			}
+			if probeErr != nil {
+				if a.cloudSpaceEnabled && errors.Is(probeErr, filesdomain.ErrImagePixelsTooLarge) {
 					if out.oversizedPixels == nil {
-						out.oversizedPixels = mapProbeError(err)
+						out.oversizedPixels = mapProbeError(probeErr)
 					}
 					continue
 				}
-				return out, mapProbeError(err)
+				return out, mapProbeError(probeErr)
 			}
 		case domain.ImageBinary:
 			raw, _, err := domain.DecodeImage(img.Data, img.MIME)
@@ -214,6 +286,32 @@ func (a *Admission) checkImages(ctx context.Context, owner kernel.OwnerID, m *ms
 	return out, nil
 }
 
+func (a *Admission) shareFileIDsInTx(ctx context.Context, tx store.Tx, owner kernel.OwnerID, targets []filesapp.FileShareTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	if a.keys == nil {
+		return fmt.Errorf("%w: file_id sharing unavailable", ErrUnsupportedContent)
+	}
+	if err := a.keys.ShareFileIDs(ctx, tx, owner, targets); err != nil {
+		return MapFileIDErr(err)
+	}
+	return nil
+}
+
+// MapFileIDErr maps files-domain errors from file_id lookup, verification, and
+// sharing onto run admission errors.
+func MapFileIDErr(err error) error {
+	switch {
+	case errors.Is(err, filesdomain.ErrForbiddenKey):
+		return domain.ErrImageKeyForbidden
+	case errors.Is(err, filesdomain.ErrNotFound), errors.Is(err, filesdomain.ErrObjectDeleted):
+		return fmt.Errorf("%w: %v", ErrUnsupportedContent, err)
+	default:
+		return err
+	}
+}
+
 func mapProbeError(err error) error {
 	switch {
 	case errors.Is(err, filesdomain.ErrImagePixelsTooLarge):
@@ -222,6 +320,8 @@ func mapProbeError(err error) error {
 		return fmt.Errorf("%w: %w", domain.ErrImageCorrupt, err)
 	case errors.Is(err, filesdomain.ErrForbiddenKey):
 		return domain.ErrImageKeyForbidden
+	case errors.Is(err, filesdomain.ErrNotFound), errors.Is(err, filesdomain.ErrObjectDeleted):
+		return fmt.Errorf("%w: %v", ErrUnsupportedContent, err)
 	default:
 		return err
 	}
