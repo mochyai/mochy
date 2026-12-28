@@ -48,11 +48,11 @@ func (b *Box) Seal(aad string, h http.Header) ([]byte, error) {
 		return nil, fmt.Errorf("sealbox: encode headers: %w", err)
 	}
 	ns := b.aead.NonceSize()
-	out := make([]byte, ns, ns+len(plain)+b.aead.Overhead())
-	if _, err := rand.Read(out); err != nil {
+	nonce := make([]byte, ns)
+	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("sealbox: nonce: %w", err)
 	}
-	return b.aead.Seal(out, out, plain, []byte(aad)), nil
+	return b.aead.Seal(nonce, nonce, plain, []byte(aad)), nil
 }
 
 // Open authenticates and decrypts sealed headers for aad.

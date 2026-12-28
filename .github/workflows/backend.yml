@@ -248,8 +248,8 @@ jobs:
           job-tag: harnesses-rollback
           mod-scope: harnesses
 
-      - name: Start PostgreSQL
-        run: bash scripts/ci/prepare-runner.sh --pg
+      - name: Start PostgreSQL and install Linux desktop headers
+        run: bash scripts/ci/prepare-runner.sh --pg --gtk
 
       - name: Static checks
         run: make -C difftest static

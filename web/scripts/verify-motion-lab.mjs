@@ -77,12 +77,13 @@ try {
   )
   assert.equal(scenarios.length, 26, 'all original Motion Lab scenarios are retained')
   const results = []
-  for (const scenario of scenarios) {
+  for (let idx = 0; idx < scenarios.length; idx++) {
+    const scenario = scenarios[idx]
     if (process.env.SCENARIO && scenario !== process.env.SCENARIO) continue
     await call('Page.bringToFront')
     await evaluate(`window.previousLabFrame=document.querySelector('iframe')`)
     await evaluate(
-      `(()=>{const s=document.querySelector('#scenario');s.value=${JSON.stringify(scenario)};s.dispatchEvent(new Event('change',{bubbles:true}))})()`
+      `(()=>{const s=document.querySelector('#scenario');s.selectedIndex=${idx};s.dispatchEvent(new Event('change',{bubbles:true}))})()`
     )
     let ready = false
     for (let i = 0; i < 200; i++) {
