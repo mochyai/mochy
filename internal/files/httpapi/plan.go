@@ -70,7 +70,7 @@ func (d *deps) createFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidInput, "invalid JSON: "+err.Error())
 		return
 	}
-	rel := domain.CleanDir(req.Path)
+	rel := strings.Trim(strings.TrimSpace(req.Path), "/")
 	if rel == "" {
 		writeError(w, http.StatusBadRequest, "invalid_path", "path is required")
 		return
@@ -81,11 +81,15 @@ func (d *deps) createFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := d.space.MakeFolder(r.Context(), p.Owner, fp); err != nil {
+		if errors.Is(err, domain.ErrProtectedPrefix) {
+			writeError(w, http.StatusForbidden, "protected_prefix", err.Error())
+			return
+		}
 		d.log.ErrorContext(r.Context(), "files/httpapi: create folder", "err", err)
 		writeError(w, http.StatusInternalServerError, "storage_error", "failed to create folder")
 		return
 	}
-	writeJSON(w, http.StatusCreated, folderOut(p.Owner, rel))
+	writeJSON(w, http.StatusCreated, folderOut(p.Owner, fp.String()))
 }
 
 func (d *deps) deleteFolder(w http.ResponseWriter, r *http.Request) {

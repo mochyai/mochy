@@ -2,6 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap, X } from '@/shared/icons'
+import { formatSpaceUri } from '@/shared/uri/resourceUri'
 import { useFilePreviewStore } from '@/features/file-preview'
 import FilePreviewBody from '@/components/cloud-space/FilePreviewBody.vue'
 import FilePreviewEditActions from '@/components/cloud-space/FilePreviewEditActions.vue'
@@ -61,8 +62,7 @@ const displayPath = computed(() => {
   const file = currentFile.value
   if (!file?.path) return ''
   if (file.source === 'cloud-space') {
-    const clean = file.path.replace(/^\/+/, '')
-    return `space:/${clean}`
+    return formatSpaceUri(file.path)
   }
   return file.path
 })

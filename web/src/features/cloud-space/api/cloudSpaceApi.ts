@@ -46,6 +46,8 @@ export const fetchCloudFiles = async (
 
 export interface UploadCloudFileOptions {
   conflict?: 'rename'
+  filename?: string
+  onProgress?: (loaded: number, total?: number) => void
 }
 
 export const uploadCloudFile = async (
@@ -54,7 +56,8 @@ export const uploadCloudFile = async (
   options?: UploadCloudFileOptions
 ): Promise<CloudFile> => {
   const formData = new FormData()
-  formData.append('file', file)
+  if (options?.filename) formData.append('file', file, options.filename)
+  else formData.append('file', file)
   if (path) formData.append('path', path)
   if (options?.conflict) formData.append('conflict', options.conflict)
   return requestWithPolicy(
@@ -62,6 +65,9 @@ export const uploadCloudFile = async (
       const response = await chatApiClient.post<CloudFile>('/api/cloud-space/files', formData, {
         signal,
         headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: options?.onProgress
+          ? ({ loaded, total }) => options.onProgress?.(loaded, total)
+          : undefined,
       })
       return response.data
     },

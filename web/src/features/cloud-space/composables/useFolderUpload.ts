@@ -1,14 +1,20 @@
 import { reactive, ref } from 'vue'
 import { useCloudSpaceStore } from '../stores/cloudSpaceStore'
-import { commitCloudSpaceUploads, requestUploadPlan, UPLOAD_PLAN_BATCH } from '../api/cloudSpaceApi'
+import {
+  commitCloudSpaceUploads,
+  requestUploadPlan,
+  UPLOAD_PLAN_BATCH,
+  uploadCloudFile,
+} from '../api/cloudSpaceApi'
 import type { UploadPlanEntry, UploadPlanFile } from '../types'
 import type { UploadItem } from '../lib/collectFiles'
 import { md5Hex } from '../lib/hashFile'
 import { runPool } from '../lib/pool'
 import { normalizeApiError } from '@/shared/api/errors'
-import { uploadToPresignedUrl, uploadViaBackendProxy } from '@/shared/api/fileUploadApi'
+import { uploadToPresignedUrl } from '@/shared/api/fileUploadApi'
 import { canUseProxy } from '@/shared/composables/useFileUpload'
 import { sha256File } from '@/shared/lib/sha256'
+import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
 
 /** Parallel direct-to-storage PUTs; browsers cap ~6 connections per host. */
 export const UPLOAD_CONCURRENCY = 6
@@ -35,10 +41,32 @@ interface StagedCommitItem {
   tracker: ItemProgress
 }
 
-// The proxy fallback sanitizes names; only use it when that is a no-op so a
-// failed direct upload never lands under a different key.
-const PROXY_SAFE_SEGMENT = /^[A-Za-z0-9-][A-Za-z0-9._-]*[A-Za-z0-9-]$|^[A-Za-z0-9-]$/
-const proxySafe = (rel: string) => rel.split('/').every((seg) => PROXY_SAFE_SEGMENT.test(seg))
+// C0 and C1 control characters, matching Go's unicode.IsControl.
+const hasControlChar = (value: string) =>
+  [...value].some((char) => {
+    const code = char.codePointAt(0) ?? 0
+    return code <= 0x1f || (code >= 0x7f && code <= 0x9f)
+  })
+
+// The File Space upload endpoint keeps UTF-8 paths and validates directories
+// and segment lengths strictly (400 on invalid paths), but normalizes leaf
+// filenames (trimming outer whitespace, stripping backslashes, replacing
+// controls) and trims outer slashes on path. Browsers also escape `"` as `%22`
+// in multipart filename headers without server-side unescaping. Refuse fallback
+// when any of these would silently change the destination path.
+const canFallbackToSpaceUpload = (leafName: string, destDir: string) => {
+  if (!leafName || leafName === '.' || leafName === '..') return false
+  if (
+    leafName.trim() !== leafName ||
+    leafName.includes('\\') ||
+    leafName.includes('"') ||
+    hasControlChar(leafName)
+  ) {
+    return false
+  }
+  if (destDir.startsWith('/') || destDir.endsWith('/')) return false
+  return !isAgentsSpacePath(joinPath(destDir, leafName))
+}
 
 const splitRel = (rel: string) => {
   const i = rel.lastIndexOf('/')
@@ -95,11 +123,14 @@ export function useFolderUpload(reload: () => Promise<void>) {
   }
 
   const fallbackUpload = async (base: string, item: UploadItem, tracker: ItemProgress) => {
-    // The proxy sanitizes the directory too, so check the full destination.
-    if (!proxySafe(joinPath(base, item.rel))) throw new Error(`direct upload failed: ${item.rel}`)
     const { dir, name } = splitRel(item.rel)
+    const destDir = joinPath(base, dir)
+    if (!canFallbackToSpaceUpload(name, destDir)) {
+      throw new Error(`direct upload failed: ${item.rel}`)
+    }
     tracker.reset()
-    await uploadViaBackendProxy(item.file, joinPath(base, dir) || undefined, name, {
+    await uploadCloudFile(item.file, destDir || undefined, {
+      filename: name,
       onProgress: tracker.onProgress,
     })
     tracker.complete()

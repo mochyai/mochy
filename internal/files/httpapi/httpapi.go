@@ -163,19 +163,22 @@ func keyOf(owner kernel.OwnerID, p string) string {
 	return domain.OwnerPrefix(owner) + p
 }
 
-// decodeKey reverses encodeID and enforces that the key is safe and belongs to
-// owner, returning the relative path inside the owner's space (keeping a
+// decodeKey reverses encodeID and enforces that the encoded File Space path
+// belongs to owner and parses as a valid space path or directory (keeping a
 // folder's trailing '/').
 func decodeKey(owner kernel.OwnerID, id string) (string, error) {
 	b, err := base64.RawURLEncoding.DecodeString(id)
 	if err != nil {
 		return "", errBadID
 	}
-	key := string(b)
-	if !domain.OwnsKey(owner, key) {
+	rel, ok := strings.CutPrefix(string(b), domain.OwnerPrefix(owner))
+	if !ok {
 		return "", errDenied
 	}
-	return strings.TrimPrefix(key, domain.OwnerPrefix(owner)), nil
+	if _, err := domain.ParseDir(rel); err != nil {
+		return "", errBadID
+	}
+	return rel, nil
 }
 
 func rfc3339(t time.Time) string {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -268,6 +269,119 @@ func TestCloudSpaceFileContentRangesSniffingAndTokenChange(t *testing.T) {
 		errBody = decodeJSON[map[string]string](t, rec)
 		if rec.Code != http.StatusConflict || errBody["error"] != "file_changed" {
 			t.Fatalf("token change = %d %v, want 409 file_changed", rec.Code, errBody)
+		}
+	})
+}
+
+func TestCloudSpaceUnicodeUploadRenameAndPreview(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 1<<20, 1<<20)
+
+		// Upload Chinese filenames (with extension, without extension, and dotfile) into a Chinese folder.
+		dir := "中文资料/子目录"
+		for _, tc := range []struct {
+			filename string
+			ct       string
+			body     []byte
+		}{
+			{"测试报告.pdf", "application/pdf", []byte("%PDF-1.7\n")},
+			{"无后缀说明", "text/plain", []byte("纯中文说明内容")},
+			{".gitignore", "text/plain", []byte("node_modules/\n")},
+		} {
+			rec := f.doMultipart("u1", "/cloud-space/files", dir, tc.filename, tc.ct, tc.body)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("upload %q = %d %s", tc.filename, rec.Code, rec.Body.String())
+			}
+			got := decodeJSON[cloudFileJSON](t, rec)
+			wantPath := dir + "/" + tc.filename
+			if got.Name != tc.filename || got.Path != wantPath {
+				t.Fatalf("upload %q = (%q, %q), want (%q, %q)", tc.filename, got.Name, got.Path, tc.filename, wantPath)
+			}
+		}
+
+		// conflict=rename preserves Chinese names and appends sequential suffixes.
+		for _, wantName := range []string{"测试报告 (1).pdf", "测试报告 (2).pdf"} {
+			rec := f.doMultipartFields("u1", "/cloud-space/files", map[string]string{
+				"path":     dir,
+				"conflict": "rename",
+			}, "测试报告.pdf", "application/pdf", []byte("%PDF-1.7\n"))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("conflict=rename %q = %d %s", wantName, rec.Code, rec.Body.String())
+			}
+			got := decodeJSON[cloudFileJSON](t, rec)
+			if got.Name != wantName || got.Path != dir+"/"+wantName {
+				t.Fatalf("conflict=rename = (%q, %q), want (%q, %q)", got.Name, got.Path, wantName, dir+"/"+wantName)
+			}
+		}
+
+		// Oversized Chinese filename (84 * 3 + 4 = 256 > 255 bytes) stays valid UTF-8 and <=255 bytes across conflict=rename.
+		longName := strings.Repeat("中", 84) + ".pdf"
+		var longPaths []string
+		for i := range 2 {
+			rec := f.doMultipartFields("u1", "/cloud-space/files", map[string]string{
+				"path":     dir,
+				"conflict": "rename",
+			}, longName, "application/pdf", []byte("%PDF-1.7\n"))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("long chinese upload %d = %d %s", i, rec.Code, rec.Body.String())
+			}
+			got := decodeJSON[cloudFileJSON](t, rec)
+			if len(got.Name) > domain.MaxSegmentLen || !utf8.ValidString(got.Name) || !strings.HasSuffix(got.Name, ".pdf") {
+				t.Fatalf("long chinese upload %d name = %q (len=%d)", i, got.Name, len(got.Name))
+			}
+			longPaths = append(longPaths, got.Path)
+		}
+		if longPaths[0] == longPaths[1] {
+			t.Fatalf("long chinese conflict=rename collided: %v", longPaths)
+		}
+
+		// Default overwrite rejects >MaxSegmentLen names instead of truncating into an existing 255-byte file.
+		name255 := strings.Repeat("a", 251) + ".txt"
+		name256 := strings.Repeat("a", 252) + ".txt"
+		origRec := f.doMultipart("u1", "/cloud-space/files", dir, name255, "text/plain", []byte("original"))
+		if origRec.Code != http.StatusCreated {
+			t.Fatalf("upload 255-byte file = %d %s", origRec.Code, origRec.Body.String())
+		}
+		orig := decodeJSON[cloudFileJSON](t, origRec)
+		overRec := f.doMultipart("u1", "/cloud-space/files", dir, name256, "text/plain", []byte("clobber"))
+		overErr := decodeJSON[map[string]string](t, overRec)
+		if overRec.Code != http.StatusBadRequest || overErr["error"] != "invalid_path" {
+			t.Fatalf("oversized overwrite = %d %v, want 400 invalid_path", overRec.Code, overErr)
+		}
+		origContent := f.do("u1", http.MethodGet, "/cloud-space/files/"+orig.ID+"/content", nil, "")
+		if origContent.Code != http.StatusOK || origContent.Body.String() != "original" {
+			t.Fatalf("255-byte file after rejected overwrite = %d %q, want 200 original", origContent.Code, origContent.Body.String())
+		}
+
+		// Pure 3-byte UTF-8 Chinese Markdown >512 bytes sniffs as UTF-8 (not GB18030) and sets RFC 2231 disposition.
+		longMD := []byte(strings.Repeat("中", 200))
+		mdRec := f.doMultipart("u1", "/cloud-space/files", dir, "长文档.md", "text/markdown", longMD)
+		if mdRec.Code != http.StatusCreated {
+			t.Fatalf("upload long chinese md = %d %s", mdRec.Code, mdRec.Body.String())
+		}
+		md := decodeJSON[cloudFileJSON](t, mdRec)
+		contentRec := f.do("u1", http.MethodGet, "/cloud-space/files/"+md.ID+"/content", nil, "")
+		if contentRec.Code != http.StatusOK {
+			t.Fatalf("get long chinese md content = %d %s", contentRec.Code, contentRec.Body.String())
+		}
+		if ct := contentRec.Header().Get("Content-Type"); ct != "text/markdown; charset=utf-8" {
+			t.Fatalf("Content-Type = %q, want text/markdown; charset=utf-8", ct)
+		}
+		if cd := contentRec.Header().Get("Content-Disposition"); !strings.Contains(cd, "filename*=utf-8''"+url.PathEscape("长文档.md")) && !strings.Contains(cd, "filename*=UTF-8''"+url.PathEscape("长文档.md")) {
+			t.Fatalf("Content-Disposition = %q, want RFC 2231 UTF-8 filename", cd)
+		}
+
+		// GB18030 text straddling byte 512 (511 ASCII + "中文" D6 D0 CE C4) sniffs as gb18030, not utf-8.
+		gbkStraddle := append([]byte(strings.Repeat("a", 511)), 0xD6, 0xD0, 0xCE, 0xC4)
+		gbkRec := f.doMultipart("u1", "/cloud-space/files", dir, "gbk边界.txt", "text/plain", gbkStraddle)
+		if gbkRec.Code != http.StatusCreated {
+			t.Fatalf("upload gbk straddle = %d %s", gbkRec.Code, gbkRec.Body.String())
+		}
+		gbkFile := decodeJSON[cloudFileJSON](t, gbkRec)
+		gbkContent := f.do("u1", http.MethodGet, "/cloud-space/files/"+gbkFile.ID+"/content", nil, "")
+		if gbkContent.Code != http.StatusOK || gbkContent.Header().Get("Content-Type") != "text/plain; charset=gb18030" {
+			t.Fatalf("gbk straddle content = %d %q, want 200 text/plain; charset=gb18030", gbkContent.Code, gbkContent.Header().Get("Content-Type"))
 		}
 	})
 }

@@ -172,7 +172,7 @@ function createFilePreview() {
       }
       const merged = appendBytes(bytes.value, chunk.bytes)
       const nextLoaded = merged.byteLength
-      const allowTrailingPartial = nextLoaded < chunk.total && nextLoaded < MAX_TEXT_BYTES
+      const allowTrailingPartial = nextLoaded < chunk.total
       const decoded = decodePreviewText(merged, allowTrailingPartial)
       if (!decoded) {
         fail('unsupported_text_encoding', 'This text encoding is not supported.')

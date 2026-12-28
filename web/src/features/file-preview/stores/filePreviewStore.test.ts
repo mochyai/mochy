@@ -97,6 +97,34 @@ describe('file preview store', () => {
     expect(fetchPreviewRange).toHaveBeenCalledTimes(MAX_TEXT_BYTES / TEXT_CHUNK_BYTES)
   })
 
+  it('keeps UTF-8 decoding intact when a large Chinese text file is truncated mid-rune at the 2 MiB preview cap', async () => {
+    const pattern = new TextEncoder().encode('中文测试')
+    const total = MAX_TEXT_BYTES + 100
+    vi.mocked(fetchPreviewRange).mockImplementation(async (_file, start, end) => {
+      const length = end - start + 1
+      const chunk = new Uint8Array(length)
+      for (let i = 0; i < length; i++) {
+        chunk[i] = pattern[(start + i) % pattern.byteLength] as number
+      }
+      return {
+        bytes: chunk,
+        contentType: 'text/plain; charset=utf-8',
+        start,
+        end,
+        total,
+      }
+    })
+    const store = useFilePreviewStore()
+    await store.open(textFile(total))
+    while (store.hasMore) await store.loadMore()
+
+    expect(store.loadedBytes).toBe(MAX_TEXT_BYTES)
+    expect(store.isTruncated).toBe(true)
+    expect(store.errorCode).toBe('')
+    expect(store.encoding).toBe('utf-8')
+    expect(store.text.startsWith('中文测试')).toBe(true)
+  })
+
   it('names text in an encoding it cannot decode, keeping nothing of it', async () => {
     vi.mocked(fetchPreviewRange).mockResolvedValue({
       bytes: new Uint8Array([0xff]),

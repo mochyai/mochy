@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -80,4 +81,78 @@ func (p Path) Within(dir Path) bool {
 // beneath it.
 func IsAgentsPath(p Path) bool {
 	return p.s == ".agents" || strings.HasPrefix(p.s, ".agents/")
+}
+
+// NormalizeSpaceFilename cleans a user-supplied leaf filename for File Space
+// while preserving Unicode characters (including CJK and spaces) and keeping
+// its full length. It strips any leading directory components, replaces invalid
+// UTF-8 and control characters with '_', trims surrounding whitespace, and
+// falls back to "file" when nothing usable remains.
+func NormalizeSpaceFilename(name string) string {
+	s := strings.TrimRight(name, "/\\")
+	if i := strings.LastIndexAny(s, "/\\"); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.ToValidUTF8(s, "_")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '_'
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if s == "" || s == "." || s == ".." {
+		return "file"
+	}
+	return s
+}
+
+// SpaceFilename returns NormalizeSpaceFilename(name) capped at MaxSegmentLen
+// bytes on a valid UTF-8 rune boundary while keeping a short file extension
+// when possible. The result is always a valid single-segment Path.
+func SpaceFilename(name string) string {
+	s := NormalizeSpaceFilename(name)
+	if len(s) > MaxSegmentLen {
+		stem, ext := splitSpaceName(s)
+		s = truncateUTF8(stem, MaxSegmentLen-len(ext)) + ext
+		if s == "" || s == "." || s == ".." {
+			return "file"
+		}
+	}
+	return s
+}
+
+// SpaceFilenameWithSuffix inserts suffix before any short file extension while
+// keeping the resulting filename within MaxSegmentLen bytes on a valid UTF-8
+// rune boundary.
+func SpaceFilenameWithSuffix(name, suffix string) string {
+	stem, ext := splitSpaceName(SpaceFilename(name))
+	stem = truncateUTF8(stem, MaxSegmentLen-len(suffix)-len(ext))
+	if stem == "" {
+		stem = "file"
+	}
+	return stem + suffix + ext
+}
+
+func splitSpaceName(s string) (stem, ext string) {
+	ext = path.Ext(s)
+	stem = strings.TrimSuffix(s, ext)
+	if len(ext) <= 1 || len(ext) > maxExtLen || stem == "" {
+		return s, ""
+	}
+	return stem, ext
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) > maxBytes {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
+	}
+	return strings.TrimRightFunc(s, unicode.IsSpace)
 }

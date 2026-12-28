@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
-	"strings"
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -255,7 +253,7 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 // transaction, then atomically selects the first unoccupied path under
 // LockOwnerNamespace before publishing.
 func (u *WriteEntry) doUnique(ctx context.Context, r WriteRequest, dir domain.Path, filename string) (domain.EntryView, error) {
-	clean := domain.SanitizeFilename(filename)
+	clean := domain.SpaceFilename(filename)
 	initialTarget, err := joinDirFilename(dir, clean)
 	if err != nil {
 		return domain.EntryView{}, err
@@ -316,20 +314,15 @@ func joinDirFilename(dir domain.Path, name string) (domain.Path, error) {
 }
 
 // pickUniquePath returns the first unoccupied path under dir (root or
-// subdirectory) for filename: sanitized filename first, then
+// subdirectory) for filename: cleaned filename first, then
 // "stem (startSuffix).ext", "stem (startSuffix+1).ext", ... up to 1000,
 // falling back to a unique object-id suffix.
 func pickUniquePath(s Store, owner kernel.OwnerID, dir domain.Path, filename string, startSuffix int) (domain.Path, error) {
-	clean := domain.SanitizeFilename(filename)
-	ext := path.Ext(clean)
-	stem := strings.TrimSuffix(clean, ext)
-	if stem == "" {
-		stem = "file"
-	}
+	clean := domain.SpaceFilename(filename)
 	for n := startSuffix - 1; n <= 1000; n++ {
 		name := clean
 		if n >= startSuffix {
-			name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+			name = domain.SpaceFilenameWithSuffix(clean, fmt.Sprintf(" (%d)", n))
 		}
 		p, err := joinDirFilename(dir, name)
 		if err != nil {
@@ -343,7 +336,7 @@ func pickUniquePath(s Store, owner kernel.OwnerID, dir domain.Path, filename str
 			return domain.Path{}, err
 		}
 	}
-	return joinDirFilename(dir, stem+"-"+string(domain.NewObjectID())+ext)
+	return joinDirFilename(dir, domain.SpaceFilenameWithSuffix(clean, "-"+string(domain.NewObjectID())))
 }
 
 // DeleteEntry removes an entry and releases its object when unreferenced.

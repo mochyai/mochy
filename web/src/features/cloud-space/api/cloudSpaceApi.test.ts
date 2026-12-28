@@ -48,14 +48,32 @@ describe('cloudSpaceApi', () => {
     )
 
     const file = new File(['x'], 'a.txt', { type: 'text/plain' })
-    await uploadCloudFile(file, 'docs', { conflict: 'rename' })
+    const progressEvents: Array<[number, number | undefined]> = []
+    await uploadCloudFile(file, 'docs', {
+      conflict: 'rename',
+      filename: '中文报告.txt',
+      onProgress: (loaded, total) => progressEvents.push([loaded, total]),
+    })
     expect(post).toHaveBeenCalledWith(
       '/api/cloud-space/files',
       expect.any(FormData),
-      expect.objectContaining({ headers: { 'Content-Type': 'multipart/form-data' } })
+      expect.objectContaining({
+        headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: expect.any(Function),
+      })
     )
     const uploadedForm = post.mock.calls[0]?.[1] as FormData
     expect(uploadedForm.get('conflict')).toBe('rename')
+    expect((uploadedForm.get('file') as File).name).toBe('中文报告.txt')
+    const uploadConfig = post.mock.calls[0]?.[2] as {
+      onUploadProgress?: (event: { loaded: number; total?: number }) => void
+    }
+    uploadConfig.onUploadProgress?.({ loaded: 128, total: 512 })
+    uploadConfig.onUploadProgress?.({ loaded: 512 })
+    expect(progressEvents).toEqual([
+      [128, 512],
+      [512, undefined],
+    ])
 
     await deleteCloudFile('file-id')
     expect(del).toHaveBeenCalledWith('/api/cloud-space/files/file-id', expect.any(Object))

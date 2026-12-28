@@ -138,6 +138,37 @@ func FuzzSanitizeFilename(f *testing.F) {
 	})
 }
 
+// A File Space filename preserves Unicode while always yielding a valid,
+// bounded single-segment Path that is idempotent under repeated cleaning.
+func FuzzSpaceFilename(f *testing.F) {
+	for _, s := range []string{
+		"测试报告.pdf",
+		"2026 年度总结 (一).md",
+		".gitignore",
+		`C:\中文\路径\文件.txt`,
+		"../../etc/passwd",
+		"",
+		".",
+		"..",
+		"a\x00\xffb",
+		strings.Repeat("中", 90) + ".pdf",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		got := SpaceFilename(name)
+		if got == "" || len(got) > MaxSegmentLen || !utf8.ValidString(got) || strings.ContainsAny(got, `/\`) {
+			t.Fatalf("SpaceFilename(%q) = %q", name, got)
+		}
+		if _, err := ParsePath(got); err != nil {
+			t.Fatalf("ParsePath(SpaceFilename(%q) = %q) failed: %v", name, got, err)
+		}
+		if again := SpaceFilename(got); again != got {
+			t.Fatalf("SpaceFilename is not idempotent: %q -> %q -> %q", name, got, again)
+		}
+	})
+}
+
 // Whatever owner, directory and name an upload carries, its key stays
 // below the owner's prefix, without parent or empty segments, within the
 // blob key limits.
