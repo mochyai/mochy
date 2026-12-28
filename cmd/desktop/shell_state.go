@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/mochyai/mochy/internal/kernel/atomicfile"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
@@ -119,7 +120,7 @@ func saveShellState(stateDir string, st *shellState) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeFileAtomic(shellStatePath(stateDir), data, 0o600)
+	return atomicfile.Write(shellStatePath(stateDir), data, 0o600)
 }
 
 // bootstrapShell resolves the built-in default URL, loads or initializes
@@ -140,28 +141,4 @@ func bootstrapShell(stateDir string, cfg config, getenv func(string) string) (*s
 		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defURL, st)
 	}
 	return st, cliDir, defURL, nil
-}
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

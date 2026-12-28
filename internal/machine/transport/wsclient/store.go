@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/mochyai/mochy/internal/kernel/atomicfile"
 )
 
 const legacyKeyFile = "key"
@@ -122,7 +124,7 @@ func CommitPairing(dir string, p *StoredPairing, key ed25519.PrivateKey) error {
 	if !validKeyFile(p.KeyFile) {
 		return fmt.Errorf("server returned an invalid machine id %q", p.MachineID)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, p.KeyFile), key.Seed(), 0o600); err != nil {
+	if err := atomicfile.Write(filepath.Join(dir, p.KeyFile), key.Seed(), 0o600); err != nil {
 		return err
 	}
 	if err := writePairingConfig(dir, p); err != nil {
@@ -197,7 +199,7 @@ func writePairingConfig(dir string, p *StoredPairing) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, "config.json"), data, 0o600)
+	return atomicfile.Write(filepath.Join(dir, "config.json"), data, 0o600)
 }
 
 func removeKeys(dir, keep string) error {
@@ -245,28 +247,4 @@ func readKey(path string) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("key file %s is corrupt", path)
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
-}
-
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil { // on disk before the rename publishes it
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

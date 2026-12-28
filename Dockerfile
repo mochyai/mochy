@@ -33,11 +33,11 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /build/server ./cmd/server
 
-FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 
 # ca-certificates for HTTPS to model vendors, OIDC and S3; su-exec for the
 # entrypoint to drop root; tzdata for TZ.
-RUN apk add --no-cache ca-certificates su-exec tzdata
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates su-exec tzdata
 
 # The server runs as uid 1000; the entrypoint starts as root only to join
 # the group of a mounted docker.sock and to own the data volume.
