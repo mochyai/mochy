@@ -8,10 +8,12 @@ import {
 import type { PreviewFile } from '../types'
 import {
   fetchCloudDownloadTarget,
+  fetchCloudEntryMeta,
   fetchPreviewBlob,
   fetchPreviewRange,
   invalidateCloudPreviewUrl,
   loadPdfPreview,
+  saveCloudPreviewContent,
 } from '../api/filePreviewApi'
 import { hostUi } from '@/shared/services/hostUi'
 import { ApiClientError } from '@/shared/api/errors'
@@ -26,8 +28,10 @@ vi.mock('../api/filePreviewApi', async (importOriginal) => {
     fetchPreviewRange: vi.fn(),
     fetchPreviewBlob: vi.fn(),
     fetchCloudDownloadTarget: vi.fn(),
+    fetchCloudEntryMeta: vi.fn(),
     invalidateCloudPreviewUrl: vi.fn(),
     loadPdfPreview: vi.fn(),
+    saveCloudPreviewContent: vi.fn(),
   }
 })
 
@@ -47,8 +51,10 @@ describe('file preview store', () => {
     vi.mocked(fetchPreviewRange).mockReset()
     vi.mocked(fetchPreviewBlob).mockReset()
     vi.mocked(fetchCloudDownloadTarget).mockReset()
+    vi.mocked(fetchCloudEntryMeta).mockReset()
     vi.mocked(invalidateCloudPreviewUrl).mockReset()
     vi.mocked(loadPdfPreview).mockReset()
+    vi.mocked(saveCloudPreviewContent).mockReset()
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
       value: vi.fn(() => 'blob:test'),
@@ -286,5 +292,212 @@ describe('file preview store', () => {
     expect(hostApi.openOnHost).toHaveBeenCalledWith('http://127.0.0.1:2000/blob/f?sig=1')
     expect(fetchPreviewBlob).not.toHaveBeenCalled()
     expect(hostApi.saveOnHost).not.toHaveBeenCalled()
+  })
+
+  it('fetches real bytes instead of opening an empty editor when file size is unknown', async () => {
+    const content = new TextEncoder().encode('real body')
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: content,
+      contentType: 'text/plain',
+      start: 0,
+      end: content.byteLength - 1,
+      total: content.byteLength,
+      entryToken: 'tok-real',
+    })
+    const store = useFilePreviewStore()
+    await store.open(textFile(-1))
+
+    expect(fetchPreviewRange).toHaveBeenCalledTimes(1)
+    expect(store.text).toBe('real body')
+    expect(store.currentFile?.size).toBe(content.byteLength)
+    expect(store.canEdit).toBe(true)
+  })
+
+  it('confirms genuine 0-byte cloud file on 416 when size was unknown and reloads if stale size 0 grew', async () => {
+    vi.mocked(fetchPreviewRange).mockRejectedValueOnce(
+      new ApiClientError({
+        kind: 'http',
+        status: 416,
+        code: 'range_not_satisfiable',
+        message: 'range not satisfiable',
+      })
+    )
+    vi.mocked(fetchCloudEntryMeta).mockResolvedValueOnce({ size: 0, entryToken: 'tok-empty' })
+    const store = useFilePreviewStore()
+    await store.open(textFile(-1))
+    expect(store.text).toBe('')
+    expect(store.currentFile?.size).toBe(0)
+    expect(store.canEdit).toBe(true)
+
+    // Stale size 0 where server actually holds non-empty content must fetch bytes instead of editing blank.
+    const grown = new TextEncoder().encode('non-empty')
+    vi.mocked(fetchCloudEntryMeta).mockResolvedValueOnce({
+      size: grown.byteLength,
+      entryToken: 'tok-grown',
+    })
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: grown,
+      contentType: 'text/plain',
+      start: 0,
+      end: grown.byteLength - 1,
+      total: grown.byteLength,
+      entryToken: 'tok-grown',
+    })
+    await store.open(textFile(0))
+    expect(fetchPreviewRange).toHaveBeenCalledTimes(2)
+    expect(store.text).toBe('non-empty')
+  })
+
+  it('supports online CAS editing (start, cancel, save, 409 conflict, error), reload, and blocks protected .agents paths', async () => {
+    const initial = new TextEncoder().encode('hello')
+    vi.mocked(fetchPreviewRange).mockResolvedValue({
+      bytes: initial,
+      contentType: 'text/markdown',
+      start: 0,
+      end: initial.byteLength - 1,
+      total: initial.byteLength,
+      entryToken: 'tok-1',
+    })
+    const store = useFilePreviewStore()
+    await store.open({
+      ...textFile(initial.byteLength),
+      name: 'doc.md',
+      path: 'Documents/doc.md',
+      previewKind: 'markdown',
+    })
+    expect(store.canEdit).toBe(true)
+
+    store.startEdit()
+    expect(store.isEditing).toBe(true)
+    expect(store.draftText).toBe('hello')
+    store.draftText = 'draft canceled'
+    store.cancelEdit()
+    expect(store.isEditing).toBe(false)
+    expect(store.draftText).toBe('')
+
+    store.startEdit()
+    store.draftText = 'saved v2'
+    vi.mocked(saveCloudPreviewContent).mockResolvedValueOnce({
+      id: 'file-1',
+      entry_token: 'tok-2',
+      version: 2,
+      size: 8,
+      content_type: 'text/markdown',
+    })
+    await expect(store.saveEdit()).resolves.toBe(true)
+    expect(store.isEditing).toBe(false)
+    expect(store.text).toBe('saved v2')
+    expect(store.entryToken).toBe('tok-2')
+    expect(store.currentFile?.version).toBe(2)
+
+    // 409 version conflict preserves draftText and flags conflictDetected.
+    store.startEdit()
+    store.draftText = 'local edit'
+    vi.mocked(saveCloudPreviewContent).mockRejectedValueOnce(
+      new ApiClientError({
+        kind: 'http',
+        status: 409,
+        code: 'version_conflict',
+        message: 'conflict',
+      })
+    )
+    await expect(store.saveEdit()).resolves.toBe(false)
+    expect(store.conflictDetected).toBe(true)
+    expect(store.isEditing).toBe(true)
+    expect(store.draftText).toBe('local edit')
+
+    // Generic save error surfaces message and keeps editing open.
+    vi.mocked(saveCloudPreviewContent).mockRejectedValueOnce(new Error('disk full'))
+    await expect(store.saveEdit()).resolves.toBe(false)
+    expect(store.conflictDetected).toBe(false)
+    expect(store.saveError).toBe('disk full')
+
+    // Reload after 409 conflict when latest file on server was truncated to 0 bytes recovers cleanly.
+    vi.mocked(fetchPreviewRange).mockRejectedValueOnce(
+      new ApiClientError({
+        kind: 'http',
+        status: 416,
+        code: 'range_not_satisfiable',
+        message: 'range not satisfiable',
+      })
+    )
+    vi.mocked(fetchCloudEntryMeta).mockResolvedValueOnce({ size: 0, entryToken: 'tok-zero' })
+    await store.reload()
+    expect(invalidateCloudPreviewUrl).toHaveBeenCalledWith('file-1')
+    expect(store.isEditing).toBe(false)
+    expect(store.text).toBe('')
+    expect(store.currentFile?.size).toBe(0)
+    expect(store.entryToken).toBe('tok-zero')
+    expect(store.canEdit).toBe(true)
+
+    // Protected .agents path is strictly read-only.
+    await store.open({
+      ...textFile(initial.byteLength),
+      path: '.agents/memory.md',
+      previewKind: 'markdown',
+    })
+    expect(store.canEdit).toBe(false)
+  })
+
+  it('prefers fresh content X-Entry-Token over stale list entryToken on initial load while still catching mid-load drift', async () => {
+    const chunkBytes = new TextEncoder().encode('fresh content')
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: chunkBytes,
+      contentType: 'text/plain',
+      start: 0,
+      end: chunkBytes.byteLength - 1,
+      total: chunkBytes.byteLength,
+      entryToken: 'tok-fresh-content',
+    })
+    const store = useFilePreviewStore()
+    await store.open({
+      ...textFile(chunkBytes.byteLength),
+      entryToken: 'tok-stale-list',
+    })
+
+    expect(store.entryToken).toBe('tok-fresh-content')
+    expect(store.currentFile?.entryToken).toBe('tok-fresh-content')
+
+    store.startEdit()
+    store.draftText = 'edited content'
+    vi.mocked(saveCloudPreviewContent).mockResolvedValueOnce({
+      id: 'file-1',
+      entry_token: 'tok-saved',
+      version: 3,
+      size: 14,
+      content_type: 'text/plain',
+    })
+    await expect(store.saveEdit()).resolves.toBe(true)
+    expect(saveCloudPreviewContent).toHaveBeenCalledWith(
+      'file-1',
+      'edited content',
+      'tok-fresh-content'
+    )
+
+    // Multi-chunk load still rejects if a subsequent chunk (start > 0) returns a different token.
+    vi.mocked(fetchPreviewRange)
+      .mockResolvedValueOnce({
+        bytes: new Uint8Array(TEXT_CHUNK_BYTES).fill(97),
+        contentType: 'text/plain',
+        start: 0,
+        end: TEXT_CHUNK_BYTES - 1,
+        total: TEXT_CHUNK_BYTES * 2,
+        entryToken: 'tok-chunk-1',
+      })
+      .mockResolvedValueOnce({
+        bytes: new Uint8Array(TEXT_CHUNK_BYTES).fill(98),
+        contentType: 'text/plain',
+        start: TEXT_CHUNK_BYTES,
+        end: TEXT_CHUNK_BYTES * 2 - 1,
+        total: TEXT_CHUNK_BYTES * 2,
+        entryToken: 'tok-chunk-2',
+      })
+    await store.open({
+      ...textFile(TEXT_CHUNK_BYTES * 2),
+      entryToken: 'tok-stale-list-2',
+    })
+    expect(store.entryToken).toBe('tok-chunk-1')
+    await store.loadMore()
+    expect(store.errorCode).toBe('file_changed_during_load')
   })
 })

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // directTestBlobs wraps testBlobs to advertise PublicURLReachable == true and
@@ -130,6 +132,45 @@ func TestDirectPlanAndCommitEntryUploads(t *testing.T) {
 		}
 		if dbBlobs.lastOpts[0].Method != http.MethodGet {
 			t.Fatalf("URL method = %q, want GET", dbBlobs.lastOpts[0].Method)
+		}
+	})
+}
+
+func TestPutStreamUniqueRootSubdirAndCheck(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("k"), time.Minute)
+
+		// Root directory collision sequence: note.txt, note (1).txt, note (2).txt.
+		for _, want := range []string{"note.txt", "note (1).txt", "note (2).txt"} {
+			v, err := sp.PutStreamUnique(f.ctx, user.Owner, domain.Path{}, "note.txt", bytes.NewReader([]byte(want)), "text/plain", nil)
+			must(t, err)
+			if v.Path.String() != want {
+				t.Fatalf("root PutStreamUnique path = %q, want %q", v.Path, want)
+			}
+		}
+
+		// Subdirectory extensionless filename: docs/README, docs/README (1).
+		dir := path(t, "docs")
+		for _, want := range []string{"docs/README", "docs/README (1)"} {
+			v, err := sp.PutStreamUnique(f.ctx, user.Owner, dir, "README", bytes.NewReader([]byte(want)), "text/plain", nil)
+			must(t, err)
+			if v.Path.String() != want {
+				t.Fatalf("subdir PutStreamUnique path = %q, want %q", v.Path, want)
+			}
+		}
+
+		// Check failure prevents publication and leaves next slot unoccupied.
+		sentinel := errors.New("reject publish")
+		_, err := sp.PutStreamUnique(f.ctx, user.Owner, dir, "README", bytes.NewReader([]byte("blocked")), "text/plain",
+			func(context.Context, store.Tx) error { return sentinel })
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("check error = %v, want %v", err, sentinel)
+		}
+		v, err := sp.PutStreamUnique(f.ctx, user.Owner, dir, "README", bytes.NewReader([]byte("ok")), "text/plain", nil)
+		must(t, err)
+		if v.Path.String() != "docs/README (2)" {
+			t.Fatalf("post-reject path = %q, want %q", v.Path, "docs/README (2)")
 		}
 	})
 }

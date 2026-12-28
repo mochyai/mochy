@@ -468,8 +468,8 @@ const statusText = computed(() => STATUS_TEXT[lifecycle.value])
   color: var(--ink);
 }
 .ask-user-input:focus-visible {
-  outline: 2px solid var(--mark);
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--line-strong);
 }
 .ask-user-preview {
   margin-top: 8px;

@@ -91,7 +91,7 @@ func TestOpenEpochInitialAndEmptyTextSkipped(t *testing.T) {
 	if res.Kind != ReconcileEpoch || res.Reason != wire.EpochReasonInitial || res.Entry == nil {
 		t.Fatalf("Reconcile = %+v", res)
 	}
-	wantBaseEpoch := WrapSystemReminder(untrustedDataNote + "\n\n" + ambientContextNote)
+	wantBaseEpoch := WrapSystemReminder(untrustedDataNote + "\n\n" + chatFileLinksNote + "\n\n" + ambientContextNote)
 	if wire.ContextText(res.Entry) != wantBaseEpoch {
 		t.Fatalf("tool-bearing initial epoch Text = %q, want %q", wire.ContextText(res.Entry), wantBaseEpoch)
 	}

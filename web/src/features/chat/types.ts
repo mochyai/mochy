@@ -23,11 +23,23 @@ export interface ImageAttachment {
   data: string
   url?: string
   name?: string
+  /** Optional display label when Markdown link text differs from the actual filename in `name`. */
+  displayName?: string
   size?: number
   fileId?: string
   objectId?: string
   s3Key?: string
   ref?: string
+  spacePath?: string
+  /** Path-encoded File Space entry ID (`CloudFile.id`) for path-addressed `space:/` reads/downloads. */
+  spaceEntryId?: string
+  /** True when a `space:/` path could not be found (or File Space is disabled). */
+  missing?: boolean
+  /** Execution-environment / focus-machine deliverable metadata (never auto-probed on render). */
+  envId?: string
+  envPath?: string
+  envName?: string
+  envStatus?: 'online' | 'loading' | 'sleeping' | 'offline' | 'unavailable'
   // An explicit quote of an image already in the conversation: the attachment it quotes,
   // as its canonical attachment:/ reference (quoteOf). It is sent by that reference
   // instead of by key or bytes; an image with it is a quote, one without is not.

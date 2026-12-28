@@ -2,10 +2,16 @@ import { computed, reactive, watch } from 'vue'
 import { injectSessionImageRefresh } from '@/features/chat/composables/imageRefreshContext'
 import { canonicalAttachmentRef } from '@/features/chat/utils/imageQuote'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
+import { parseDeliverableUri } from '@/shared/uri/deliverableUri'
+import { retrySpacePath } from './spacePathCache'
 
 const local = (src: string) => /^(?:blob|data):/i.test(src)
 // A Read preview has its own ref. Its sourceRef is for quoting the original.
 const reference = (item: MessageImageItem) => !local(item.src) && canonicalAttachmentRef(item.ref)
+const isNonAttachmentDeliverable = (ref: string | undefined): boolean => {
+  const kind = parseDeliverableUri(ref)?.kind
+  return kind === 'space' || kind === 'env'
+}
 
 export function useImageSources(
   conversationId: () => string | null | undefined,
@@ -34,8 +40,10 @@ export function useImageSources(
   // Each rendering can fail independently, but a fresh signature or an explicit
   // retry also recovers other copies which failed at the same address.
   const failed = reactive(new Map<string, string>())
+  const localRevisions = reactive(new Map<string, number>())
   const key = (item: MessageImageItem) => `${item.ref ?? ''}\n${item.src}`
-  const revision = (item: MessageImageItem) => attempt(item)?.revision ?? 0
+  const revision = (item: MessageImageItem) =>
+    (attempt(item)?.revision ?? 0) + (localRevisions.get(key(item)) ?? 0)
   // A sibling loading the original can recover a failed thumbnail without
   // replacing the already loaded image (or restarting its lightbox prefetch).
   const failureVersion = (item: MessageImageItem) =>
@@ -68,15 +76,28 @@ export function useImageSources(
     const proxy = proxyFor(item)
     const ref = proxy ? canonicalAttachmentRef(item.ref) : reference(item)
     if (ref && branch.value) return host?.renew(conversationId(), ref, item.src, true)
-    // Legacy links can still reload history. Local bytes only need a new img.
+    // Space and environment images are decoupled from conversation history.
     failed.delete(key(item))
+    if (isNonAttachmentDeliverable(item.ref)) {
+      const parsed = parseDeliverableUri(item.ref)
+      if (parsed?.kind === 'space' && !item.src) {
+        retrySpacePath(parsed.path)
+        return
+      }
+      if (item.src) localRevisions.set(key(item), (localRevisions.get(key(item)) ?? 0) + 1)
+      return
+    }
+    // Legacy links can still reload history. Local bytes only need a new img.
     if (!local(item.src))
       await host
         ?.refreshSessionImages(conversationId())
         .catch((error) => console.warn('[chat] refreshing legacy image failed', error))
   }
 
-  watch(branch, () => failed.clear())
+  watch(branch, () => {
+    failed.clear()
+    localRevisions.clear()
+  })
   watch(
     items,
     (next) => {

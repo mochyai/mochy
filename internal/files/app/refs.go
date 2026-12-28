@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -227,7 +225,7 @@ func (r *RefService) BindConversationUploadsInTx(ctx context.Context, tx store.T
 			if name == "" {
 				name = defaultUploadName(o.Declared().MediaType, it.PartIndex)
 			}
-			targetPath, err := pickUniquePath(s, req.Owner, dir, name)
+			targetPath, err := pickUniquePath(s, req.Owner, dir, name, 2)
 			if err != nil {
 				return nil, err
 			}
@@ -291,10 +289,24 @@ func resolveBindObject(s Store, owner kernel.OwnerID, it UploadBindItem) (domain
 		}
 		return o, err == nil, err
 	}
-	if it.Key == "" {
-		return domain.Object{}, false, nil
+	if it.Key != "" {
+		return lookupObjectByKey(s, owner, it.Key)
 	}
-	return lookupObjectByKey(s, owner, it.Key)
+	if it.FileID != "" {
+		entry, err := s.EntryByFileID(owner, it.FileID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Object{}, false, nil
+		}
+		if err != nil {
+			return domain.Object{}, false, err
+		}
+		o, _, err := s.Object(owner, entry.Object())
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Object{}, false, nil
+		}
+		return o, err == nil, err
+	}
+	return domain.Object{}, false, nil
 }
 
 func (r *RefService) ensureSessionFolderInTx(s Store, owner kernel.OwnerID, treeID kernel.TreeID, now time.Time) (domain.Path, error) {
@@ -329,33 +341,6 @@ func (r *RefService) ensureSessionFolderInTx(s Store, owner kernel.OwnerID, tree
 		return domain.Path{}, err
 	}
 	return cand, nil
-}
-
-func pickUniquePath(s Store, owner kernel.OwnerID, dir domain.Path, filename string) (domain.Path, error) {
-	clean := domain.SanitizeFilename(filename)
-	ext := path.Ext(clean)
-	stem := strings.TrimSuffix(clean, ext)
-	if stem == "" {
-		stem = "file"
-	}
-	for n := 1; n <= 1000; n++ {
-		name := clean
-		if n > 1 {
-			name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
-		}
-		p, err := domain.ParsePath(dir.String() + "/" + name)
-		if err != nil {
-			return domain.Path{}, err
-		}
-		_, err = s.Entry(owner, p)
-		if errors.Is(err, domain.ErrNotFound) {
-			return p, nil
-		}
-		if err != nil {
-			return domain.Path{}, err
-		}
-	}
-	return domain.ParsePath(dir.String() + "/" + stem + "-" + string(domain.NewObjectID()) + ext)
 }
 
 func defaultUploadName(mediaType string, partIdx int) string {

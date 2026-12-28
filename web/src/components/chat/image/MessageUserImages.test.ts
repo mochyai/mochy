@@ -95,12 +95,16 @@ describe('MessageUserImages', () => {
       'https://signed.example.test/q.png',
       'https://signed.example.test/c.png',
     ])
-    expect(cells.map((cell) => cell.text().replace(/\s+/g, ''))).toEqual(['1', '2引用', '3'])
+    expect(cells.map((cell) => cell.text().replace(/\s+/g, ''))).toEqual(['1', '2', '3'])
     expect(cells.map((cell) => cell.find('[data-testid="sent-band-quote"]').exists())).toEqual([
       false,
       true,
       false,
     ])
+    expect(cells[1]!.get('[data-testid="sent-band-quote"]').attributes('aria-label')).toBe('引用')
+    expect(
+      cells[1]!.find('[data-testid="sent-band-quote"] svg[data-icon-library="hugeicons"]').exists()
+    ).toBe(true)
     expect(cells[1]!.attributes('aria-label')).toBe('查看第 2 张图片（引用）')
     expect(w.text()).not.toMatch(/竖排|单行有序带|↩/)
     expect(w.find('[data-testid="chat-image"]').exists()).toBe(false)
@@ -164,6 +168,10 @@ describe('MessageUserImages', () => {
     const card = w.get('[data-testid="chat-file-card"]')
     expect(card.text()).toContain('budget.xlsx')
     expect(card.text()).toContain('4.0 KB')
+    expect(card.find('[data-testid="chat-file-quote"]').exists()).toBe(true)
     expect(w.get('[data-testid="chat-file-deleted"]').text()).toContain('[附件已删除]')
+    expect(
+      w.find('[data-testid="chat-file-deleted"] [data-testid="chat-file-quote"]').exists()
+    ).toBe(false)
   })
 })

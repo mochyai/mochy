@@ -217,6 +217,24 @@ func (o *Object) bind(owner kernel.OwnerID, p Path, obs *Observed, now time.Time
 // Release transitions an unreferenced object to Released for deferred reclaim.
 func (o *Object) Release() { o.state = Released }
 
+// ShareAsAttachment authorizes a live UseEntry object to be referenced as a
+// conversation attachment at ObjectKey(owner, id) without copying its blob.
+func (o *Object) ShareAsAttachment() {
+	if o.use == UseEntry && o.Live() && o.key == "" {
+		o.key = ObjectKey(o.owner, o.id)
+	}
+}
+
+// AttachmentShared reports whether o may be accessed through KeyAccess at key:
+// either a UseAttachment stored at key, or a UseEntry explicitly shared via
+// ShareFileIDs (whose persisted Snapshot().Key equals ObjectKey(owner, id)).
+func (o Object) AttachmentShared(key string) bool {
+	if key == "" || o.Key() != key {
+		return false
+	}
+	return o.use == UseAttachment || o.key == ObjectKey(o.owner, o.id)
+}
+
 // SetTarget updates an entry object's recorded target path on rename.
 func (o *Object) SetTarget(p Path) { o.target = p }
 

@@ -132,6 +132,23 @@ func TestDisableCloudSpaceCapabilitiesRoutesToolsAndRead(t *testing.T) {
 			}
 		}
 
+		// With CloudSpace enabled, FileInfo is registered while retired
+		// FileDownloadLink remains omitted.
+		var toolsOnResp struct {
+			Tools []toolsapp.ToolEntry `json:"tools"`
+		}
+		pOn.call(http.MethodGet, "/api/tools", nil, http.StatusOK, &toolsOnResp)
+		registeredOn := map[string]bool{}
+		for _, e := range toolsOnResp.Tools {
+			registeredOn[e.Name] = true
+		}
+		if !registeredOn[toolsdomain.ToolFileInfo] {
+			t.Errorf("GET /api/tools missing %q with CloudSpace enabled", toolsdomain.ToolFileInfo)
+		}
+		if registeredOn[toolsdomain.ToolFileDownloadLink] {
+			t.Errorf("GET /api/tools registered retired tool %q with CloudSpace enabled", toolsdomain.ToolFileDownloadLink)
+		}
+
 		// 4. Read of a space reference is refused, a retired files:// one names
 		// the form to use, and Read("pic.png") succeeds via ImageStore.
 		s, scope := toolStack(t, db, Options{DisableCloudSpace: true})

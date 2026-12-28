@@ -202,7 +202,7 @@ func TestPureChatEmptyEpochAndFoldedUntrustedNote(t *testing.T) {
 		t.Fatalf("layout 1 pure chat triggered rebake %q, want none", reason)
 	}
 
-	// (b) Chat -> Agent: first AddTools delta includes untrustedDataNote + ambientContextNote once.
+	// (b) Chat -> Agent: first AddTools delta includes untrustedDataNote + chatFileLinksNote + ambientContextNote once.
 	es = push(es, wAsst("a1", "hi"), wUser("u2", "now read"))
 	rFirstTools := reconcile(ReconcileInput{
 		Entries: es, Snapshots: snaps, DesiredTools: []wire.ToolSnapshot{readSnap}, Instructions: "chat",
@@ -211,12 +211,12 @@ func TestPureChatEmptyEpochAndFoldedUntrustedNote(t *testing.T) {
 		t.Fatalf("first tools kind = %v, want Delta", rFirstTools.Kind)
 	}
 	d1 := wire.ContextText(rFirstTools.Entry)
-	if !strings.Contains(d1, untrustedDataNote) || !strings.Contains(d1, ambientContextNote) {
-		t.Fatalf("first AddTools delta missing untrusted/ambient notes:\n%s", d1)
+	if !strings.Contains(d1, untrustedDataNote) || !strings.Contains(d1, chatFileLinksNote) || !strings.Contains(d1, ambientContextNote) {
+		t.Fatalf("first AddTools delta missing untrusted/chatFileLinks/ambient notes:\n%s", d1)
 	}
 	es = commitReconcile(t, es, snaps, rFirstTools)
 
-	// Disabling all tools and adding another tool in the same Epoch never duplicates either note.
+	// Disabling all tools and adding another tool in the same Epoch never duplicates any note.
 	rDisable := reconcile(ReconcileInput{Entries: es, Snapshots: snaps, Instructions: "chat"})
 	es = commitReconcile(t, es, snaps, rDisable)
 	rSecondTools := reconcile(ReconcileInput{
@@ -226,7 +226,7 @@ func TestPureChatEmptyEpochAndFoldedUntrustedNote(t *testing.T) {
 		t.Fatalf("second tools kind = %v, want Delta", rSecondTools.Kind)
 	}
 	d2 := wire.ContextText(rSecondTools.Entry)
-	if strings.Contains(d2, untrustedDataNote) || strings.Contains(d2, ambientContextNote) {
+	if strings.Contains(d2, untrustedDataNote) || strings.Contains(d2, chatFileLinksNote) || strings.Contains(d2, ambientContextNote) {
 		t.Fatalf("second AddTools delta repeated notes:\n%s", d2)
 	}
 
@@ -241,15 +241,15 @@ func TestPureChatEmptyEpochAndFoldedUntrustedNote(t *testing.T) {
 		},
 	)
 	rHeal := reconcile(ReconcileInput{Entries: healEs, Snapshots: healSnaps, DesiredTools: []wire.ToolSnapshot{readSnap}, Instructions: "chat"})
-	if rHeal.Kind != ReconcileDelta || !strings.Contains(wire.ContextText(rHeal.Entry), untrustedDataNote) {
-		t.Fatalf("self-heal delta = %+v, want Delta carrying untrustedDataNote", rHeal)
+	if rHeal.Kind != ReconcileDelta || !strings.Contains(wire.ContextText(rHeal.Entry), untrustedDataNote) || !strings.Contains(wire.ContextText(rHeal.Entry), chatFileLinksNote) {
+		t.Fatalf("self-heal delta = %+v, want Delta carrying untrustedDataNote and chatFileLinksNote", rHeal)
 	}
 	healEs = commitReconcile(t, healEs, healSnaps, rHeal)
 	if rAfter := reconcile(ReconcileInput{Entries: healEs, Snapshots: healSnaps, DesiredTools: []wire.ToolSnapshot{readSnap}, Instructions: "chat"}); rAfter.Kind != ReconcileNoop {
 		t.Fatalf("after self-heal = %+v, want ReconcileNoop", rAfter)
 	}
 
-	// (d) Agent Epoch carries untrustedDataNote + ambientContextNote in Snapshot.
+	// (d) Agent Epoch carries untrustedDataNote + chatFileLinksNote + ambientContextNote in Snapshot.
 	agentEs := timeline(wUser("u1", "go"))
 	agentSnaps := map[string]wire.ToolSnapshot{}
 	rAgent := reconcile(ReconcileInput{
@@ -259,7 +259,7 @@ func TestPureChatEmptyEpochAndFoldedUntrustedNote(t *testing.T) {
 		t.Fatalf("agent epoch kind = %v, want Epoch", rAgent.Kind)
 	}
 	epText := wire.ContextText(rAgent.Entry)
-	if !strings.Contains(epText, untrustedDataNote) || !strings.Contains(epText, ambientContextNote) {
-		t.Fatalf("agent epoch missing untrusted/ambient notes:\n%s", epText)
+	if !strings.Contains(epText, untrustedDataNote) || !strings.Contains(epText, chatFileLinksNote) || !strings.Contains(epText, ambientContextNote) {
+		t.Fatalf("agent epoch missing untrusted/chatFileLinks/ambient notes:\n%s", epText)
 	}
 }

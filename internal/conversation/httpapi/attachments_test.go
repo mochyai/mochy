@@ -29,13 +29,19 @@ import (
 )
 
 type testResolved struct {
+	Kind      string `json:"kind"`
 	Key       string `json:"key"`
+	FileID    string `json:"file_id"`
+	Name      string `json:"name"`
 	Mime      string `json:"mime"`
+	Size      int64  `json:"size"`
+	SpacePath string `json:"space_path"`
 	URL       string `json:"url"`
 	Data      string `json:"data"`
 	SourceRef string `json:"source_ref"`
 	OriginKey string `json:"origin_key"`
 	ExpiresIn *int   `json:"expires_in"`
+	Deleted   bool   `json:"deleted"`
 }
 
 type testResolvedRow struct {
@@ -411,7 +417,17 @@ func TestResolveAttachmentsLeavesOutWhatDoesNotResolve(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status %d: %s", rec.Code, rec.Body)
 		}
-		a.checkAyResolved(t, "resolve", decodeBody[testResolveResponse](t, rec).Resolved)
+		gotResolved := decodeBody[testResolveResponse](t, rec).Resolved
+		fileRes, hasFile := gotResolved["attachment:/a1/0"]
+		if !hasFile {
+			t.Fatalf("expected file attachment attachment:/a1/0 to resolve, got %+v", gotResolved)
+		}
+		if fileRes.Kind != "file" || fileRes.Key != "u/o1/doc" || fileRes.Name != "a.pdf" || fileRes.Mime != "application/pdf" ||
+			fileRes.URL != "" || fileRes.Data != "" || fileRes.ExpiresIn != nil {
+			t.Fatalf("file attachment:/a1/0 = %+v, want file metadata without image preview", fileRes)
+		}
+		delete(gotResolved, "attachment:/a1/0")
+		a.checkAyResolved(t, "resolve", gotResolved)
 
 		rec = a.do("o1", http.MethodPost, "/branches/b-y/attachments/resolve", refsBody("attachment:/z9/0"))
 		if got := decodeBody[testResolveResponse](t, rec).Resolved; rec.Code != http.StatusOK || len(got) != 1 {

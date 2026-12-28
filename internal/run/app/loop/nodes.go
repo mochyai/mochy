@@ -163,7 +163,15 @@ func turnParts(text string, c inboxdomain.Content) (wire.Parts, error) {
 		if !ok {
 			return nil, fmt.Errorf("loop: inbox file %q is not an image", f)
 		}
-		parts = append(parts, wire.Image{Key: key, Mime: mime, Data: data, QuotedRef: c.Quoted.At(i)})
+		meta := c.ImageMetaAt(i)
+		parts = append(parts, wire.Image{
+			Key:       key,
+			FileID:    meta.FileID,
+			Size:      meta.Size,
+			Mime:      mime,
+			Data:      data,
+			QuotedRef: c.Quoted.At(i),
+		})
 	}
 	for _, a := range c.Attachments {
 		parts = append(parts, wire.File{Key: a.Key, FileID: a.FileID, Name: a.Name, Mime: a.Mime, Size: a.Size, Internal: a.Internal})

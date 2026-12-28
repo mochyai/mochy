@@ -57,6 +57,14 @@ type Attachment struct {
 	Internal bool   `json:"internal,omitempty"`
 }
 
+// ImageMeta carries optional metadata aligned with Content.Files[i]: logical
+// FileID (when referencing an existing File Space image) and byte Size. Absent
+// when empty so older readers continue reading Content.Files unchanged.
+type ImageMeta struct {
+	FileID string `json:"file_id,omitempty"`
+	Size   int64  `json:"size,omitzero"`
+}
+
 // Content holds text, images, and file attachments: Files are stored images
 // "<mime>;<key>", and an image whose store failed is its bytes inline
 // (InlineImage). Attachments holds non-image stored files. A TaskNotice
@@ -74,12 +82,21 @@ type Content struct {
 	Peer        *PeerSource         `json:"peer,omitempty"`
 	Text        string              `json:"text,omitempty"`
 	Files       []string            `json:"files,omitempty"`
+	ImageMetas  []ImageMeta         `json:"image_metas,omitempty"`
 	Attachments []Attachment        `json:"attachments,omitempty"`
 	Quoted      Quotes              `json:"quoted,omitempty"`
 	Notice      Notice              `json:"notice,omitzero"`
 	Model       string              `json:"model,omitempty"`
 	ImageParams *kernel.ImageParams `json:"image_params,omitempty"`
 	Isolated    bool                `json:"isolated,omitempty"`
+}
+
+// ImageMetaAt returns the optional metadata for Files[i], or zero when absent.
+func (c Content) ImageMetaAt(i int) ImageMeta {
+	if i < 0 || i >= len(c.ImageMetas) {
+		return ImageMeta{}
+	}
+	return c.ImageMetas[i]
 }
 
 // Quotes lines up with a list of images (Content.Quoted): the attachment

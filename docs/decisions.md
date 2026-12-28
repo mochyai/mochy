@@ -336,7 +336,7 @@
   | 写法 | 归属 | 怎么落到字节 | 边界 |
   |---|---|---|---|
   | 原生 OS 路径（无 scheme） | 当前执行环境的磁盘 | 原样交给执行环境 | 工作区文件；未同步桌面宿主机上的 `~/.agents/skills`、`~/.agents/memories`。Windows 盘符（`C:/a`、`C:foo`）、冒号前有 `/` 或 `.` 开头的路径（`./notes:v2.md`）都是路径 |
-  | `space:/<path>` | 用户的文件空间 | 只按空间路径和 owner 授权访问，不认附件键。`Read`、`Write`、`Edit`、`Delete`、`Glob`、`Tree`、`Copy`、`Move`、`FileInfo`、`FileDownloadLink` 直接收（写按条目令牌严格 CAS，`Tree` 列目录结构，`Glob` 按名匹配，空间内操作无需启动工作区）；`Grep` 不收，全文正则搜索先用 `Copy` 复制到执行环境。文件空间独立于机器，shell 不识别 `space:/` | 树根写 `space:/`，目录可带一个尾 `/`；段内 `%`、`#`、`?` 百分号转义；含 `space:/.agents/skills/...` 和云端、单机的 `space:/.agents/memories/...`。未同步桌面不提供 `space:/`，聊天附件和本地图片照常可用，不把本地目录伪装成 `space:/` |
+  | `space:/<path>` | 用户的文件空间 | 只按空间路径和 owner 授权访问，不认附件键。`Read`、`Write`、`Edit`、`Delete`、`Glob`、`Tree`、`Copy`、`Move`、`FileInfo` 直接收（写按条目令牌严格 CAS，`Tree` 列目录结构，`Glob` 按名匹配，空间内操作无需启动工作区）；`Grep` 不收，全文正则搜索先用 `Copy` 复制到执行环境。文件空间独立于机器，shell 不识别 `space:/` | 树根写 `space:/`，目录可带一个尾 `/`；段内 `%`、`#`、`?` 百分号转义；含 `space:/.agents/skills/...` 和云端、单机的 `space:/.agents/memories/...`。未同步桌面不提供 `space:/`，聊天附件和本地图片照常可用，不把本地目录伪装成 `space:/` |
   | `attachment:/<node_id>/<n>` | 对话节点的不可变附件 | 校验 owner 与当前分支祖先并集中检查撤销状态 → 节点第 `n` 个二进制附件 part 的键 → blob | `<n>` 从 0 数，跨 Image、File 等所有二进制 part，只在 `resourceuri` 一处计算（节点 `[File, Image]` 的图是 `/1`）；不加 `image/` 目录、不拼扩展名。只存内联字节、没有键的图没有引用。`Read` 无需启动环境即可读图（返回缩放副本）和 UTF-8 文本附件（走 `ReadPage` 分页，其余二进制附件返回元信息与 `Copy` 提示）；`Grep` 无需启动环境即可直接搜索 UTF-8 文本附件；`Copy` 将无损原图、文件附件或归档内条目流式复制到执行环境或 `space:/` |
 
   规则：只有拥有独立寻址方式、权限边界和生命周期的一组资源才登记 scheme；不按模态造 scheme（不要 `image:`、`audio:`），不为已有空间的子目录另起域（不要 `memory:`、`skill:`），不带产品名（不要 `mochy:`），不占用 `file:`、`http(s):`、`data:`、`blob:`。收到 `x://...` 一律报错，已登记或已退役的 scheme 同时给出规范写法（`files://a` → `use space:/a`，`image://n/0` → `use attachment:/n/0`）；未登记的 scheme 报错，绝不回落成磁盘路径。跨工具族的入口收完整 URI；只管一个域的工具按参数定义，空间路径参数收裸相对路径，执行环境路径参数收原生路径。数据库行、对象存储、事件流只存结构化字段（图片的来源和引用存成 `{node, idx}`），不存伪 URI；出口（原生历史、SSE、兼容层）才写成 `ref`、`source_ref`、`quoted_ref`，并给出合并同一张图各次出现的 `origin_key`。
@@ -344,7 +344,7 @@
 - **为什么**：同一份字节只该有一个地址，否则模型分不清两条路径是不是同一个文件，跨部署时还会悄悄指错；导出的对话要中立，不带产品名；`file://` 在 RFC 里指本机磁盘，拿来表示云空间会和执行环境的真实路径撞在一起。一个寻址根一个 scheme 时，权限和生命周期跟着 scheme 走，模态交给 part 类型和 MIME。老会话里冻结的 `files://` 靠报错里的规范写法自己改过来，负责人确认过不做向后兼容。
 - **`Read` 的选入与门控**：不按模态另造读图工具。Agent 模式下主模型看得懂图、或选了 `image` 组时，没选 `fs` 组也给 `Read`；纯文本、无 `fs`、无生图的 Agent 工具列表不变。`attachment:/` 在有 `Read` 的运行里都能读；`space:/` 要 `fs` 组且部署开了云空间；执行环境路径要 `fs` 组，只选 web 组时只许读 web 结果存下的那个文件。`Read` 够不着云空间时不给 `space:/` 提示，`fs` 再打开时补发一次。
 - **怎么守**：archtest `TestResourceURIConstants` 对服务端 `internal/` 生产包里每个求值后的字符串常量检查两条：退役写法 `files://`、`image://`、`mochy-blob:`、`memory:/`、`cloud:/` 不许出现；`space:/`、`attachment:/` 开头的常量只许在 `internal/resourceuri` 里。
-- **已改变的行为**：`Read("files://...")` 改为报错并提示 `space:/`；`Read("space:/<path>")` 只按空间路径读，聊天附件的键和空间外的旧 blob 不再能经它读到；冒号前是合法 scheme 字符的裸相对路径（`notes:v2.md`）改为报未登记 scheme，本地这类文件写成 `./notes:v2.md`；文件空间与执行环境共用统一文件工具族（`Read`、`Write`、`Edit`、`Delete`、`Glob`、`Tree`、`Copy`、`Move` 加 `FileInfo`、`FileDownloadLink`，退役 `cloud_*` 与旧对象工具）；`Grep` 拒绝 `space:/`、支持文本 `attachment:/`；`attachment:/` 只读，写它报错。
+- **已改变的行为**：`Read("files://...")` 改为报错并提示 `space:/`；`Read("space:/<path>")` 只按空间路径读，聊天附件的键和空间外的旧 blob 不再能经它读到；冒号前是合法 scheme 字符的裸相对路径（`notes:v2.md`）改为报未登记 scheme，本地这类文件写成 `./notes:v2.md`；文件空间与执行环境共用统一文件工具族（`Read`、`Write`、`Edit`、`Delete`、`Glob`、`Tree`、`Copy`、`Move` 加 `FileInfo`，退役 `FileDownloadLink`、`cloud_*` 与旧对象工具）；`Grep` 拒绝 `space:/`、支持文本 `attachment:/`；`attachment:/` 只读，写它报错。
 - **何时重新考虑**：出现一组新的、有独立寻址根和权限边界的资源时，在这张表里登记新 scheme，同时更新 `resourceuri`、前端解析器和夹具。
 
 ## Agent 参数分三层：预设定义、运行覆盖、每请求参数

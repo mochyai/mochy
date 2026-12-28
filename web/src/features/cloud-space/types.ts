@@ -10,6 +10,8 @@ export interface CloudFile {
   size: number
   content_type: string
   created_at: string
+  entry_token?: string
+  version?: number
   preview_kind?: string
   previewable?: boolean
 }
@@ -48,6 +50,10 @@ export interface CloudFileListResponse {
   limit: number
   offset: number
   current_path: string
+}
+
+export interface ResolveCloudSpacePathsResponse {
+  files: Record<string, CloudFile>
 }
 
 export interface DownloadUrlResponse {

@@ -57,9 +57,10 @@ func (u *KeyAccess) Do(ctx context.Context, owner kernel.OwnerID, key string) (O
 	}
 	rest := strings.TrimPrefix(key, domain.OwnerPrefix(owner))
 	// The immutable u/<owner>/o/ namespace is never legacy unrecorded storage:
-	// every accessible object under it must be a live committed attachment
-	// recorded at this exact key (or pending, so presigned uploads commit on
-	// first use). UseEntry objects, missing IDs, and key mismatches fail closed.
+	// every accessible object under it must be a live committed attachment or a
+	// UseEntry explicitly shared via ShareFileIDs at this exact key (or pending,
+	// so presigned uploads commit on first use). Unshared UseEntry objects,
+	// missing IDs, and key mismatches fail closed.
 	if strings.HasPrefix(rest, "o/") {
 		id, err := domain.ParseObjectKey(owner, key)
 		if err != nil {
@@ -101,7 +102,7 @@ func (u *KeyAccess) checkObjectKey(ctx context.Context, owner kernel.OwnerID, id
 		return ObjectMeta{}, domain.ErrForbiddenKey
 	case err != nil:
 		return ObjectMeta{}, err
-	case o.Owner() != owner || o.Use() != domain.UseAttachment || o.Key() != key:
+	case o.Owner() != owner || !o.AttachmentShared(key):
 		return ObjectMeta{}, domain.ErrForbiddenKey
 	case o.State() == domain.Pending:
 		return ObjectMeta{}, fmt.Errorf("%w: object %s is %s", domain.ErrObjectNotReady, o.ID(), o.State())
@@ -111,8 +112,8 @@ func (u *KeyAccess) checkObjectKey(ctx context.Context, owner kernel.OwnerID, id
 	return metaOf(o), nil
 }
 
-// named reads the named attachment of owner stored under key; found is
-// false when there is none.
+// named reads the recorded attachment or shared entry object of owner stored
+// under key; found is false when there is none.
 func (u *KeyAccess) named(ctx context.Context, owner kernel.OwnerID, key string) (ObjectMeta, bool, error) {
 	var o domain.Object
 	err := u.check.tx.read(ctx, func(s Store) (err error) {
@@ -127,7 +128,7 @@ func (u *KeyAccess) named(ctx context.Context, owner kernel.OwnerID, key string)
 		return ObjectMeta{}, true, err
 	case o.State() == domain.Pending:
 		return ObjectMeta{}, true, fmt.Errorf("%w: object %s is %s", domain.ErrObjectNotReady, o.ID(), o.State())
-	case o.Use() != domain.UseAttachment:
+	case !o.AttachmentShared(key):
 		return ObjectMeta{}, true, domain.ErrForbiddenKey
 	case !o.Live():
 		return ObjectMeta{}, true, domain.ErrForbiddenKey

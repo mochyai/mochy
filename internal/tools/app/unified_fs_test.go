@@ -396,7 +396,9 @@ func TestUnifiedFSPermissionsMatrix(t *testing.T) {
 	wantText(t, runWithSel(s3Sel, domain.ToolCopy, args("source", "space:/docs/a.txt", "dest", "space:/docs/a2.txt")), false, `"new":1`)
 	wantText(t, runWithSel(s3Sel, domain.ToolCopy, args("source", "attachment:/n1/0", "dest", "space:/saved/note.txt")), false, `"new":1`)
 	wantText(t, runWithSel(s3Sel, domain.ToolFileInfo, args("path", "space:/docs/a.txt")), false, `"size":6`)
-	wantText(t, runWithSel(s3Sel, domain.ToolFileDownloadLink, args("path", "space:/docs/a.txt")), false, `"url":`)
+	if _, ok := e.cat.Snapshot(domain.ToolFileDownloadLink); ok {
+		t.Fatalf("retired tool %q must not be registered even with CloudSpace enabled", domain.ToolFileDownloadLink)
+	}
 	if got := cw.fsCalls.Load(); got != 0 {
 		t.Fatalf("s3-only space ops called World.FS() %d times, want 0", got)
 	}
@@ -660,9 +662,9 @@ func TestDeleteSpaceRefGuardAndRecursive(t *testing.T) {
 	}
 }
 
-// TestFileInfoAndDownloadLink verifies FileInfo and FileDownloadLink returning
-// a short-lived presigned download URL with expires_in.
-func TestFileInfoAndDownloadLink(t *testing.T) {
+// TestFileInfoAndRetiredDownloadLink verifies FileInfo returns metadata and
+// FileDownloadLink is retired from registration while IsCloudTool stays true.
+func TestFileInfoAndRetiredDownloadLink(t *testing.T) {
 	t.Parallel()
 	sp := newExtendedSpace()
 	sp.seed("docs/spec.md", "# spec\n")
@@ -675,9 +677,12 @@ func TestFileInfoAndDownloadLink(t *testing.T) {
 	wantText(t, infoOut, false, `"path":"space:/docs/spec.md"`)
 	wantText(t, infoOut, false, `"file_id":"f_test_spec.md"`)
 
-	linkSigned := e.exec(t, e.inv(domain.ToolFileDownloadLink, jsonArgs(args("path", "space:/docs/spec.md"))))
-	wantText(t, linkSigned, false, `"url":"https://signed.url/docs/spec.md"`)
-	wantText(t, linkSigned, false, `"expires_in":3600`)
+	if _, ok := e.cat.Snapshot(domain.ToolFileDownloadLink); ok {
+		t.Fatalf("retired tool %q must not be registered", domain.ToolFileDownloadLink)
+	}
+	if !domain.IsCloudTool(domain.ToolFileDownloadLink) {
+		t.Fatalf("IsCloudTool(%q) = false, want true", domain.ToolFileDownloadLink)
+	}
 }
 
 // TestReadAttachmentTextBinaryAndRevocation verifies Read on text, binary, and

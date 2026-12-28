@@ -636,3 +636,75 @@ describe('several lines appearing at once come in a line at a time', () => {
     reduced.scope.stop()
   })
 })
+
+describe('segment handoff across split bubbles', () => {
+  it('unwraps in-flight fades and clears line masks on the outgoing bubble when splitting', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(performance, 'now').mockImplementation(() => Date.now())
+    const firstRoot = document.createElement('div')
+    const secondRoot = document.createElement('div')
+    const rootRef = ref<HTMLElement | undefined>(firstRoot)
+    const displayed = ref('第一段')
+    const live = ref(true)
+    const segment = ref('lead')
+    const scope = effectScope()
+    const motion = scope.run(() =>
+      useSmoothStreamPresentation({ root: rootRef, displayed, live, segment })
+    )
+    if (!motion) throw Error('missing scope')
+
+    firstRoot.innerHTML = motion.renderHtml('<p>第一段</p>')
+    displayed.value = '第一段尾巴'
+    firstRoot.innerHTML = motion.renderHtml('<p>第一段尾巴</p>')
+    firstRoot.style.setProperty('mask-image', 'linear-gradient(to bottom, rgb(0 0 0 / 0.2) 0px)')
+    firstRoot.style.setProperty(
+      '-webkit-mask-image',
+      'linear-gradient(to bottom, rgb(0 0 0 / 0.2) 0px)'
+    )
+    expect(firstRoot.querySelectorAll('[data-reveal]')).toHaveLength(1)
+
+    // Mid-fade, a standalone deliverable splits the reply into a new text bubble.
+    // Even if the new bubble starts with the same prefix as the previous one, it
+    // starts from a clean slate while the previous bubble settles to plain text.
+    displayed.value = '第一段尾巴\n\n[a.md](space:/a.md)\n\n第一段新气泡'
+    segment.value = 't-2'
+    expect(firstRoot.querySelector('[data-reveal]')).toBeNull()
+    expect(firstRoot.textContent).toBe('第一段尾巴')
+    expect(firstRoot.style.getPropertyValue('mask-image')).toBe('')
+    expect(firstRoot.style.getPropertyValue('-webkit-mask-image')).toBe('')
+
+    secondRoot.innerHTML = motion.renderHtml('<p>第一段新气泡</p>')
+    rootRef.value = secondRoot
+    await nextTick()
+    expect(secondRoot.querySelector('[data-reveal]')?.textContent).toBe('第一段新气泡')
+
+    vi.advanceTimersByTime(STREAM_REVEAL_DURATION)
+    expect(secondRoot.querySelector('[data-reveal]')).toBeNull()
+    expect(secondRoot.textContent).toBe('第一段新气泡')
+    scope.stop()
+  })
+
+  it('also unwraps the outgoing root when root switches without a segment key', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(performance, 'now').mockImplementation(() => Date.now())
+    const firstRoot = document.createElement('div')
+    const secondRoot = document.createElement('div')
+    const rootRef = ref<HTMLElement | undefined>(firstRoot)
+    const displayed = ref('前')
+    const live = ref(true)
+    const scope = effectScope()
+    const motion = scope.run(() => useSmoothStreamPresentation({ root: rootRef, displayed, live }))
+    if (!motion) throw Error('missing scope')
+
+    firstRoot.innerHTML = motion.renderHtml('<p>前</p>')
+    displayed.value = '前后'
+    firstRoot.innerHTML = motion.renderHtml('<p>前后</p>')
+    expect(firstRoot.querySelectorAll('[data-reveal]')).toHaveLength(1)
+
+    rootRef.value = secondRoot
+    await nextTick()
+    expect(firstRoot.querySelector('[data-reveal]')).toBeNull()
+    expect(firstRoot.textContent).toBe('前后')
+    scope.stop()
+  })
+})

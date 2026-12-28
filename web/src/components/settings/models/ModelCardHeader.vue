@@ -431,10 +431,8 @@ defineExpose({ finishEdit })
   background-color: var(--fill-2);
 }
 .card-inline-input:not([readonly]):focus-visible {
-  background-color: var(--field);
-  box-shadow:
-    inset 0 0 0 1px var(--mark),
-    0 0 0 3px var(--fill-1);
+  background-color: var(--fill-2);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
 }
 .card-name-input {
   grid-area: 1 / 1;
@@ -488,12 +486,11 @@ defineExpose({ finishEdit })
   background: var(--fill-2);
 }
 .card-id-tag.is-editable:focus-within {
-  background: var(--field);
-  box-shadow:
-    inset 0 0 0 1px var(--mark),
-    0 0 0 3px var(--fill-1);
+  background: var(--fill-2);
+  box-shadow: inset 0 0 0 0.5px var(--line-strong);
 }
-.card-id-tag:not(:focus-within):has(.card-id-input[aria-invalid='true']) {
+.card-id-tag:has(.card-id-input[aria-invalid='true']),
+.card-id-tag.is-editable:focus-within:has(.card-id-input[aria-invalid='true']) {
   box-shadow: inset 0 0 0 1px var(--danger);
 }
 .card-id-mirror {

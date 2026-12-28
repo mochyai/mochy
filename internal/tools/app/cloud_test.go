@@ -582,7 +582,7 @@ func TestProgress_ThrottlesLargeTransfers(t *testing.T) {
 	}
 }
 
-func TestFileInfoAndDownloadLinkTools(t *testing.T) {
+func TestFileInfoToolAndRetiredDownloadLink(t *testing.T) {
 	t.Parallel()
 	space := newMemSpace()
 	space.seed("test.txt", "content")
@@ -592,21 +592,25 @@ func TestFileInfoAndDownloadLinkTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"space:/test.txt", "test.txt"} {
-		got := text(runCloud(t, cat, domain.ToolFileDownloadLink, `{"path":"`+p+`"}`, nil, nil))
-		if got != `{"path":"space:/test.txt","url":"https://signed.url/test.txt","expires_in":3600}` {
-			t.Fatalf("download link for %s = %q", p, got)
-		}
 		info := text(runCloud(t, cat, domain.ToolFileInfo, `{"path":"`+p+`"}`, nil, nil))
 		if want := `{"path":"space:/test.txt","size":7,"content_type":"text/plain","mod_time":"2025-01-01T00:00:00Z"}`; info != want {
 			t.Fatalf("info = %s, want %s", info, want)
 		}
 	}
 	// Unsafe path and directory refused cleanly.
-	if o := runCloud(t, cat, domain.ToolFileDownloadLink, `{"path":"space:/../secret/file"}`, nil, nil); !o.IsError {
+	if o := runCloud(t, cat, domain.ToolFileInfo, `{"path":"space:/../secret/file"}`, nil, nil); !o.IsError {
 		t.Fatalf("unsafe path succeeded: %q", text(o))
 	}
 	if o := runCloud(t, cat, domain.ToolFileInfo, `{"path":"space:/dir/"}`, nil, nil); !o.IsError {
 		t.Fatalf("dir path succeeded: %q", text(o))
+	}
+	// FileDownloadLink is retired from registration while remaining classified
+	// as a cloud tool for historical transcript compatibility.
+	if _, ok := cat.Snapshot(domain.ToolFileDownloadLink); ok {
+		t.Fatalf("retired tool %q must not be registered", domain.ToolFileDownloadLink)
+	}
+	if !domain.IsCloudTool(domain.ToolFileDownloadLink) {
+		t.Fatalf("IsCloudTool(%q) = false, want true for historical transcript compatibility", domain.ToolFileDownloadLink)
 	}
 }
 

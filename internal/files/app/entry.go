@@ -2,7 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"path"
+	"strings"
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -64,23 +68,10 @@ type PreparedEntry struct {
 func (w *PreparedEntry) View() domain.EntryView { return w.view }
 
 func (w *PreparedEntry) ApplyIn(ctx context.Context, tx store.Tx) error {
-	gates := w.cfg.matchingGates(w.path)
-	if len(gates) > 0 {
-		if _, err := w.cfg.checkAndLockGates(ctx, tx, w.owner, true, w.boundEpoch, gates); err != nil {
-			return err
-		}
-	}
-	s := w.bind.Bind(ctx, tx)
-	if err := s.LockOwnerNamespace(w.owner); err != nil {
-		return err
-	}
-	if err := s.Apply(w.changes); err != nil {
-		return err
-	}
-	if err := w.cfg.releaseCandidates(tx, s, w.owner, w.candidates, w.clock.Now()); err != nil {
-		return err
-	}
-	return w.cfg.afterMutateGates(ctx, tx, w.owner, gates)
+	return publishEntryInTx(ctx, tx, w.bind, w.cfg, w.clock, w.owner, w.cfg.matchingGates(w.path), w.boundEpoch,
+		func(Store) (Changes, []domain.ObjectID, error) {
+			return w.changes, w.candidates, nil
+		})
 }
 
 func (u *WriteEntry) Do(ctx context.Context, r WriteRequest) (domain.EntryView, error) {
@@ -102,9 +93,18 @@ func (u *WriteEntry) Do(ctx context.Context, r WriteRequest) (domain.EntryView, 
 	return w.view, nil
 }
 
-// Prepare writes the immutable blob; ApplyIn publishes it under the caller's
-// transaction conditions. Unpublished objects use the normal reclaim path.
-func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntry, error) {
+type stagedEntry struct {
+	obj        domain.Object
+	obs        *domain.Observed
+	cur        slot
+	gates      []NamespaceGate
+	boundEpoch *int64
+}
+
+// stage runs phases 1 and 2 of an entry write: validates access, measures the
+// payload, records the pending object (and optional current slot) under gate
+// fencing, and writes the immutable blob outside any database transaction.
+func (u *WriteEntry) stage(ctx context.Context, r WriteRequest, readExisting bool) (*stagedEntry, error) {
 	if err := u.cfg.grants.CanWrite(r.Actor, r.Actor.Owner, r.Path); err != nil {
 		return nil, err
 	}
@@ -117,19 +117,22 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err != nil {
 		return nil, err
 	}
-	var (
-		cur        slot
-		boundEpoch *int64
-	)
+	var initEpoch *int64
 	if r.HasBoundEpoch {
 		ep := r.BoundEpoch
-		boundEpoch = &ep
+		initEpoch = &ep
 	}
+	var (
+		cur        slot
+		boundEpoch = initEpoch
+	)
 	gates := u.cfg.matchingGates(r.Path)
-	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) (err error) {
-		cur = slot{}
+	err = u.tx.doTx(ctx, func(tx store.Tx, s Store) error {
+		pendingObj := o
+		nextEpoch := initEpoch
+		var nextCur slot
 		if len(gates) > 0 {
-			epochs, gerr := u.cfg.checkAndLockGates(ctx, tx, r.Actor.Owner, false, boundEpoch, gates)
+			epochs, gerr := u.cfg.checkAndLockGates(ctx, tx, r.Actor.Owner, false, nextEpoch, gates)
 			if gerr != nil {
 				return gerr
 			}
@@ -137,13 +140,24 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 				return err
 			}
 			ep := epochs[gates[0].Prefix()]
-			boundEpoch = &ep
-			o = o.WithBoundEpoch(ep)
+			nextEpoch = &ep
+			pendingObj = pendingObj.WithBoundEpoch(ep)
 		}
-		if cur, err = readSlot(s, r.Actor.Owner, r.Path); err != nil {
+		if readExisting {
+			var rerr error
+			if nextCur, rerr = readSlot(s, r.Actor.Owner, r.Path); rerr != nil {
+				return rerr
+			}
+		}
+		if err := u.cfg.newPending(s, pendingObj, ""); err != nil {
 			return err
 		}
-		return u.cfg.newPending(s, o, "")
+		tx.OnCommit(func() {
+			o = pendingObj
+			boundEpoch = nextEpoch
+			cur = nextCur
+		})
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -152,15 +166,69 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 	if err != nil {
 		return nil, err
 	}
-	now := u.clock.Now()
-	if r.Expected != "" && r.ExpectedFileID != "" && (cur.entry == nil || cur.entry.FileID() != r.ExpectedFileID) {
-		return nil, domain.ErrVersionConflict
+	return &stagedEntry{
+		obj:        o,
+		obs:        obs,
+		cur:        cur,
+		gates:      gates,
+		boundEpoch: boundEpoch,
+	}, nil
+}
+
+// publishEntryInTx enforces gate verification, owner namespace locking,
+// mutation application, candidate object release, and post-mutation gate
+// notification in the canonical lock order inside tx.
+func publishEntryInTx(
+	ctx context.Context,
+	tx store.Tx,
+	bind Binder,
+	cfg Config,
+	clock Clock,
+	owner kernel.OwnerID,
+	gates []NamespaceGate,
+	boundEpoch *int64,
+	mutate func(Store) (Changes, []domain.ObjectID, error),
+) error {
+	if len(gates) > 0 {
+		if _, err := cfg.checkAndLockGates(ctx, tx, owner, true, boundEpoch, gates); err != nil {
+			return err
+		}
 	}
-	pl, err := domain.PlaceEntry(r.Actor, r.Path, cur.entry, cur.obj, o, obs, r.Expected, u.cfg.grants, now)
+	s := bind.Bind(ctx, tx)
+	if err := s.LockOwnerNamespace(owner); err != nil {
+		return err
+	}
+	ch, candidates, err := mutate(s)
+	if err != nil {
+		return err
+	}
+	if err := s.Apply(ch); err != nil {
+		return err
+	}
+	if len(candidates) > 0 {
+		if err := cfg.releaseCandidates(tx, s, owner, candidates, clock.Now()); err != nil {
+			return err
+		}
+	}
+	return cfg.afterMutateGates(ctx, tx, owner, gates)
+}
+
+// Prepare writes the immutable blob; ApplyIn publishes it under the caller's
+// transaction conditions. Unpublished objects use the normal reclaim path.
+func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntry, error) {
+	staged, err := u.stage(ctx, r, true)
 	if err != nil {
 		return nil, err
 	}
-	versions := map[domain.ObjectID]Version{o.ID(): firstVersion}
+	now := u.clock.Now()
+	if r.Expected != "" && r.ExpectedFileID != "" && (staged.cur.entry == nil || staged.cur.entry.FileID() != r.ExpectedFileID) {
+		return nil, domain.ErrVersionConflict
+	}
+	pl, err := domain.PlaceEntry(r.Actor, r.Path, staged.cur.entry, staged.cur.obj, staged.obj, staged.obs, r.Expected, u.cfg.grants, now)
+	if err != nil {
+		return nil, err
+	}
+	versions := map[domain.ObjectID]Version{staged.obj.ID(): firstVersion}
 	ch := u.cfg.placementChanges(pl, versions, now)
 	if r.Expected != "" && r.ExpectedFileID != "" {
 		for i := range ch.Entries {
@@ -173,13 +241,109 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 		bind:       u.tx.b,
 		owner:      r.Actor.Owner,
 		path:       r.Path,
-		boundEpoch: boundEpoch,
+		boundEpoch: staged.boundEpoch,
 		changes:    ch,
 		candidates: pl.CandidateRelease,
 		cfg:        u.cfg,
 		clock:      u.clock,
 		view:       pl.Entry.View(),
 	}, nil
+}
+
+// doUnique streams r into dir under filename without overwriting any existing
+// entry: it stages the pending object and immutable blob outside the database
+// transaction, then atomically selects the first unoccupied path under
+// LockOwnerNamespace before publishing.
+func (u *WriteEntry) doUnique(ctx context.Context, r WriteRequest, dir domain.Path, filename string) (domain.EntryView, error) {
+	clean := domain.SanitizeFilename(filename)
+	initialTarget, err := joinDirFilename(dir, clean)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	r.Path = initialTarget
+	staged, err := u.stage(ctx, r, false)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	var out domain.EntryView
+	err = u.tx.t.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
+		if r.Check != nil {
+			if err := r.Check(txCtx, tx); err != nil {
+				return err
+			}
+		}
+		var view domain.EntryView
+		if err := publishEntryInTx(txCtx, tx, u.tx.b, u.cfg, u.clock, r.Actor.Owner, staged.gates, staged.boundEpoch,
+			func(st Store) (Changes, []domain.ObjectID, error) {
+				targetPath, err := pickUniquePath(st, r.Actor.Owner, dir, clean, 1)
+				if err != nil {
+					return Changes{}, nil, err
+				}
+				if err := u.cfg.grants.CanWrite(r.Actor, r.Actor.Owner, targetPath); err != nil {
+					return Changes{}, nil, err
+				}
+				curObj, objVer, err := st.Object(r.Actor.Owner, staged.obj.ID())
+				if err != nil {
+					return Changes{}, nil, err
+				}
+				if targetPath != curObj.Target() {
+					curObj.SetTarget(targetPath)
+					if err := st.UpdateObjectTarget(r.Actor.Owner, curObj.ID(), targetPath); err != nil {
+						return Changes{}, nil, err
+					}
+				}
+				now := u.clock.Now()
+				pl, err := domain.PlaceEntry(r.Actor, targetPath, nil, nil, curObj, staged.obs, "", u.cfg.grants, now)
+				if err != nil {
+					return Changes{}, nil, err
+				}
+				view = pl.Entry.View()
+				return u.cfg.placementChanges(pl, map[domain.ObjectID]Version{curObj.ID(): objVer}, now), pl.CandidateRelease, nil
+			}); err != nil {
+			return err
+		}
+		tx.OnCommit(func() { out = view })
+		return nil
+	})
+	return out, err
+}
+
+func joinDirFilename(dir domain.Path, name string) (domain.Path, error) {
+	if dir.IsRoot() {
+		return domain.ParsePath(name)
+	}
+	return domain.ParsePath(dir.String() + "/" + name)
+}
+
+// pickUniquePath returns the first unoccupied path under dir (root or
+// subdirectory) for filename: sanitized filename first, then
+// "stem (startSuffix).ext", "stem (startSuffix+1).ext", ... up to 1000,
+// falling back to a unique object-id suffix.
+func pickUniquePath(s Store, owner kernel.OwnerID, dir domain.Path, filename string, startSuffix int) (domain.Path, error) {
+	clean := domain.SanitizeFilename(filename)
+	ext := path.Ext(clean)
+	stem := strings.TrimSuffix(clean, ext)
+	if stem == "" {
+		stem = "file"
+	}
+	for n := startSuffix - 1; n <= 1000; n++ {
+		name := clean
+		if n >= startSuffix {
+			name = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+		}
+		p, err := joinDirFilename(dir, name)
+		if err != nil {
+			return domain.Path{}, err
+		}
+		_, err = s.Entry(owner, p)
+		if errors.Is(err, domain.ErrNotFound) {
+			return p, nil
+		}
+		if err != nil {
+			return domain.Path{}, err
+		}
+	}
+	return joinDirFilename(dir, stem+"-"+string(domain.NewObjectID())+ext)
 }
 
 // DeleteEntry removes an entry and releases its object when unreferenced.

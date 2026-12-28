@@ -62,8 +62,12 @@ export function parseResourceUri(raw: string): ParsedResourceUri {
 
 // The bytes a space reference cannot carry raw, escaped as the server's
 // EscapeSpacePath does.
-const escapeSpacePath = (path: string): string =>
+export const escapeSpacePath = (path: string): string =>
   path.replace(/[%#?]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+
+/** Formats a File Space path into its canonical `space:/<escaped>` URI. */
+export const formatSpaceUri = (path: string): string =>
+  `${SPACE}:/${escapeSpacePath(path.replace(/^\/+/, ''))}`
 
 function parseSpace(rest: string): ParsedResourceUri {
   if (!rest.startsWith('/')) return malformed(SPACE, rest)

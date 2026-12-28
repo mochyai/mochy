@@ -89,26 +89,52 @@ export const admitChatImages = <T extends { mimeType: string; name?: string }>(
 const FILE_MIME_BY_EXT = new Map<string, string>([
   ['pdf', 'application/pdf'],
   ['txt', 'text/plain'],
+  ['text', 'text/plain'],
   ['md', 'text/markdown'],
   ['markdown', 'text/markdown'],
   ['csv', 'text/csv'],
   ['tsv', 'text/tab-separated-values'],
   ['json', 'application/json'],
+  ['jsonl', 'application/x-ndjson'],
   ['yaml', 'application/yaml'],
   ['yml', 'application/yaml'],
+  ['toml', 'application/toml'],
+  ['ini', 'text/plain'],
+  ['cfg', 'text/plain'],
+  ['conf', 'text/plain'],
+  ['properties', 'text/plain'],
   ['xml', 'application/xml'],
   ['html', 'text/html'],
+  ['htm', 'text/html'],
   ['css', 'text/css'],
+  ['scss', 'text/x-scss'],
+  ['less', 'text/x-less'],
   ['js', 'text/javascript'],
   ['mjs', 'text/javascript'],
+  ['cjs', 'text/javascript'],
   ['ts', 'text/typescript'],
   ['tsx', 'text/tsx'],
   ['jsx', 'text/jsx'],
+  ['vue', 'text/plain'],
+  ['c', 'text/x-c'],
+  ['h', 'text/x-c'],
+  ['cc', 'text/x-c++'],
+  ['cpp', 'text/x-c++'],
+  ['cxx', 'text/x-c++'],
+  ['hpp', 'text/x-c++'],
+  ['hh', 'text/x-c++'],
   ['py', 'text/x-python'],
   ['go', 'text/x-go'],
   ['rs', 'text/x-rust'],
   ['java', 'text/x-java'],
+  ['kt', 'text/x-kotlin'],
+  ['swift', 'text/x-swift'],
+  ['rb', 'text/x-ruby'],
+  ['php', 'text/x-php'],
   ['sh', 'text/x-shellscript'],
+  ['bash', 'text/x-shellscript'],
+  ['zsh', 'text/x-shellscript'],
+  ['fish', 'text/x-shellscript'],
   ['sql', 'application/sql'],
   ['log', 'text/plain'],
   ['zip', 'application/zip'],
@@ -135,6 +161,19 @@ export const isChatImageAttachment = (attachment: {
   if (attachment.kind === 'image') return true
   return !!chatImageMime(attachment.mimeType)
 }
+
+/**
+ * Whether a user attachment is delivered as a reference rather than fed directly
+ * as a fresh multimodal image:
+ * - Images: true only when quoting an existing conversation attachment (`quotedRef`).
+ *   New local uploads and images picked from File Space are sent directly to the model.
+ * - Non-image files: always true (all user file attachments carry the quote mark).
+ */
+export const isIndirectModelAttachment = (attachment: {
+  kind?: 'image' | 'file'
+  mimeType?: string
+  quotedRef?: string
+}): boolean => (isChatImageAttachment(attachment) ? Boolean(attachment.quotedRef) : true)
 
 /** Infer a MIME type for an arbitrary uploaded file when the browser leaves file.type empty. */
 export const inferAttachmentMime = (file: { type: string; name: string }): string => {

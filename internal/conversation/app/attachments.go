@@ -131,27 +131,33 @@ func (s *Service) ResolveStoredAttachment(ctx context.Context, owner kernel.Owne
 	}, nil
 }
 
-// ResolvedAttachment is one reference ResolveAttachments found: the image,
-// its wire.ImageOriginKey (a copy's original looked up on the same path),
-// and SourceBranch, the physical branch where the referenced node lives
-// (used for files_references revocation checks across forks). Deleted is
-// true when the reference was revoked by user delete.
+// ResolvedAttachment is one reference ResolveAttachments found: an image (with
+// its wire.ImageOriginKey) or a non-image file attachment on the same branch
+// path, plus SourceBranch (the physical branch where the referenced node lives,
+// used for files_references revocation checks across forks). SpacePath carries
+// the current File Space path when bound; Deleted is true when the reference
+// was revoked by user delete.
 type ResolvedAttachment struct {
 	Ref          resourceuri.AttachmentRef
 	SourceBranch kernel.BranchID
+	IsFile       bool
 	Image        wire.Image
+	File         wire.File
 	OriginKey    string
+	SpacePath    string
 	Deleted      bool
 }
 
-// ResolveAttachments is ResolveAttachment for each of refs, in their order,
-// on one read snapshot. A reference that does not reach a stored image is
-// left out; revoked references are returned with Deleted=true; only the
-// branch's own errors fail the call.
+// ResolveAttachments resolves each stored image or file attachment named by
+// refs, in their order, on one read snapshot. A reference that does not reach
+// a stored attachment is left out; revoked references are returned with
+// Deleted=true; only the branch's own errors fail the call.
 func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, refs []resourceuri.AttachmentRef) ([]ResolvedAttachment, error) {
 	type resolvedWithID struct {
-		att   ResolvedAttachment
-		refID string
+		att    ResolvedAttachment
+		refID  string
+		fileID filesdomain.FileID
+		key    string
 	}
 	var found []resolvedWithID
 	err := s.view.View(ctx, func(ctx context.Context, r Reads) error {
@@ -161,27 +167,18 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 			return err
 		}
 		for _, ref := range refs {
-			img, refID, err := p.imageWithRefID(ctx, ref)
+			att, refID, fid, key, err := p.resolveAnyAttachment(ctx, ref)
 			if errors.Is(err, ErrImageNotFound) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			var lookupErr error
-			origin := wire.ImageOriginKey(ref.Node, ref.Index, img, func(src resourceuri.AttachmentRef) (string, bool) {
-				o, err := p.image(ctx, src)
-				if err != nil && !errors.Is(err, ErrImageNotFound) {
-					lookupErr = err
-				}
-				return o.Key, err == nil
-			})
-			if lookupErr != nil {
-				return lookupErr
-			}
 			found = append(found, resolvedWithID{
-				att:   ResolvedAttachment{Ref: ref, SourceBranch: p.branches[ref.Node], Image: img, OriginKey: origin},
-				refID: refID,
+				att:    att,
+				refID:  refID,
+				fileID: fid,
+				key:    key,
 			})
 		}
 		return nil
@@ -189,13 +186,36 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 	if err != nil {
 		return nil, err
 	}
+	var statuses map[string]filesapp.BranchAttachmentStatus
+	if s.refs != nil && len(found) > 0 {
+		queries := make([]filesapp.BranchAttachmentQuery, 0, len(found))
+		for _, item := range found {
+			queries = append(queries, filesapp.BranchAttachmentQuery{
+				RefID:  item.refID,
+				FileID: item.fileID,
+				Key:    item.key,
+			})
+		}
+		statuses, err = s.refs.ResolveBranchAttachments(ctx, owner, queries, !s.disableCloudSpace)
+		if err != nil {
+			return nil, err
+		}
+	}
 	out := make([]ResolvedAttachment, 0, len(found))
 	for _, item := range found {
-		if s.refs != nil {
-			if cerr := s.refs.CheckRefLive(ctx, owner, item.refID, filesdomain.FileID(item.att.Image.FileID), item.att.Image.Key); errors.Is(cerr, filesdomain.ErrObjectDeleted) {
+		if st, ok := statuses[item.refID]; ok {
+			if st.Deleted {
 				item.att.Deleted = true
-			} else if cerr != nil {
-				return nil, cerr
+			} else if st.SpacePath != "" {
+				item.att.SpacePath = st.SpacePath
+				if item.att.IsFile {
+					if item.att.File.Name == "" {
+						item.att.File.Name = st.BaseName
+					}
+					if item.att.File.Size == 0 {
+						item.att.File.Size = st.Size
+					}
+				}
 			}
 		}
 		out = append(out, item.att)
@@ -513,6 +533,61 @@ func (p *pathNodes) refIDFor(ref resourceuri.AttachmentRef) string {
 	return filesdomain.FormatConvRefID(b, ref.Node, ref.Index)
 }
 
+// resolveAnyAttachment resolves either a stored image or a stored file
+// attachment at ref on the branch path, returning its canonical ref_id, file_id
+// and blob key for batched revocation and File Space metadata checks.
+func (p *pathNodes) resolveAnyAttachment(ctx context.Context, ref resourceuri.AttachmentRef) (ResolvedAttachment, string, filesdomain.FileID, string, error) {
+	if !ref.Valid() {
+		return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+	}
+	n, err := p.node(ctx, ref.Node)
+	if err != nil {
+		return ResolvedAttachment{}, "", "", "", err
+	}
+	if n == nil {
+		return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+	}
+	part, _ := wire.AttachmentAt(n.Parts, ref.Index)
+	switch v := part.(type) {
+	case wire.File:
+		if v.Key == "" {
+			return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+		}
+		return ResolvedAttachment{
+			Ref:          ref,
+			SourceBranch: p.branches[ref.Node],
+			IsFile:       true,
+			File:         v,
+		}, p.refIDFor(ref), filesdomain.FileID(v.FileID), v.Key, nil
+	case wire.Image:
+		if v.Key == "" {
+			return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+		}
+		root, checkRef, _ := p.resolveImageRoot(ctx, ref, v, false) // strict=false never returns an error
+		if v.FileID == "" {
+			v.FileID = root.FileID
+		}
+		var lookupErr error
+		origin := wire.ImageOriginKey(ref.Node, ref.Index, v, func(src resourceuri.AttachmentRef) (string, bool) {
+			o, err := p.image(ctx, src)
+			if err != nil && !errors.Is(err, ErrImageNotFound) {
+				lookupErr = err
+			}
+			return o.Key, err == nil
+		})
+		if lookupErr != nil {
+			return ResolvedAttachment{}, "", "", "", lookupErr
+		}
+		return ResolvedAttachment{
+			Ref:          ref,
+			SourceBranch: p.branches[ref.Node],
+			Image:        v,
+			OriginKey:    origin,
+		}, p.refIDFor(checkRef), filesdomain.FileID(v.FileID), v.Key, nil
+	}
+	return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+}
+
 // authorizedAttachment resolves any stored image or file attachment on the path
 // together with its canonical files_references ref_id.
 func (p *pathNodes) authorizedAttachment(ctx context.Context, ref resourceuri.AttachmentRef) (AuthorizedAttachment, string, error) {
@@ -576,13 +651,17 @@ func (p *pathNodes) authorizedAttachment(ctx context.Context, ref resourceuri.At
 	return AuthorizedAttachment{}, "", ErrImageNotFound
 }
 
-// storedImage is the stored image attachment idx of parts is; a file there
-// is ErrAttachmentNotImage, an inline-only image or no attachment
-// ErrImageNotFound.
+// storedImage is the stored image attachment idx of parts is; an image-typed
+// wire.File attachment is promoted to a wire.Image so quoting and resolution
+// agree; a non-image file is ErrAttachmentNotImage, an inline-only image or no
+// attachment ErrImageNotFound.
 func storedImage(parts wire.Parts, idx int) (wire.Image, error) {
 	part, _ := wire.AttachmentAt(parts, idx)
 	switch v := part.(type) {
 	case wire.File:
+		if mt, ok := filesdomain.ImageMediaType(v.Mime); ok && v.Key != "" {
+			return wire.Image{Key: v.Key, FileID: v.FileID, Mime: mt, Size: v.Size}, nil
+		}
 		return wire.Image{}, ErrAttachmentNotImage
 	case wire.Image:
 		if v.Key != "" {

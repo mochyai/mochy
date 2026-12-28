@@ -152,6 +152,7 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			{"GET", "/api/cloud-space/files/" + file + "/download-url", "", 403},
 			{"DELETE", "/api/cloud-space/files/" + file, "", 403},
 			{"DELETE", "/api/cloud-space/entries/" + file, "", 403},
+			{"PUT", "/api/cloud-space/entries/" + file + "/content", `{"content":"tampered","expected_token":"bad"}`, 403},
 			{"POST", "/api/cloud-space/entries/" + file + "/move", `{"target_folder":""}`, 403},
 			{"GET", "/api/cloud-space/entries/" + file + "/delete-impact", "", 403},
 			{"POST", "/api/cloud-space/folders/" + folder + "/move", `{"target_folder":""}`, 403},

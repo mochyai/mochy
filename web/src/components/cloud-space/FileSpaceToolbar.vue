@@ -114,6 +114,7 @@ const onFileChange = (e: Event) => {
         <input
           :value="searchQuery"
           type="text"
+          role="searchbox"
           :placeholder="
             agentKind === 'memories'
               ? '搜索记忆…'

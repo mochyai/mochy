@@ -9,15 +9,17 @@ import (
 
 // Names of the file tools that take a space reference besides Read.
 const (
-	ToolWrite            = "Write"
-	ToolDelete           = "Delete"
-	ToolEdit             = "Edit"
-	ToolGlob             = "Glob"
-	ToolTree             = "Tree"
-	ToolGrep             = "Grep"
-	ToolCopy             = "Copy"
-	ToolMove             = "Move"
-	ToolFileInfo         = "FileInfo"
+	ToolWrite    = "Write"
+	ToolDelete   = "Delete"
+	ToolEdit     = "Edit"
+	ToolGlob     = "Glob"
+	ToolTree     = "Tree"
+	ToolGrep     = "Grep"
+	ToolCopy     = "Copy"
+	ToolMove     = "Move"
+	ToolFileInfo = "FileInfo"
+	// ToolFileDownloadLink is retired from model-exposed tools; kept like
+	// cloud_pull/get_download_url for historical transcript compatibility.
 	ToolFileDownloadLink = "FileDownloadLink"
 )
 

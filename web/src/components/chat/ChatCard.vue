@@ -101,11 +101,14 @@ import { useStallIndicator, useStallPill } from './useStallIndicator'
 import { registerMessageRevealer } from './messageRevealer'
 import MessageMenu from './messageMenu/MessageMenu.vue'
 import MessageMenuHandle from './messageMenu/MessageMenuHandle.vue'
+import SelectionQuotePill from './messageMenu/SelectionQuotePill.vue'
+import { provideMenuTargetRegistry } from './messageMenu/menuTargetActions'
 import type { MessageMenuAction, MessageMenuRequest } from './messageMenu/types'
 import { useMessageMenuTrigger } from './messageMenu/useMessageMenuTrigger'
 import type { SettingsSection } from '@/shared/composables/useDestinationNav'
 import { useImageLightboxHost } from './image/useImageLightboxHost'
 import { useCardImageDrop } from './image/useCardImageDrop'
+import type { SpacePickedAttachment } from './image/useComposerAttachments'
 import type { ImageReferenceResult } from '@/features/chat/composables/useImageReference'
 
 const props = defineProps<{
@@ -640,8 +643,11 @@ const turnNeighbor = (messages: Message[], idx: number, direction: -1 | 1) => {
   while (messages[next]?.hidden && messages[next]?.continuesRun) next += direction
   return next
 }
-const endsWithMarkdownImage = (msg: Message | undefined) =>
-  !!msg?.content && messageMarkdownImages(msg, msg.content).segments.at(-1)?.kind === 'images'
+const endsWithMarkdownImage = (msg: Message | undefined) => {
+  if (!msg?.content) return false
+  const last = messageMarkdownImages(msg, msg.content).segments.at(-1)?.kind
+  return last === 'images' || last === 'files'
+}
 
 const shareFollowedByTool = (idx: number) =>
   isVisibleRowFollowedByTool(selectedShareRows.value, shareLabels.value, idx, {
@@ -685,11 +691,22 @@ useFloatingDock(
   () => pin({ requireGenerating: false }),
   dockActive
 )
+const selectedFileIds = computed<ReadonlySet<string>>(() => {
+  const list = activeComposer()?.selectedImages ?? []
+  const ids = new Set<string>()
+  for (const item of list) {
+    if (item.fileId) ids.add(item.fileId)
+  }
+  return ids
+})
 defineExpose({
   setComposerText: (text: string, attachments?: ImageAttachment[]) =>
     chatInputRef.value?.setText(text, attachments),
   addReferenceImage: (attachment: ImageAttachment): ImageReferenceResult =>
     activeComposer()?.addReferenceImage(attachment) ?? { ok: false, notice: '输入框暂不可用' },
+  addSpaceAttachments: (items: SpacePickedAttachment[]) =>
+    activeComposer()?.addSpaceAttachments(items),
+  selectedFileIds,
   focus: () => activeComposer()?.focus(),
   /** Opens the share preview with every message chosen; while it is open, nothing. */
   startShare: () => {
@@ -703,6 +720,7 @@ defineExpose({
   canShare: () => hasShareMessages.value,
 })
 const triggerImageUpload = () => chatInputRef.value?.openImagePicker()
+const triggerPhotoOnlyUpload = () => chatInputRef.value?.openPhotoOnlyPicker()
 const { isDragOverCard, handleCardDragOver, handleCardDragLeave, handleCardDrop } =
   useCardImageDrop(activeComposer)
 
@@ -1472,6 +1490,7 @@ const titleAvatars = computed(() =>
 )
 
 // A message's menu (right click, long press, the menu key): what its buttons used to do.
+const menuTargets = provideMenuTargetRegistry()
 const messageMenu = shallowRef<MessageMenuRequest | null>(null)
 const { headerBannerNotice, showNotice, clearNotice, showCopyResult } = useChatHeaderBanner({
   isOffline,
@@ -1506,12 +1525,25 @@ const retryTarget = (idx: number) => {
   const msg = rows[end]
   return msg && canRetryMessage(msg, end) ? msg : undefined
 }
+const handleQuoteText = (payload: { text: string; code?: boolean }) => {
+  activeComposer()?.insertQuote(payload.text, { code: payload.code })
+}
 const messageMenuActions = computed<MessageMenuAction[]>(() => {
   const request = messageMenu.value
   const msg = displayMessages.value[menuIndex.value]
   if (!request || !msg) return []
+  const target = menuTargets.get(request.targetId)
   const actions: MessageMenuAction[] = []
-  if (msg.content.trim()) actions.push('copy')
+  if (target?.kind === 'file') {
+    if (target.canPreview?.()) actions.push('preview')
+    if (target.canQuote?.()) actions.push('quote')
+    if (target.canDownload?.()) actions.push('download')
+    if (target.canSaveSpace?.()) actions.push('save-space')
+  } else {
+    if (msg.content.trim()) actions.push('copy')
+    if (target?.canQuote?.()) actions.push('quote')
+    else if (request.selection.trim() && !props.sendDisabled) actions.push('quote')
+  }
   if (msg.role === 'assistant' && retryTarget(menuIndex.value)) actions.push('retry')
   if (canEditMessage(msg)) actions.push('edit')
   actions.push('share')
@@ -1527,9 +1559,19 @@ const chooseMenuAction = (action: MessageMenuAction) => {
   const request = messageMenu.value
   const msg = displayMessages.value[menuIndex.value]
   if (!request || !msg) return
+  const target = menuTargets.get(request.targetId)
   const retry = action === 'retry' ? retryTarget(menuIndex.value) : undefined
   closeMessageMenu()
-  if (action === 'copy') copy(request.selection || msg.content)
+  if (action === 'preview') target?.preview?.()
+  else if (action === 'copy') copy(request.selection || msg.content)
+  else if (action === 'quote') {
+    if (target?.canQuote?.()) target.quote?.()
+    else if (request.selection.trim()) {
+      handleQuoteText({ text: request.selection, code: request.selectionCode })
+      document.getSelection()?.removeAllRanges()
+    }
+  } else if (action === 'download') target?.download?.()
+  else if (action === 'save-space') target?.saveSpace?.()
   else if (retry) handleRetry(retry.id)
   else if (action === 'edit') startEdit(msg.id)
   else if (action === 'share') openSharePreview([msg.id])
@@ -1980,7 +2022,11 @@ const chooseMenuAction = (action: MessageMenuAction) => {
             @attachments-count="emit('attachments-count', $event)"
           >
             <template #toolbar>
-              <slot name="composer-toolbar" :upload="triggerImageUpload" />
+              <slot
+                name="composer-toolbar"
+                :upload="triggerImageUpload"
+                :upload-photo-only="triggerPhotoOnlyUpload"
+              />
             </template>
           </ChatInput>
         </div>
@@ -2012,8 +2058,16 @@ const chooseMenuAction = (action: MessageMenuAction) => {
       class="pointer-events-none absolute z-[140] flex items-center justify-center border border-dashed border-primary/50 bg-accent-fill-1 text-sm text-primary"
       :class="fullBleed ? 'inset-0' : 'inset-2 rounded-lg'"
     >
-      松开即可上传图片
+      {{ composerLimits?.allowAnyFile ? '松开即可添加文件或图片' : '松开即可上传图片' }}
     </div>
+
+    <SelectionQuotePill
+      :root="contentRef"
+      :scroller="scrollAreaRef"
+      :dock="dockRef"
+      :disabled="showSharePreview || interactionBlocked || sendDisabled || !!messageMenu"
+      @quote="handleQuoteText"
+    />
 
     <MessageMenu
       :request="messageMenu"

@@ -79,13 +79,14 @@ func (c *richConfig) Resolve(ctx context.Context, o kernel.OwnerID, _ kernel.Bra
 
 type richServer struct {
 	*server
-	cfg      *richConfig
-	files    *filesapp.Keys
-	blobs    *flakyBlobs
-	catalog  *modelapp.Catalog
-	routes   *modelsql.Routes
-	channels *modelsql.Channels
-	modelID  modeldomain.ModelID
+	cfg       *richConfig
+	admission *app.Admission
+	files     *filesapp.Keys
+	blobs     *flakyBlobs
+	catalog   *modelapp.Catalog
+	routes    *modelsql.Routes
+	channels  *modelsql.Channels
+	modelID   modeldomain.ModelID
 }
 
 func newRichServer(t *testing.T, db store.DB, acceptImages bool) *richServer {
@@ -169,14 +170,15 @@ func newRichServer(t *testing.T, db store.DB, acceptImages bool) *richServer {
 	}))
 	t.Cleanup(srv.Close)
 	return &richServer{
-		server:   &server{Server: srv, w: w},
-		cfg:      rcfg,
-		files:    fkeys,
-		blobs:    flaky,
-		catalog:  catalog,
-		routes:   rtRepo,
-		channels: chRepo,
-		modelID:  mv.ID,
+		server:    &server{Server: srv, w: w},
+		cfg:       rcfg,
+		admission: admission,
+		files:     fkeys,
+		blobs:     flaky,
+		catalog:   catalog,
+		routes:    rtRepo,
+		channels:  chRepo,
+		modelID:   mv.ID,
 	}
 }
 

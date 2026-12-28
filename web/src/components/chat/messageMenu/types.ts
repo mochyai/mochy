@@ -2,7 +2,15 @@ import type { ToolSourceTarget } from '@/features/chat/stores/toolSourceStore'
 import type { Point } from './placement'
 
 /** What a message offers in its menu (the menu adds 选择文本 to copy, on touch). */
-export type MessageMenuAction = 'copy' | 'retry' | 'edit' | 'share'
+export type MessageMenuAction =
+  | 'preview'
+  | 'copy'
+  | 'quote'
+  | 'download'
+  | 'save-space'
+  | 'retry'
+  | 'edit'
+  | 'share'
 
 /** What the bubble a menu opens on shows: the message's text. */
 export type MessageMenuSurface = 'user' | 'assistant'
@@ -23,8 +31,12 @@ export interface MessageMenuRequest {
   mode: 'touch' | 'pointer'
   /** Opened from the keyboard: focus goes into it, and back to the bubble when it closes. */
   keyboard: boolean
-  /** The part of the bubble's text selected when it opened, which copy copies instead. */
+  /** The part of the bubble's text selected when it opened, which copy/quote uses instead. */
   selection: string
+  /** Whether the selection lay inside a preformatted code block. */
+  selectionCode?: boolean
+  /** Contextual file/image target inside the surface when pressed or hovered. */
+  targetId?: string
   /** The tool calls it was asked for on: the card or group pressed, else the bubble's. */
   toolIds: string[]
   /** Same targets with each call's originating message ID when known (merged bubbles). */

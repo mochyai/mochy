@@ -9,6 +9,8 @@ import (
 	agentapp "github.com/mochyai/mochy/internal/agent/app"
 	agentdomain "github.com/mochyai/mochy/internal/agent/domain"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	inboxapp "github.com/mochyai/mochy/internal/inbox/app"
+	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/run/domain"
@@ -61,7 +63,7 @@ func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (A
 	if err != nil {
 		return AdmitOutput{}, err
 	}
-	ic, err := u.admission.checkImages(ctx, p.Owner, joined)
+	ic, err := u.admission.checkImages(ctx, p.Owner, joined, in.ShareTargets)
 	if err != nil {
 		return AdmitOutput{}, err
 	}
@@ -111,6 +113,7 @@ func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (A
 		if err != nil {
 			return err
 		}
+		var replayed bool
 		if !fresh {
 			r, err := s.BindRuns(tx).ByAdmitKey(ctx, p.Owner, in.Key)
 			if err != nil {
@@ -119,11 +122,26 @@ func (u *SendNow) once(ctx context.Context, p kernel.Principal, in SendInput) (A
 			if r != nil {
 				return fmt.Errorf("%w: %s", ErrAdmitKeyTaken, in.Key)
 			}
+			if in.Key != "" {
+				if _, _, ierr := s.inbox(l).Items.Get(ctx, inboxdomain.ItemIDFor(p.Owner, inboxdomain.IdempotencyKey(in.Key))); ierr == nil {
+					replayed = true
+				} else if !errors.Is(ierr, inboxapp.ErrNotFound) {
+					return ierr
+				}
+			}
 		}
 		if err := s.checkExistingBranch(ctx, l, s.conv(l), p.Owner, in.Branch, false, requireIsolated, mount); err != nil {
 			return err
 		}
-		return s.releaseIn(ctx, l, rp)
+		if err := s.releaseIn(ctx, l, rp); err != nil {
+			return err
+		}
+		if !replayed && len(in.ShareTargets) > 0 {
+			if err := u.admission.shareFileIDsInTx(ctx, tx, p.Owner, in.ShareTargets); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return AdmitOutput{}, err

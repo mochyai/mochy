@@ -265,6 +265,7 @@ func TestResolveAttachments(t *testing.T) {
 	want := []ResolvedAttachment{
 		{Ref: ref("tr1", 0), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-t0", Mime: "image/webp", SourceRef: ref("a1", 0)}, OriginKey: "key:u/o/img-a0"},
 		{Ref: ref("u1", 2), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-u1", Mime: "image/webp"}, OriginKey: "key:u/o/img-u1"},
+		{Ref: ref("u1", 1), SourceBranch: "b1", IsFile: true, File: wire.File{Key: "u/o/doc", Name: "a.pdf", Mime: "application/pdf"}},
 		{Ref: ref("a1", 0), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-a0", Mime: "image/jpeg"}, OriginKey: "key:u/o/img-a0"},
 		{Ref: ref("u1", 2), SourceBranch: "b1", Image: wire.Image{Key: "u/o/img-u1", Mime: "image/webp"}, OriginKey: "key:u/o/img-u1"},
 	}

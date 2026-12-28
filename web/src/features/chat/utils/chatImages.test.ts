@@ -8,6 +8,7 @@ import {
   chatImageFile,
   chatImageMime,
   chatImageType,
+  inferAttachmentMime,
   pastedAsImage,
 } from './chatImages'
 
@@ -75,5 +76,18 @@ describe('chat image types', () => {
     expect(chatImageFile(typed)).toBe(typed)
     expect(chatImageFile(new File(['x'], 'b.JPEG', { type: '' }))?.type).toBe('image/jpeg')
     expect(chatImageFile(new File(['x'], 'c.bmp', { type: 'image/bmp' }))).toBeUndefined()
+  })
+
+  it('infers MIME types for C/C++ and common code/config extensions when browser type is empty', () => {
+    expect(inferAttachmentMime({ type: '', name: 'main.cpp' })).toBe('text/x-c++')
+    expect(inferAttachmentMime({ type: '', name: 'main.cc' })).toBe('text/x-c++')
+    expect(inferAttachmentMime({ type: '', name: 'header.hpp' })).toBe('text/x-c++')
+    expect(inferAttachmentMime({ type: '', name: 'kernel.c' })).toBe('text/x-c')
+    expect(inferAttachmentMime({ type: '', name: 'App.kt' })).toBe('text/x-kotlin')
+    expect(inferAttachmentMime({ type: '', name: 'View.swift' })).toBe('text/x-swift')
+    expect(inferAttachmentMime({ type: '', name: 'app.rb' })).toBe('text/x-ruby')
+    expect(inferAttachmentMime({ type: '', name: 'index.php' })).toBe('text/x-php')
+    expect(inferAttachmentMime({ type: '', name: 'Cargo.toml' })).toBe('application/toml')
+    expect(inferAttachmentMime({ type: '', name: 'settings.ini' })).toBe('text/plain')
   })
 })

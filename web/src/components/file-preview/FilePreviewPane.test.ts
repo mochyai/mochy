@@ -34,7 +34,7 @@ describe('FilePreviewPane', () => {
     expect(wrapper.text()).toContain('<script>alert(1)</script>')
     expect(wrapper.text()).toContain('1')
     expect(wrapper.text()).toContain('2')
-    expect(wrapper.get('[aria-label="File preview"]').classes()).toEqual(
+    expect(wrapper.get('[aria-label="文件预览"]').classes()).toEqual(
       expect.arrayContaining(['workspace-material', 'border'])
     )
   })
@@ -67,30 +67,52 @@ describe('FilePreviewPane', () => {
     store.contentUrl = '/api/cloud-space/files/file-1/content'
     const wrapper = mount(FilePreviewPane)
 
-    const iframe = wrapper.get('iframe[title="PDF preview: report.pdf"]')
+    const iframe = wrapper.get('iframe[title="PDF 预览：report.pdf"]')
     expect(iframe.attributes('src')).toBe('/api/cloud-space/files/file-1/content')
     expect(iframe.attributes()).not.toHaveProperty('sandbox')
-    expect(wrapper.find('button[aria-label="Download file"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="下载文件"]').exists()).toBe(true)
   })
 
   it('requests a layout-managed close without clearing the preview immediately', async () => {
     const store = setFile('text')
     const wrapper = mount(FilePreviewPane)
 
-    await wrapper.get('button[aria-label="Close file preview"]').trigger('click')
+    await wrapper.get('button[aria-label="关闭预览"]').trigger('click')
 
     expect(wrapper.emitted('close')).toHaveLength(1)
     expect(store.currentFile?.name).toBe('source.html')
-    expect(wrapper.get('[aria-label="File preview"]').text()).toContain('source.html')
+    expect(wrapper.get('[aria-label="文件预览"]').text()).toContain('source.html')
   })
 
   it('makes the preview inert while the close animation is running', () => {
     setFile('text')
     const wrapper = mount(FilePreviewPane, { props: { closing: true } })
 
-    const pane = wrapper.get('[aria-label="File preview"]')
+    const pane = wrapper.get('[aria-label="文件预览"]')
     expect(pane.classes()).toContain('is-closing')
     expect(pane.attributes('aria-hidden')).toBe('true')
     expect(pane.attributes()).toHaveProperty('inert')
+  })
+
+  it('omits the size segment when file size is unknown or non-finite, and shows 0 B for empty files', async () => {
+    const store = setFile('text')
+    store.encoding = 'utf-8'
+    if (store.currentFile) store.currentFile.size = -1
+    const wrapper = mount(FilePreviewPane)
+
+    const headerText = () => wrapper.get('header').text()
+    expect(headerText()).toContain('文件空间')
+    expect(headerText()).toContain('UTF-8')
+    expect(headerText()).not.toContain('-1 B')
+    expect(headerText()).not.toContain('·  ·')
+
+    if (store.currentFile) store.currentFile.size = Number.NaN
+    await wrapper.vm.$nextTick()
+    expect(headerText()).not.toContain('NaN')
+
+    if (store.currentFile) store.currentFile.size = 0
+    await wrapper.vm.$nextTick()
+    expect(headerText()).toContain('0 B')
+    wrapper.unmount()
   })
 })

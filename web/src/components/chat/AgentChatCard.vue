@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, toRef, watch } from 'vue'
-import { MessageSquare, ImagePlus, MapPinned, Loader2 } from '@/shared/icons'
+import { ImagePlus, Loader2, MapPinned, MessageSquare, Paperclip } from '@/shared/icons'
+import { useMediaQuery } from '@/shared/composables/useMediaQuery'
 import { sha256Hex } from '@/shared/lib/sha256'
 import { lazyComponent } from '@/shared/lib/lazyComponent'
 import SubagentParentLink from './SubagentParentLink.vue'
@@ -32,7 +33,12 @@ import type { HeaderNotice } from './notice/ChatHeaderNotice.vue'
 import ComposerResponder from './agent/ComposerResponder.vue'
 import ThinkingControl from './agent/ThinkingControl.vue'
 import ImageParamsControl from './image/ImageParamsControl.vue'
+import ComposerSpacePopover from './image/ComposerSpacePopover.vue'
+import ComposerMobileAttachSheet from './image/ComposerMobileAttachSheet.vue'
 import { useAgentComposerImage } from './image/useAgentComposerImage'
+import { provideComposerFileQuote } from './image/composerFileQuote'
+import { buildPickedAttachment, type SpacePickedAttachment } from './image/useComposerAttachments'
+import { primeComposerSpaceRoot } from './image/useComposerSpaceBrowser'
 import { provideBranchAttachments } from './image/branchAttachments'
 import { provideToolImageRepeats } from './image/turnToolImageDedup'
 import {
@@ -94,6 +100,7 @@ const emit = defineEmits<{
   stop: []
   back: []
   'open-settings': [section: SettingsSection, ...sub: string[]]
+  'open-files': [path: string]
   send: [
     payload: {
       text: string
@@ -191,6 +198,7 @@ watch(
     mapOpen.value = mapTarget.value = mapLoading.value = false
     composerVisible.value = true
     pendingRetryTarget = undefined
+    quotePanelOpen.value = false
   }
 )
 async function toggleMap() {
@@ -405,6 +413,78 @@ const composerImage = useAgentComposerImage({
   models,
   activeModelId: () => draft.value.model,
   allowAnyFile: () => mode.value === 'agent',
+})
+const isMobile = useMediaQuery('(max-width: 767.98px)')
+const quotePanelOpen = ref(false)
+const composerSelectedFileIds = computed<ReadonlySet<string>>(
+  () => card.value?.selectedFileIds ?? new Set<string>()
+)
+const canAddAnyComposerAttachment = computed(
+  () => composerImage.allowAnyFile.value || composerImage.maxImages.value > 0
+)
+const canOpenQuotePanel = computed(
+  () =>
+    composerImage.allowAnyFile.value ||
+    (capabilities.cloudSpace && composerImage.maxImages.value > 0)
+)
+const composerControlsDisabled = computed(
+  () => !ready.value || responderState.value === 'loading' || props.isRunning || props.isStreaming
+)
+function handleQuoteButtonPrefetch() {
+  if (capabilities.cloudSpace) primeComposerSpaceRoot()
+}
+function handleQuoteButtonClick(upload: () => void) {
+  if (!capabilities.cloudSpace) {
+    upload()
+    return
+  }
+  quotePanelOpen.value = !quotePanelOpen.value
+}
+function handlePickSpaceAttachment(item: SpacePickedAttachment) {
+  card.value?.addSpaceAttachments([item])
+}
+function handleOpenFileManagerFromPopover(path: string) {
+  quotePanelOpen.value = false
+  emit('open-files', path)
+}
+function quoteSpaceFile(item: SpacePickedAttachment) {
+  const res = card.value?.addSpaceAttachments([item])
+  if (res?.error) {
+    showTopNotice(res.error, 'error')
+    return
+  }
+  if (res?.added) {
+    card.value?.focus()
+    showTopNotice(`已引用「${item.name}」到输入框`, 'success')
+  } else if (res?.duplicate) {
+    card.value?.focus()
+    showTopNotice(`「${item.name}」已在输入框中`, 'success')
+  }
+}
+provideComposerFileQuote({
+  canQuote: () => !composerControlsDisabled.value && canAddAnyComposerAttachment.value,
+  quoteSpaceFile,
+  notify: showTopNotice,
+})
+defineExpose({
+  quoteSpaceFile: (file: {
+    id?: string
+    fileId?: string
+    name: string
+    path?: string
+    size?: number
+    contentType?: string
+  }) => {
+    quoteSpaceFile(
+      buildPickedAttachment({
+        fileId: file.fileId || file.id,
+        name: file.name,
+        contentType: file.contentType,
+        size: file.size,
+        spacePath: file.path,
+      })
+    )
+  },
 })
 // One index of the branch's images serves the message views below and quoting.
 const branchAttachments = provideBranchAttachments(() => props.messages)
@@ -703,14 +783,27 @@ const panelOpen = ref(false)
 const thinkingOpen = ref(false)
 const imageParamsOpen = ref(false)
 watch(thinkingOpen, (open) => {
-  if (open) imageParamsOpen.value = false
+  if (open) {
+    imageParamsOpen.value = false
+    quotePanelOpen.value = false
+  }
 })
 watch(imageParamsOpen, (open) => {
-  if (open) thinkingOpen.value = false
+  if (open) {
+    thinkingOpen.value = false
+    quotePanelOpen.value = false
+  }
+})
+watch(quotePanelOpen, (open) => {
+  if (open) {
+    thinkingOpen.value = false
+    imageParamsOpen.value = false
+  }
 })
 watch([mode, () => draft.value.model], () => {
   thinkingOpen.value = false
   imageParamsOpen.value = false
+  quotePanelOpen.value = false
 })
 const usage = computed(() => {
   const id = props.conversationId
@@ -863,7 +956,7 @@ function manageFromPanel() {
         <template #empty-watermark>
           <component :is="mode === 'agent' ? AgentSymbol : MessageSquare" />
         </template>
-        <template #composer-toolbar="{ upload }">
+        <template #composer-toolbar="{ upload, uploadPhotoOnly }">
           <div class="flex items-center min-w-0 gap-1">
             <!-- One gap across the row, as when the model pill sat inside the controls. -->
             <div class="flex items-center min-w-0 gap-1">
@@ -906,28 +999,67 @@ function manageFromPanel() {
                 />
               </fieldset>
             </div>
+            <!-- Unified across PC & Mobile: 1-tap local image upload + quote/other-files panel -->
             <button
               type="button"
+              data-testid="composer-image-upload-btn"
               class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink disabled:pointer-events-none disabled:opacity-40"
-              :aria-label="composerImage.allowAnyFile.value ? '上传文件或图片' : '上传图片'"
+              aria-label="上传图片"
               :title="
-                composerImage.maxImages.value === 0
-                  ? '当前模型不支持上传图片'
-                  : composerImage.allowAnyFile.value
-                    ? '上传文件或图片'
-                    : '上传图片'
+                composerImage.maxImages.value === 0 ? '当前模型不支持上传图片' : '上传本地图片'
               "
-              :disabled="
-                !ready ||
-                responderState === 'loading' ||
-                isRunning ||
-                isStreaming ||
-                composerImage.maxImages.value === 0
-              "
-              @click="upload"
+              :disabled="composerControlsDisabled || composerImage.maxImages.value === 0"
+              @click="uploadPhotoOnly"
             >
               <ImagePlus :size="16" />
             </button>
+            <div v-if="canOpenQuotePanel" class="relative shrink-0">
+              <button
+                type="button"
+                data-testid="composer-quote-space-btn"
+                class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+                :class="quotePanelOpen ? 'bg-fill-1 text-ink' : ''"
+                :aria-label="
+                  composerImage.allowAnyFile.value
+                    ? '引用文件空间或上传其他文件'
+                    : '引用文件空间图片'
+                "
+                :title="
+                  composerImage.allowAnyFile.value
+                    ? '引用文件空间或上传本地文件'
+                    : '从文件空间引用图片'
+                "
+                :aria-expanded="capabilities.cloudSpace ? quotePanelOpen : undefined"
+                :disabled="composerControlsDisabled"
+                @pointerenter="handleQuoteButtonPrefetch"
+                @focus="handleQuoteButtonPrefetch"
+                @click="handleQuoteButtonClick(upload)"
+              >
+                <Paperclip :size="16" />
+              </button>
+              <Transition name="agent-popover">
+                <ComposerSpacePopover
+                  v-if="!isMobile && capabilities.cloudSpace && quotePanelOpen"
+                  :open="quotePanelOpen"
+                  :allow-any-file="composerImage.allowAnyFile.value"
+                  :max-images="composerImage.maxImages.value"
+                  :selected-file-ids="composerSelectedFileIds"
+                  @close="quotePanelOpen = false"
+                  @local-file="upload"
+                  @pick="handlePickSpaceAttachment"
+                  @open-manager="handleOpenFileManagerFromPopover"
+                />
+              </Transition>
+              <ComposerMobileAttachSheet
+                v-if="isMobile && capabilities.cloudSpace"
+                v-model:open="quotePanelOpen"
+                :allow-any-file="composerImage.allowAnyFile.value"
+                :max-images="composerImage.maxImages.value"
+                :selected-file-ids="composerSelectedFileIds"
+                @local-file="upload"
+                @pick="handlePickSpaceAttachment"
+              />
+            </div>
           </div>
         </template>
       </ChatCard>

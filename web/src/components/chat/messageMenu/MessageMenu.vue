@@ -3,7 +3,18 @@
 // cursor for a right click or the menu key. One for the whole list; it moves with its
 // bubble's row while the list moves under it and closes when the row goes.
 import { computed, h, nextTick, onBeforeUnmount, ref, watch, type FunctionalComponent } from 'vue'
-import { CheckSquare, Code2, Copy, Pencil, RotateCcw, TextSelect } from '@/shared/icons'
+import {
+  CheckSquare,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  FolderPlus,
+  Pencil,
+  Quote,
+  RotateCcw,
+  TextSelect,
+} from '@/shared/icons'
 import { useToolSourceStore } from '@/features/chat/stores/toolSourceStore'
 import { CHECK_SQUARE_CLOSURE, CHECK_SQUARE_MARK } from '@/shared/icons/checkSquareMarks'
 import { useEventListener } from '@/shared/composables/useEventListener'
@@ -36,22 +47,28 @@ const Multiselect: FunctionalComponent = (_, { attrs }) =>
 // shows is the cards the menu was asked for on.
 type Item = MessageMenuAction | 'select' | 'source'
 const ITEMS = {
+  preview: { label: '预览', icon: Eye },
   copy: { label: '复制', icon: Copy },
   select: { label: '选择文本', icon: TextSelect },
+  quote: { label: '引用', icon: Quote },
+  download: { label: '下载', icon: Download },
+  'save-space': { label: '存入空间', icon: FolderPlus },
   source: { label: '工具原文', icon: Code2 },
   retry: { label: '重试', icon: RotateCcw },
   edit: { label: '编辑', icon: Pencil },
   share: { label: '多选', icon: Multiselect },
 } satisfies Record<Item, { label: string; icon: unknown }>
 
+const LEAD_ITEMS = new Set<Item>(['preview', 'copy', 'select', 'quote', 'download', 'save-space'])
+
 const touch = computed(() => props.request?.mode === 'touch')
 const items = computed(() => {
   const own: Item[] = props.actions.flatMap((action): Item[] =>
     action === 'copy' && touch.value ? [action, 'select'] : [action]
   )
-  // After copying and selecting, before what acts on the message.
+  // After previewing, copying, selecting, quoting and file actions, before what acts on the message.
   if (props.request?.toolIds.length)
-    own.splice(own.filter((a) => a === 'copy' || a === 'select').length, 0, 'source')
+    own.splice(own.filter((a) => LEAD_ITEMS.has(a)).length, 0, 'source')
   return own.map((action) => ({ action, ...ITEMS[action] }))
 })
 

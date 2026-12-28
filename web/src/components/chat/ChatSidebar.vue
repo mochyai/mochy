@@ -521,6 +521,7 @@ onBeforeUnmount(() => pinnedTimeObserver?.disconnect())
         <input
           v-model="searchQuery"
           type="text"
+          role="searchbox"
           placeholder="搜索对话"
           aria-label="搜索对话"
           :aria-hidden="collapsed || undefined"

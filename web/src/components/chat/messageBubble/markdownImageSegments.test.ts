@@ -10,7 +10,9 @@ const shape = (segments: MarkdownSegment[]) =>
   segments.map((segment) =>
     segment.kind === 'text'
       ? ['text', segment.markdown]
-      : ['images', segment.images.map((image) => image.ref).join(' ')]
+      : segment.kind === 'images'
+        ? ['images', segment.images.map((image) => image.ref).join(' ')]
+        : ['files', segment.files.map((file) => file.ref).join(' ')]
   )
 const split = (markdown: string) => shape(splitMarkdownImages(markdown).segments)
 
@@ -20,6 +22,7 @@ describe('splitMarkdownImages: what splits', () => {
     expect(splitMarkdownImages(markdown)).toEqual({
       segments: [{ kind: 'text', key: 't-0', markdown }],
       textRefs: [],
+      textFileRefs: [],
     })
   })
 
@@ -129,6 +132,7 @@ describe('splitMarkdownImages: what never splits', () => {
     expect(splitMarkdownImages(markdown)).toEqual({
       segments: [{ kind: 'text', key: 't-0', markdown }],
       textRefs: [],
+      textFileRefs: [],
     })
   })
 
@@ -145,6 +149,7 @@ describe('splitMarkdownImages: what never splits', () => {
     expect(splitMarkdownImages(markdown)).toEqual({
       segments: [{ kind: 'text', key: 't-0', markdown }],
       textRefs: ['attachment:/n1/0'],
+      textFileRefs: [],
     })
   })
 
@@ -157,16 +162,97 @@ describe('splitMarkdownImages: what never splits', () => {
     expect(result.textRefs).toEqual(['attachment:/n1/0'])
   })
 
+  it('splits standalone file links and space images into independent bubbles while keeping inline prose links intact', () => {
+    expect(
+      split(
+        '报告已整理好。\n\n[报告.pdf](space:/Documents/报告.pdf)\n\n![架构](space:/Pictures/架构.png)\n\n细节见 [config.json](space:/Projects/config.json)。'
+      )
+    ).toEqual([
+      ['text', '报告已整理好。'],
+      ['files', 'space:/Documents/报告.pdf'],
+      ['images', 'space:/Pictures/架构.png'],
+      ['text', '细节见 [config.json](space:/Projects/config.json)。'],
+    ])
+    expect(
+      splitMarkdownImages('细节见 [config.json](space:/Projects/config.json)。').textFileRefs
+    ).toEqual(['space:/Projects/config.json'])
+    expect(
+      splitMarkdownImages('细节见 [config.json](space:/Projects/config.json)。').textRefs
+    ).toEqual([])
+  })
+
+  it('splits single-newline standalone file links and env images into independent bubbles', () => {
+    expect(split('报告已生成：\n[report](space:/report.pdf)\n请查收。')).toEqual([
+      ['text', '报告已生成：'],
+      ['files', 'space:/report.pdf'],
+      ['text', '请查收。'],
+    ])
+    expect(split('前文\n![chart](/workspace/chart.png)\n后文')).toEqual([
+      ['text', '前文'],
+      ['images', '/workspace/chart.png'],
+      ['text', '后文'],
+    ])
+    expect(split('前文\n[a.pdf](space:/a.pdf)\n[b.txt](C:\\work\\b.txt)\n后文')).toEqual([
+      ['text', '前文'],
+      ['files', 'space:/a.pdf /C:/work/b.txt'],
+      ['text', '后文'],
+    ])
+    expect(
+      split('细节见 [config.json](./config.json)：\n[report.pdf](/workspace/report.pdf)\n完成。')
+    ).toEqual([
+      ['text', '细节见 [config.json](./config.json)：'],
+      ['files', '/workspace/report.pdf'],
+      ['text', '完成。'],
+    ])
+    expect(
+      splitMarkdownImages(
+        '细节见 [config.json](./config.json)：\n[report.pdf](/workspace/report.pdf)\n完成。'
+      ).textFileRefs
+    ).toEqual(['./config.json'])
+  })
+
   it.each([
-    ['a link to an attachment', '[看图](attachment:/n1/0)'],
+    ['a fenced code block with file link', '```md\n[report](space:/report.pdf)\n```'],
+    ['an indented code block with file link', '说明\n\n    [report](/workspace/report.pdf)'],
+    ['inline code with file link', '写成 `[report](/workspace/report.pdf)` 即可'],
+  ])('never splits %s', (_, markdown) => {
+    expect(splitMarkdownImages(markdown)).toEqual({
+      segments: [{ kind: 'text', key: 't-0', markdown }],
+      textRefs: [],
+      textFileRefs: [],
+    })
+  })
+
+  it.each([
+    ['a blockquote', '> 前文\n> [report](space:/report.pdf)\n> 后文', ['space:/report.pdf']],
+    ['a list item', '- 项目\n  [report](/workspace/report.pdf)', ['/workspace/report.pdf']],
+    ['a table cell', '| 文件 |\n| - |\n| [report](docs/spec.md) |', ['docs/spec.md']],
+    ['bold span', '**[report](space:/report.pdf)**', ['space:/report.pdf']],
+    ['multiline emphasis span', '*开始\n[report](space:/report.pdf)\n结束*', ['space:/report.pdf']],
+  ])('keeps standalone-looking file link inside %s inline', (_, markdown, expectedRefs) => {
+    expect(splitMarkdownImages(markdown)).toEqual({
+      segments: [{ kind: 'text', key: 't-0', markdown }],
+      textRefs: [],
+      textFileRefs: expectedRefs,
+    })
+  })
+
+  it.each([
     ['a malformed reference', '![](attachment:/n1/01)'],
     ['a reference with authority', '![](attachment://n1/0)'],
     ['an image from elsewhere', '![](https://x.test/attachment:/n1/0)'],
     ['raw HTML', '<img src="attachment:/n1/0">'],
+    ['a protected .agents link', '[secret](space:/.agents/memory.md)'],
+    ['an anchor link', '[top](#section)'],
+    ['a query link', '[tab](?tab=1)'],
+    ['a protocol-relative link', '[cdn](//example.com/a.pdf)'],
+    ['an api path link', '[api](/api/cloud-space/files)'],
+    ['a directory link', '[dir](/workspace/out/)'],
   ])('does not split %s', (_, markdown) => {
     expect(splitMarkdownImages(markdown)).toEqual({
       segments: [{ kind: 'text', key: 't-0', markdown }],
       textRefs: [],
+      textFileRefs: [],
     })
   })
 })

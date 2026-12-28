@@ -280,7 +280,7 @@ func TestHeaderBoundStripsStaleThinkingBeforeHeaderCut(t *testing.T) {
 				Tools:            []wire.ToolRef{{Name: readSnap.Name, Hash: readSnap.Hash}},
 				Instructions:     "sys",
 				InstructionsHash: wire.InstructionsHash("sys"),
-				Notes:            []string{wire.ContextNoteUntrustedData},
+				Notes:            []string{wire.ContextNoteUntrustedData, wire.ContextNoteChatFileLinks},
 				Reason:           reason,
 				Layout:           domain.ContextLayout,
 			},

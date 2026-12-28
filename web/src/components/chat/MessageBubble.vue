@@ -84,6 +84,7 @@ import AssistantMarkdownSegments from './messageBubble/AssistantMarkdownSegments
 import StreamingMarkdown from './messageBubble/StreamingMarkdown.vue'
 import { useMarkdownAttachments } from './messageBubble/useMarkdownAttachments'
 import { useReplySplit } from './messageBubble/replySplit'
+import { useInlineFileDeliverables } from './image/useFileDeliverableActions'
 
 const { isDark } = useTheme()
 const { getModelById } = useModelManagement()
@@ -347,6 +348,9 @@ const displayContent = computed(() => holdTrailingMarker(streamedContent.value, 
 const {
   segments: contentSegments,
   imagesOf,
+  filesOf,
+  deliverableOf,
+  renderedFileIds,
   sanitize: attachmentSanitize,
   textVersion: attachmentTextVersion,
   onTextImageEvent,
@@ -358,7 +362,9 @@ const {
   markdown: computed(() => (isUser.value || message.value.hidden ? '' : displayContent.value)),
   message,
 })
-const { tailSegments, bubbleText, bubbleMarkdown, leadIsLast } = useReplySplit({
+
+const { onMarkdownClick } = useInlineFileDeliverables({ message, deliverableOf })
+const { tailSegments, bubbleText, bubbleMarkdown, leadIsLast, activeSegmentKey } = useReplySplit({
   segments: contentSegments,
   markdown: displayContent,
   rawText: () => message.value.content ?? '',
@@ -386,6 +392,7 @@ const contentPresentation = useSmoothStreamPresentation({
   root: contentStreamRef,
   displayed: displayContent,
   live: contentLive,
+  segment: activeSegmentKey,
   land: !bodyShownBefore && landsNew,
   catchUp: () => contentView.value?.fastForward === true,
   // One caret: the reply's goes on from where reasoning's stands, and reasoning's leaves.
@@ -824,7 +831,12 @@ watch(toolCallRenderItems, (items, previous) => {
 const assistantFileAttachments = computed(() =>
   isUser.value
     ? []
-    : (message.value.attachments ?? []).filter((item) => !isChatImageAttachment(item))
+    : (message.value.attachments ?? []).filter((item) => {
+        if (isChatImageAttachment(item)) return false
+        if (item.ref && renderedFileIds.value.has(item.ref)) return false
+        if (item.fileId && renderedFileIds.value.has(item.fileId)) return false
+        return true
+      })
 )
 const hasBranches = computed(() => (props.branchInfo?.total ?? 0) > 1)
 // Report visible units, not transport chunks or hidden tool details. The parent
@@ -1001,6 +1013,7 @@ watch(
             ref="leadStreamRef"
             class="smooth-stream-text"
             data-message-text
+            @click="onMarkdownClick"
             @load.capture="onTextImageEvent"
             @error.capture="onTextImageEvent"
           >
@@ -1030,11 +1043,12 @@ watch(
         </div>
       </div>
 
-      <!-- The rest of a reply split at its pictures: text bubbles and bare piles. -->
+      <!-- The rest of a reply split at its pictures or standalone file deliverables. -->
       <AssistantMarkdownSegments
         v-if="tailSegments.length"
         :segments="tailSegments"
         :images-of="imagesOf"
+        :files-of="filesOf"
       >
         <template #text="{ markdown, partKey, last }">
           <div
@@ -1046,6 +1060,7 @@ watch(
                 :ref="last ? setTailStream : undefined"
                 class="smooth-stream-text"
                 data-message-text
+                @click="onMarkdownClick"
                 @load.capture="onTextImageEvent"
                 @error.capture="onTextImageEvent"
               >
@@ -1083,6 +1098,15 @@ watch(
               source="assistant"
               :is-streaming="picturesLive"
               :conversation-id="message.conversationId"
+            />
+          </div>
+        </template>
+        <template #files="{ items }">
+          <div data-message-chrome v-bind="surfaceAttrs('assistant')" class="images-container">
+            <MessageFileAttachments
+              :attachments="items"
+              :conversation-id="message.conversationId"
+              align="start"
             />
           </div>
         </template>
@@ -1277,7 +1301,7 @@ watch(
     user-select: none;
     -webkit-touch-callout: none;
   }
-  [data-message-surface] :deep(a[href]) {
+  [data-message-surface] :deep(a[href]:not([data-deliverable-ref])) {
     -webkit-touch-callout: default;
   }
 }

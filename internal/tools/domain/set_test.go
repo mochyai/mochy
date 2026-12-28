@@ -274,7 +274,7 @@ func TestFSPermissionsAndS3Selection(t *testing.T) {
 
 	r := NewRegistry[string]()
 	plain := tool.Traits{Group: GroupFS, Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes}
-	for _, name := range []string{ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree, "Grep", ToolCopy, ToolMove, ToolFileInfo, ToolFileDownloadLink} {
+	for _, name := range []string{ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree, "Grep", ToolCopy, ToolMove, ToolFileInfo} {
 		if err := r.Register(name, name, plain, ToolShape{}); err != nil {
 			t.Fatal(err)
 		}
@@ -283,15 +283,39 @@ func TestFSPermissionsAndS3Selection(t *testing.T) {
 
 	// Legacy s3-only selects all space-capable FS tools in modelOrder and excludes Grep.
 	gotS3 := names(Select(r, tool.Selection{Mode: "agent", Groups: []string{GroupS3}}))
-	wantS3 := []string{ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree, ToolCopy, ToolMove, ToolFileInfo, ToolFileDownloadLink}
+	wantS3 := []string{ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree, ToolCopy, ToolMove, ToolFileInfo}
 	if !slices.Equal(gotS3, wantS3) {
 		t.Fatalf("Select(s3) = %v, want %v", gotS3, wantS3)
 	}
 	// Full fs includes Grep as well.
 	gotFS := names(Select(r, tool.Selection{Mode: "agent", Groups: []string{GroupFS}}))
-	wantFS := []string{ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree, "Grep", ToolCopy, ToolMove, ToolFileInfo, ToolFileDownloadLink}
+	wantFS := []string{ToolRead, ToolEdit, ToolWrite, ToolDelete, ToolGlob, ToolTree, "Grep", ToolCopy, ToolMove, ToolFileInfo}
 	if !slices.Equal(gotFS, wantFS) {
 		t.Fatalf("Select(fs) = %v, want %v", gotFS, wantFS)
+	}
+}
+
+func TestRetiredFileDownloadLinkCompatibility(t *testing.T) {
+	if !IsCloudTool(ToolFileDownloadLink) {
+		t.Fatalf("IsCloudTool(%q) = false, want true for historical transcript compatibility", ToolFileDownloadLink)
+	}
+	if isS3LegacyTool(ToolFileDownloadLink) {
+		t.Fatalf("isS3LegacyTool(%q) = true, want false after retirement", ToolFileDownloadLink)
+	}
+	if rank := modelRank(slot{name: ToolFileDownloadLink}); rank != len(modelOrder) {
+		t.Fatalf("modelRank(%q) = %d, want unlisted (%d)", ToolFileDownloadLink, rank, len(modelOrder))
+	}
+	r := NewRegistry[string]()
+	plain := tool.Traits{Group: GroupFS, Idempotent: tool.Yes, Yieldable: tool.No, ConcurrentSafe: tool.Yes}
+	for _, name := range []string{ToolFileInfo, ToolFileDownloadLink} {
+		if err := r.Register(name, name, plain, ToolShape{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Freeze()
+	gotS3 := names(Select(r, tool.Selection{Mode: "agent", Groups: []string{GroupS3}}))
+	if !slices.Equal(gotS3, []string{ToolFileInfo}) {
+		t.Fatalf("Select(s3) = %v, want [%s] only", gotS3, ToolFileInfo)
 	}
 }
 

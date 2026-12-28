@@ -2,6 +2,7 @@ import type { Ref } from 'vue'
 import type { ToolSourceTarget } from '@/features/chat/stores/toolSourceStore'
 import { useEventListener } from '@/shared/composables/useEventListener'
 import type { Point } from './placement'
+import { formatInlineDeliverableTargetId } from './menuTargetActions'
 import { rise, sink } from './sink'
 import type { MessageMenuRequest, MessageMenuSurface } from './types'
 
@@ -11,8 +12,9 @@ export const LONG_PRESS_MS = 400
 /** A press that moves farther than this is a scroll or a drag, not a hold. */
 export const LONG_PRESS_SLOP = 10
 
-// What keeps its own native menu inside a bubble: a link (open it, copy its address).
-const NATIVE = 'a[href]'
+// What keeps its own native menu inside a bubble: an external link (open it, copy its
+// address). Inline file deliverables open the unified file menu instead.
+const NATIVE = 'a[href]:not([data-deliverable-ref])'
 // A control inside a bubble (a tool card's buttons, a question's options): a press on
 // it is the control's own, not the bubble's. One marked data-message-press (a picture's
 // zoom button) only takes the tap; a long press on it is the message's, as anywhere.
@@ -25,15 +27,44 @@ export function menuSurfaceAt(target: EventTarget | null) {
   const row = surface?.closest<HTMLElement>('[data-message-id]')
   const messageId = row?.dataset.messageId
   if (!surface || !row || !messageId || surface.dataset.selecting !== undefined) return null
-  const toolTargets = toolTargetsAt(target, surface)
+  const directTargetId = directMenuTargetId(target, surface, messageId)
+  const targetId = directTargetId ?? resolveSurfaceMenuTargetId(surface)
+  const toolTargets = toolTargetsAt(target, surface, Boolean(directTargetId))
   return {
     surface,
     row,
     messageId,
     kind: surface.dataset.messageSurface as MessageMenuSurface,
+    targetId,
     toolIds: [...new Set(toolTargets.map((item) => item.id))],
     toolTargets,
   }
+}
+
+function directMenuTargetId(
+  target: Element,
+  surface: HTMLElement,
+  messageId: string
+): string | undefined {
+  const direct = target.closest<HTMLElement>('[data-menu-target-id]')
+  if (direct && surface.contains(direct)) return direct.dataset.menuTargetId || undefined
+  const inlineLink = target.closest<HTMLAnchorElement>('a[data-deliverable-ref]')
+  if (inlineLink && surface.contains(inlineLink)) {
+    const ref = inlineLink.dataset.deliverableRef
+    if (!ref) return undefined
+    const label =
+      inlineLink.querySelector('[data-deliverable-label]')?.textContent?.trim() ||
+      inlineLink.textContent?.trim() ||
+      ''
+    return formatInlineDeliverableTargetId(messageId, ref, label)
+  }
+  return undefined
+}
+
+function resolveSurfaceMenuTargetId(surface: HTMLElement): string | undefined {
+  if (surface.querySelector('[data-message-text]')) return undefined
+  const all = surface.querySelectorAll<HTMLElement>('[data-menu-target-id]')
+  return all.length === 1 ? all[0]?.dataset.menuTargetId || undefined : undefined
 }
 
 const leafToolNodes = (root: ParentNode) =>
@@ -42,9 +73,15 @@ const leafToolNodes = (root: ParentNode) =>
   )
 
 // The calls a press is on: the nearest card, group or group entry; on the bubble's
-// text, its handle or by the menu key, every card in it.
-function toolTargetsAt(target: Element, surface: HTMLElement): ToolSourceTarget[] {
+// text, its handle or by the menu key, every card in it. Direct hits on a file/image
+// target outside tool cards behave like standalone media bubbles (no tool source item).
+function toolTargetsAt(
+  target: Element,
+  surface: HTMLElement,
+  hasDirectMediaTarget: boolean
+): ToolSourceTarget[] {
   const own = target.closest<HTMLElement>('[data-tool-ids]')
+  if (hasDirectMediaTarget && !own) return []
   const marked = (() => {
     if (own && surface.contains(own)) {
       if (own.dataset.toolMessageId) return [own]
@@ -75,7 +112,8 @@ export const menuRequest = (
   point: Point,
   mode: MessageMenuRequest['mode'],
   keyboard = false,
-  selection = ''
+  selection = '',
+  selectionCode = false
 ): MessageMenuRequest => ({
   ...hit,
   rowTop: hit.row.getBoundingClientRect().top,
@@ -83,6 +121,7 @@ export const menuRequest = (
   mode,
   keyboard,
   selection,
+  selectionCode,
 })
 
 /** The selection, if it lies within `surface`: its text, and whether it is in a code block. */
@@ -179,6 +218,20 @@ export function useMessageMenuTrigger(
     { passive: false }
   )
 
+  useEventListener<MouseEvent>(root, 'mousedown', (event) => {
+    if (
+      !enabled() ||
+      event.shiftKey ||
+      !(event.button === 2 || (event.button === 0 && event.ctrlKey))
+    )
+      return
+    const hit = menuSurfaceAt(event.target)
+    if (hit?.targetId) {
+      event.preventDefault()
+      document.getSelection()?.removeAllRanges()
+    }
+  })
+
   useEventListener<MouseEvent>(root, 'contextmenu', (event) => {
     const pressed = mousePress
     mousePress = undefined
@@ -192,13 +245,20 @@ export function useMessageMenuTrigger(
       event.preventDefault()
       return
     }
-    const kept = pressed ? pressed.selection : selectionWithin(hit.surface)
+    const kept = hit.targetId ? null : pressed ? pressed.selection : selectionWithin(hit.surface)
     // Text selected in a code block keeps the browser's menu (look up, search).
     if (kept?.code) return
     event.preventDefault()
     // Copy copies the whole message then: no word selected by the right click remains.
     if (!kept) document.getSelection()?.removeAllRanges()
-    request(hit, { x: event.clientX, y: event.clientY }, 'pointer', false, kept?.text ?? '')
+    request(
+      hit,
+      { x: event.clientX, y: event.clientY },
+      'pointer',
+      false,
+      kept?.text ?? '',
+      kept?.code ?? false
+    )
   })
 
   useEventListener<KeyboardEvent>(root, 'keydown', (event) => {
@@ -207,7 +267,14 @@ export function useMessageMenuTrigger(
     if (!hit || event.target !== hit.surface) return
     event.preventDefault()
     const box = hit.surface.getBoundingClientRect()
-    const selection = selectionWithin(hit.surface)?.text ?? ''
-    request(hit, { x: box.left, y: box.bottom }, 'pointer', true, selection)
+    const sel = selectionWithin(hit.surface)
+    request(
+      hit,
+      { x: box.left, y: box.bottom },
+      'pointer',
+      true,
+      sel?.text ?? '',
+      sel?.code ?? false
+    )
   })
 }

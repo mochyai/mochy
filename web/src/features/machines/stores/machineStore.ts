@@ -48,7 +48,9 @@ interface MountState {
 
 export interface BranchEnvState {
   envLocked: boolean
+  focusKind: 'none' | 'machine' | 'sandbox' | ''
   focusMachineId: string
+  focusEnvironmentId: string
   focusWorldId: string
   focusName: string
   mountedMachineIds: string[]
@@ -64,7 +66,9 @@ const normalizeMountedWorlds = (
 
 const emptyBranchEnv = (): BranchEnvState => ({
   envLocked: false,
+  focusKind: '',
   focusMachineId: '',
+  focusEnvironmentId: '',
   focusWorldId: '',
   focusName: '',
   mountedMachineIds: [],
@@ -356,7 +360,10 @@ export const useMachineStore = defineStore('machines', () => {
     branchEnvs.value[conversationId] = {
       ...prev,
       envLocked: true,
+      focusKind: 'none',
       focusMachineId: '',
+      focusEnvironmentId: '',
+      focusWorldId: '',
       mountedMachineIds: [],
     }
     setMountError(conversationId, '')
@@ -381,19 +388,28 @@ export const useMachineStore = defineStore('machines', () => {
           ? [safeMachineId]
           : []
       const focusMachineId = full ? (full.focus?.machine_id ?? '') : locked ? '' : safeMachineId
+      const focusEnvironmentId = full?.focus?.environment_id ?? ''
       const focusWorldId = full?.focus?.world_id ?? ''
+      const focusKind: BranchEnvState['focusKind'] = full
+        ? (full.focus?.kind ??
+          (focusMachineId ? 'machine' : focusEnvironmentId || focusWorldId ? 'sandbox' : 'none'))
+        : focusMachineId
+          ? 'machine'
+          : ''
       const focusName = full?.focus?.name ?? ''
       const mountedWorlds = normalizeMountedWorlds(full?.mounted_worlds)
       branchEnvs.value[threadId] = {
         envLocked: locked,
+        focusKind,
         focusMachineId,
+        focusEnvironmentId,
         focusWorldId,
         focusName,
         mountedMachineIds,
         mountedWorlds,
       }
       // Preserve authoritative empty/sandbox focus instead of substituting the first mounted computer.
-      const effectiveMachine = full ? focusMachineId : focusMachineId || mountedMachineIds[0] || ''
+      const effectiveMachine = focusMachineId
       mounts.value[threadId] = { selected: effectiveMachine, synced: effectiveMachine }
       setMountError(threadId, '')
     } catch (e) {
@@ -429,7 +445,9 @@ export const useMachineStore = defineStore('machines', () => {
         const nextIds = current ? Array.from(new Set([...prev.mountedMachineIds, current])) : []
         branchEnvs.value[conversationId] = {
           ...prev,
+          focusKind: current ? 'machine' : 'none',
           focusMachineId: current,
+          focusEnvironmentId: '',
           focusWorldId: current ? '' : prev.focusWorldId,
           mountedMachineIds: nextIds,
         }
@@ -456,7 +474,9 @@ export const useMachineStore = defineStore('machines', () => {
     const nextIds = Array.from(new Set([...prev.mountedMachineIds, machineId]))
     branchEnvs.value[conversationId] = {
       ...prev,
+      focusKind: 'machine',
       focusMachineId: machineId,
+      focusEnvironmentId: '',
       focusWorldId: '',
       mountedMachineIds: nextIds,
     }
@@ -504,10 +524,12 @@ export const useMachineStore = defineStore('machines', () => {
     const prev = branchEnvs.value[conversationId] ?? emptyBranchEnv()
     const nextIds = prev.mountedMachineIds.filter((id) => id !== machineId)
     const wasFocused = prev.focusMachineId === machineId
-    const nextFocusMachine = wasFocused ? (nextIds[0] ?? '') : prev.focusMachineId
+    const nextFocusMachine = wasFocused ? '' : prev.focusMachineId
     branchEnvs.value[conversationId] = {
       ...prev,
+      focusKind: wasFocused ? 'none' : prev.focusKind,
       focusMachineId: nextFocusMachine,
+      focusEnvironmentId: wasFocused ? '' : prev.focusEnvironmentId,
       mountedMachineIds: nextIds,
     }
     mounts.value[conversationId] = {
@@ -558,10 +580,13 @@ export const useMachineStore = defineStore('machines', () => {
   const unmountWorld = async (conversationId: string, worldId: string): Promise<boolean> => {
     const version = bump(conversationId)
     const prev = branchEnvs.value[conversationId] ?? emptyBranchEnv()
+    const wasFocusedWorld = prev.focusWorldId === worldId
     branchEnvs.value[conversationId] = {
       ...prev,
       mountedWorlds: prev.mountedWorlds.filter((w) => w.world_id !== worldId),
-      focusWorldId: prev.focusWorldId === worldId ? '' : prev.focusWorldId,
+      focusKind: wasFocusedWorld ? (prev.focusMachineId ? 'machine' : 'none') : prev.focusKind,
+      focusWorldId: wasFocusedWorld ? '' : prev.focusWorldId,
+      focusEnvironmentId: wasFocusedWorld ? '' : prev.focusEnvironmentId,
     }
     setMountError(conversationId, '')
     try {
@@ -589,8 +614,11 @@ export const useMachineStore = defineStore('machines', () => {
     const nextWorld = target.kind === 'sandbox' ? (target.world_id ?? '') : ''
     branchEnvs.value[conversationId] = {
       ...prev,
+      focusKind: target.kind,
       focusMachineId: nextMachine,
+      focusEnvironmentId: '',
       focusWorldId: nextWorld,
+      focusName: '',
     }
     mounts.value[conversationId] = {
       selected: nextMachine,
@@ -619,10 +647,17 @@ export const useMachineStore = defineStore('machines', () => {
     if (full.trust) branchTrust.value[conversationId] = full.trust
     const mountedMachineIds = (full.mounts ?? []).map((m) => m.machine_id).filter(Boolean)
     const focusMachineId = full.focus?.machine_id ?? ''
+    const focusEnvironmentId = full.focus?.environment_id ?? ''
+    const focusWorldId = full.focus?.world_id ?? ''
+    const focusKind: BranchEnvState['focusKind'] =
+      full.focus?.kind ??
+      (focusMachineId ? 'machine' : focusEnvironmentId || focusWorldId ? 'sandbox' : 'none')
     branchEnvs.value[conversationId] = {
       envLocked: Boolean(full.env_locked ?? full.trust === 'isolated'),
+      focusKind,
       focusMachineId,
-      focusWorldId: full.focus?.world_id ?? '',
+      focusEnvironmentId,
+      focusWorldId,
       focusName: full.focus?.name ?? '',
       mountedMachineIds,
       mountedWorlds: normalizeMountedWorlds(full.mounted_worlds),
@@ -688,7 +723,9 @@ export const useMachineStore = defineStore('machines', () => {
         ...(pending
           ? {}
           : {
+              focusKind: machineId ? ('machine' as const) : ('none' as const),
               focusMachineId: machineId,
+              focusEnvironmentId: '',
               focusWorldId: machineId ? '' : existing.focusWorldId,
             }),
       }

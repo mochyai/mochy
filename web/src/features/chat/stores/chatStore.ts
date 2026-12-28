@@ -517,17 +517,38 @@ export const useChatStore = defineStore('chat', () => {
     ]
   }
 
-  const takeComposerRestores = (conversationId: string, maxAttachments = Infinity) => {
+  const takeComposerRestores = (
+    conversationId: string,
+    maxImages = Infinity,
+    maxFiles = Infinity
+  ) => {
     const restores = composerRestores.value[conversationId] ?? []
-    let room = Math.max(0, maxAttachments)
+    let imageRoom = Math.max(0, maxImages)
+    let fileRoom = Math.max(0, maxFiles)
     const taken: typeof restores = []
     const remaining: typeof restores = []
     for (const item of restores) {
-      const attachments = item.attachments?.slice(0, room)
-      room -= attachments?.length ?? 0
+      const kept: ImageAttachment[] = []
+      const overflow: ImageAttachment[] = []
+      for (const att of item.attachments ?? []) {
+        const isFile = att.kind === 'file'
+        if (isFile) {
+          if (fileRoom > 0) {
+            kept.push(att)
+            fileRoom -= 1
+          } else {
+            overflow.push(att)
+          }
+        } else if (imageRoom > 0) {
+          kept.push(att)
+          imageRoom -= 1
+        } else {
+          overflow.push(att)
+        }
+      }
+      const attachments = item.attachments ? kept : undefined
       if (item.text || attachments?.length) taken.push({ ...item, attachments })
-      const overflow = item.attachments?.slice(attachments?.length ?? 0)
-      if (overflow?.length) remaining.push({ text: '', attachments: overflow })
+      if (overflow.length) remaining.push({ text: '', attachments: overflow })
     }
     if (!taken.length) return taken
     const draft = inboxComposerDrafts.value[conversationId]

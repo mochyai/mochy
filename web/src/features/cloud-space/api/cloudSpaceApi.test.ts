@@ -14,6 +14,8 @@ import {
   moveCloudEntry,
   moveCloudFolder,
   requestUploadPlan,
+  RESOLVE_CLOUD_SPACE_PATHS_BATCH,
+  resolveCloudSpacePaths,
   saveAttachmentToCloudSpace,
   uploadCloudFile,
 } from './cloudSpaceApi'
@@ -46,12 +48,14 @@ describe('cloudSpaceApi', () => {
     )
 
     const file = new File(['x'], 'a.txt', { type: 'text/plain' })
-    await uploadCloudFile(file, 'docs')
+    await uploadCloudFile(file, 'docs', { conflict: 'rename' })
     expect(post).toHaveBeenCalledWith(
       '/api/cloud-space/files',
       expect.any(FormData),
       expect.objectContaining({ headers: { 'Content-Type': 'multipart/form-data' } })
     )
+    const uploadedForm = post.mock.calls[0]?.[1] as FormData
+    expect(uploadedForm.get('conflict')).toBe('rename')
 
     await deleteCloudFile('file-id')
     expect(del).toHaveBeenCalledWith('/api/cloud-space/files/file-id', expect.any(Object))
@@ -230,5 +234,64 @@ describe('cloudSpaceApi', () => {
       '/api/cloud-space/folders/folder%2Fx%20y%3Fz',
       expect.any(Object)
     )
+  })
+
+  it('batch-resolves File Space paths with empty short-circuit, dedupe, and 64-path chunking', async () => {
+    const post = vi.spyOn(chatApiClient, 'post')
+    await expect(resolveCloudSpacePaths([])).resolves.toEqual({})
+    expect(post).not.toHaveBeenCalled()
+
+    const totalPaths = RESOLVE_CLOUD_SPACE_PATHS_BATCH + 2
+    const input = [
+      '',
+      'Documents/p0.txt',
+      ...Array.from({ length: totalPaths }, (_, i) => `Documents/p${i}.txt`),
+    ]
+    post
+      .mockResolvedValueOnce({
+        data: {
+          files: {
+            'Documents/p0.txt': {
+              id: 'enc-0',
+              name: 'p0.txt',
+              path: 'Documents/p0.txt',
+              is_dir: false,
+              size: 10,
+              content_type: 'text/plain',
+              created_at: '',
+            },
+          },
+        },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          files: {
+            [`Documents/p${totalPaths - 1}.txt`]: {
+              id: 'enc-last',
+              name: `p${totalPaths - 1}.txt`,
+              path: `Documents/p${totalPaths - 1}.txt`,
+              is_dir: false,
+              size: 20,
+              content_type: 'text/plain',
+              created_at: '',
+            },
+          },
+        },
+      } as never)
+
+    const resolved = await resolveCloudSpacePaths(input)
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post).toHaveBeenNthCalledWith(
+      1,
+      '/api/cloud-space/resolve-paths',
+      { paths: expect.arrayContaining(['Documents/p0.txt']) },
+      expect.any(Object)
+    )
+    expect((post.mock.calls[0]?.[1] as { paths: string[] }).paths).toHaveLength(
+      RESOLVE_CLOUD_SPACE_PATHS_BATCH
+    )
+    expect((post.mock.calls[1]?.[1] as { paths: string[] }).paths).toHaveLength(2)
+    expect(resolved['Documents/p0.txt']?.id).toBe('enc-0')
+    expect(resolved[`Documents/p${totalPaths - 1}.txt`]?.id).toBe('enc-last')
   })
 })

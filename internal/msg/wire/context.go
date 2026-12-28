@@ -23,6 +23,7 @@ const (
 // existing conversation's frozen head snapshot or tools.
 const (
 	ContextNoteUntrustedData = "untrusted_data"
+	ContextNoteChatFileLinks = "chat_file_links"
 )
 
 // ToolRef points to an immutable content-addressed ToolSnapshot by name and

@@ -1,0 +1,280 @@
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  cloudEntryKey,
+  cloudFileContentUrl,
+  fetchCloudFiles,
+  type CloudFile,
+} from '@/features/cloud-space'
+import {
+  fileSpaceShowHidden,
+  fileSpaceTreeRevision,
+  isSpaceEntryVisible,
+  sortSpaceEntries,
+} from '@/components/cloud-space/fileSpaceState'
+import { chatImageType, inferAttachmentMime } from '@/features/chat/utils/chatImages'
+import { normalizeApiError } from '@/shared/api/errors'
+import { onAccountReset } from '@/shared/lib/accountReset'
+import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
+import { buildPickedAttachment, type SpacePickedAttachment } from './useComposerAttachments'
+
+const isAgentsEntry = (entry: CloudFile): boolean => isAgentsSpacePath(entry.path)
+
+const MAX_DIR_CACHE = 64
+const SEARCH_DEBOUNCE_MS = 180
+const dirCache = new Map<string, CloudFile[]>()
+let rootPrefetchPromise: Promise<void> | null = null
+let cacheEpoch = 0
+
+function clearDirCache() {
+  dirCache.clear()
+  rootPrefetchPromise = null
+  cacheEpoch += 1
+}
+
+onAccountReset(clearDirCache)
+
+function writeDirCache(path: string, files: CloudFile[]) {
+  if (dirCache.has(path)) {
+    dirCache.delete(path)
+  } else if (dirCache.size >= MAX_DIR_CACHE) {
+    const oldest = dirCache.keys().next().value
+    if (oldest !== undefined) dirCache.delete(oldest)
+  }
+  dirCache.set(path, files)
+}
+
+function entriesSignature(files: CloudFile[]): string {
+  return files
+    .map(
+      (f) =>
+        `${f.id}:${f.path}:${f.is_dir ? 1 : 0}:${f.size ?? 0}:${f.version ?? 0}:${f.created_at}:${f.session_title ?? ''}`
+    )
+    .join('\n')
+}
+
+export function primeComposerSpaceRoot(): void {
+  if (dirCache.has('') || rootPrefetchPromise) return
+  const epoch = cacheEpoch
+  rootPrefetchPromise = fetchCloudFiles(undefined, 100, 0, '')
+    .then((res) => {
+      if (epoch !== cacheEpoch) return
+      writeDirCache(
+        '',
+        (res.files ?? []).filter((entry) => !isAgentsEntry(entry))
+      )
+    })
+    .catch(() => {
+      // Silent prefetch; opening the popover runs the normal load path and surfaces errors.
+    })
+    .finally(() => {
+      if (epoch === cacheEpoch) rootPrefetchPromise = null
+    })
+}
+
+export const isSpaceEntryImage = (entry: CloudFile): boolean => {
+  if (entry.is_dir) return false
+  const mime = inferAttachmentMime({ type: entry.content_type || '', name: entry.name })
+  return !!chatImageType({ type: mime, name: entry.name })
+}
+
+export const spaceEntryThumbUrl = (entry: CloudFile): string =>
+  cloudFileContentUrl(cloudEntryKey(entry))
+
+export const toSpacePickedAttachment = (entry: CloudFile): SpacePickedAttachment =>
+  buildPickedAttachment({
+    fileId: cloudEntryKey(entry),
+    name: entry.name,
+    contentType: entry.content_type,
+    size: entry.size,
+    spacePath: entry.path,
+  })
+
+export function useComposerSpaceBrowser(options: {
+  open: () => boolean
+  allowAnyFile: () => boolean
+  maxImages: () => number
+}) {
+  const currentPath = ref('')
+  const searchQuery = ref('')
+  const committedPath = ref('')
+  const committedQuery = ref('')
+  const entries = ref<CloudFile[]>(dirCache.get('') ?? [])
+  const totalCount = ref(0)
+  const hasCommitted = ref(dirCache.has(''))
+  const isLoading = ref(false)
+  const errorMessage = ref('')
+  let requestSeq = 0
+  let suppressSearchWatch = false
+  let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+  const breadcrumbs = computed(() => {
+    const clean = currentPath.value.replace(/^\/+|\/+$/g, '')
+    if (!clean) return []
+    const parts = clean.split('/').filter(Boolean)
+    return parts.map((name, index) => ({
+      name,
+      path: parts.slice(0, index + 1).join('/'),
+    }))
+  })
+
+  const committedIsSearching = computed(() => Boolean(committedQuery.value))
+
+  const isAdmissible = (entry: CloudFile): boolean => {
+    if (!isSpaceEntryVisible(entry, fileSpaceShowHidden.value)) return false
+    if (entry.is_dir) return true
+    if (isSpaceEntryImage(entry)) return options.maxImages() > 0
+    return options.allowAnyFile()
+  }
+
+  const visibleEntries = computed(() => {
+    const isRoot = !committedPath.value && !committedQuery.value
+    return sortSpaceEntries(entries.value.filter(isAdmissible), isRoot)
+  })
+
+  const imageEntries = computed(() =>
+    options.maxImages() > 0 ? visibleEntries.value.filter(isSpaceEntryImage) : []
+  )
+
+  const folderEntries = computed(() => visibleEntries.value.filter((entry) => entry.is_dir))
+
+  const fileEntries = computed(() =>
+    visibleEntries.value.filter((entry) => !entry.is_dir && !isSpaceEntryImage(entry))
+  )
+
+  const selectableEntries = computed(() => visibleEntries.value.filter((entry) => !entry.is_dir))
+
+  const runLoad = async (targetPath: string, targetQuery: string, forceSpinner: boolean) => {
+    const seq = ++requestSeq
+    const epoch = cacheEpoch
+    errorMessage.value = ''
+    // Only show a loading placeholder when nothing is committed yet (or on explicit reload),
+    // keeping the current list height steady until the next view resolves.
+    if (forceSpinner || !hasCommitted.value) {
+      isLoading.value = true
+    }
+
+    try {
+      const res = await fetchCloudFiles(
+        targetQuery || undefined,
+        100,
+        0,
+        targetQuery ? undefined : targetPath
+      )
+      if (seq !== requestSeq || epoch !== cacheEpoch) return
+      const nextFiles = (res.files ?? []).filter((entry) => !isAgentsEntry(entry))
+      if (!targetQuery) writeDirCache(targetPath, nextFiles)
+      const nextTotal =
+        typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
+      const changed =
+        committedPath.value !== targetPath ||
+        committedQuery.value !== targetQuery ||
+        !hasCommitted.value ||
+        entriesSignature(entries.value) !== entriesSignature(nextFiles)
+      if (changed) {
+        entries.value = nextFiles
+        committedPath.value = targetPath
+        committedQuery.value = targetQuery
+        hasCommitted.value = true
+      }
+      totalCount.value = nextTotal
+      errorMessage.value = ''
+      isLoading.value = false
+    } catch (error) {
+      if (seq !== requestSeq || epoch !== cacheEpoch) return
+      committedPath.value = targetPath
+      committedQuery.value = targetQuery
+      isLoading.value = false
+      errorMessage.value = normalizeApiError(error, '加载文件空间失败').message
+    }
+  }
+
+  const loadDirectory = (targetPath: string, targetQuery: string, forceSpinner = false) => {
+    const cached = !targetQuery && !forceSpinner ? dirCache.get(targetPath) : undefined
+    if (cached) {
+      entries.value = cached
+      committedPath.value = targetPath
+      committedQuery.value = ''
+      totalCount.value = cached.length
+      hasCommitted.value = true
+      isLoading.value = false
+      errorMessage.value = ''
+      void runLoad(targetPath, '', false)
+      return
+    }
+    void runLoad(targetPath, targetQuery, forceSpinner)
+  }
+
+  watch(fileSpaceTreeRevision, () => {
+    clearDirCache()
+    if (options.open()) {
+      loadDirectory(currentPath.value, searchQuery.value.trim(), false)
+    }
+  })
+
+  watch(
+    () => options.open(),
+    (isOpen) => {
+      clearTimeout(searchTimer)
+      if (!isOpen) {
+        requestSeq += 1
+        return
+      }
+      loadDirectory(currentPath.value, searchQuery.value.trim(), false)
+    },
+    { immediate: true }
+  )
+
+  watch(searchQuery, () => {
+    clearTimeout(searchTimer)
+    if (suppressSearchWatch) {
+      suppressSearchWatch = false
+      return
+    }
+    if (!options.open()) return
+    const q = searchQuery.value.trim()
+    if (!q) {
+      loadDirectory(currentPath.value, '', false)
+      return
+    }
+    searchTimer = setTimeout(() => {
+      loadDirectory(currentPath.value, q, false)
+    }, SEARCH_DEBOUNCE_MS)
+  })
+
+  onBeforeUnmount(() => {
+    clearTimeout(searchTimer)
+    requestSeq += 1
+  })
+
+  const enterFolder = (path: string) => {
+    const clean = path.replace(/^\/+|\/+$/g, '')
+    clearTimeout(searchTimer)
+    if (searchQuery.value !== '') {
+      suppressSearchWatch = true
+      searchQuery.value = ''
+    }
+    currentPath.value = clean
+    errorMessage.value = ''
+    if (options.open()) {
+      loadDirectory(clean, '', false)
+    }
+  }
+
+  return {
+    currentPath,
+    committedPath,
+    committedQuery,
+    committedIsSearching,
+    searchQuery,
+    breadcrumbs,
+    imageEntries,
+    folderEntries,
+    fileEntries,
+    selectableEntries,
+    totalCount,
+    isLoading,
+    errorMessage,
+    enterFolder,
+    reload: () => loadDirectory(currentPath.value, searchQuery.value.trim(), true),
+  }
+}

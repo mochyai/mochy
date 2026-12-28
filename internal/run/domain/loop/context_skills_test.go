@@ -186,7 +186,7 @@ func TestSkillDescriptionTruncationAndUpdatedWording(t *testing.T) {
 			Instructions:     "sys",
 			InstructionsHash: wire.InstructionsHash("sys"),
 			Env:              wire.EnvState{Skills: []wire.SkillSummary{{Name: "legacy", Description: overCJK}}},
-			Notes:            []string{wire.ContextNoteUntrustedData},
+			Notes:            []string{wire.ContextNoteUntrustedData, wire.ContextNoteChatFileLinks},
 		},
 	}
 	legacyDelta := wire.Node{

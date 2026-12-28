@@ -33,7 +33,13 @@ import {
   File01Icon,
   File02Icon,
   FileAddIcon,
+  FileAudioIcon,
+  FileBracesIcon,
+  FileSpreadsheetIcon,
+  FileTerminalIcon,
   FileUnknownIcon,
+  FileVideoIcon,
+  FileZipIcon,
   FlashIcon,
   Folder01Icon,
   FolderAddIcon,
@@ -66,12 +72,13 @@ import {
   NotificationSquareIcon,
   PackageIcon,
   PaintBoardIcon,
+  PaperclipIcon,
   PencilEdit01Icon,
   PencilEdit02Icon,
   PinIcon,
   PinOffIcon,
   PlayIcon,
-  QuoteUpIcon,
+  Presentation01Icon,
   ReloadIcon,
   Remove01Icon,
   ScanIcon,
@@ -96,7 +103,7 @@ import {
   TextWrapIcon,
   Tick02Icon,
   Unlink01Icon,
-  Upload04Icon,
+  Upload01Icon,
   UserIcon,
   ViewIcon,
   ViewOffIcon,
@@ -179,9 +186,15 @@ export const Download = createHugeIcon('download', Download04Icon)
 export const Eye = createHugeIcon('eye', ViewIcon)
 export const EyeOff = createHugeIcon('eye-off', ViewOffIcon)
 export const File = createHugeIcon('file', File01Icon)
+export const FileAudio = createHugeIcon('file-audio', FileAudioIcon)
+export const FileBraces = createHugeIcon('file-braces', FileBracesIcon)
 export const FilePlus2 = createHugeIcon('file-plus2', FileAddIcon)
 export const FileQuestion = createHugeIcon('file-question', FileUnknownIcon)
+export const FileSpreadsheet = createHugeIcon('file-spreadsheet', FileSpreadsheetIcon)
+export const FileTerminal = createHugeIcon('file-terminal', FileTerminalIcon)
 export const FileText = createHugeIcon('file-text', File02Icon)
+export const FileVideo = createHugeIcon('file-video', FileVideoIcon)
+export const FileZip = createHugeIcon('file-zip', FileZipIcon)
 export const Folder = createHugeIcon('folder', Folder01Icon)
 export const FolderOpen = createHugeIcon('folder-open', FolderOpenIcon)
 export const FolderPlus = createHugeIcon('folder-plus', FolderAddIcon)
@@ -254,13 +267,35 @@ export const Palette = createHugeIcon('palette', PaintBoardIcon)
 export const PanelBottom = createHugeIcon('panel-bottom', SidebarBottomIcon)
 export const PanelLeft = createHugeIcon('panel-left', SidebarLeftIcon)
 export const PanelRight = createHugeIcon('panel-right', SidebarRightIcon)
+export const Paperclip = createHugeIcon('paperclip', PaperclipIcon)
 export const Pencil = createHugeIcon('pencil', PencilEdit02Icon)
 export const PencilLine = createHugeIcon('pencil-line', PencilEdit01Icon)
 export const Pin = createHugeIcon('pin', PinIcon)
 export const PinOff = createHugeIcon('pin-off', PinOffIcon)
 export const Play = createHugeIcon('play', PlayIcon)
 export const Plus = createHugeIcon('plus', Add01Icon)
-export const Quote = createHugeIcon('quote', QuoteUpIcon)
+export const Presentation = createHugeIcon('presentation', Presentation01Icon)
+// 几何斜切实心上引号：无空心环结构、24px 画布居中，在 12–16px 仍清晰利落。
+export const Quote = createHugeIcon('quote', [
+  [
+    'path',
+    {
+      d: 'M7.55 6.5H9.45C9.95 6.5 10.25 7.02 10.02 7.47L7.95 11.8H9.2C9.92 11.8 10.5 12.38 10.5 13.1V16.2C10.5 16.92 9.92 17.5 9.2 17.5H5.8C5.08 17.5 4.5 16.92 4.5 16.2V12.85C4.5 12.42 4.62 12.0 4.84 11.62L6.98 6.88C7.09 6.65 7.31 6.5 7.55 6.5Z',
+      fill: 'currentColor',
+      stroke: 'none',
+      key: '0',
+    },
+  ],
+  [
+    'path',
+    {
+      d: 'M16.55 6.5H18.45C18.95 6.5 19.25 7.02 19.02 7.47L16.95 11.8H18.2C18.92 11.8 19.5 12.38 19.5 13.1V16.2C19.5 16.92 18.92 17.5 18.2 17.5H14.8C14.08 17.5 13.5 16.92 13.5 16.2V12.85C13.5 12.42 13.62 12.0 13.84 11.62L15.98 6.88C16.09 6.65 16.31 6.5 16.55 6.5Z',
+      fill: 'currentColor',
+      stroke: 'none',
+      key: '1',
+    },
+  ],
+])
 export const RefreshCw = createHugeIcon('refresh-cw', ReloadIcon)
 export const RotateCcw = createHugeIcon('rotate-ccw', ReloadIcon)
 export const RotateCw = createHugeIcon('rotate-cw', ReloadIcon)
@@ -294,7 +329,7 @@ export const MessageQuestion = createHugeIcon('message-question', BubbleChatQues
 export const Timer = createHugeIcon('timer', StopWatchIcon)
 export const Trash2 = createHugeIcon('trash2', Delete02Icon)
 export const Unlink = createHugeIcon('unlink', Unlink01Icon)
-export const Upload = createHugeIcon('upload', Upload04Icon)
+export const Upload = createHugeIcon('upload', Upload01Icon)
 export const User = createHugeIcon('user', UserIcon)
 export const WifiOff = createHugeIcon('wifi-off', WifiDisconnected04Icon)
 export const Workflow = createHugeIcon('workflow', WorkflowSquare01Icon)

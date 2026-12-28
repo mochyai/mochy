@@ -171,7 +171,7 @@ const openSessionFilePreview = async (page: Page) => {
   const sessionPanel = page.getByRole('dialog', { name: '会话' })
   await sessionPanel.getByRole('button', { name: /文件/ }).click()
   await sessionPanel.getByRole('button', { name: /preview\.txt/ }).click()
-  await expect(page.getByRole('complementary', { name: 'File preview' })).toBeVisible()
+  await expect(page.getByRole('complementary', { name: '文件预览' })).toBeVisible()
   await expect(page.getByText('first line')).toBeVisible()
 }
 
@@ -187,7 +187,7 @@ test('keeps desktop chat visible and resizes the right preview pane', async ({ p
   await openSessionFilePreview(page)
   await expect(chatMessage).toBeVisible()
 
-  const pane = page.getByRole('complementary', { name: 'File preview' })
+  const pane = page.getByRole('complementary', { name: '文件预览' })
   const paneElement = page.locator('.file-preview-pane')
   const resizeHandle = page.getByRole('separator', { name: '调整预览宽度' })
   await expect(resizeHandle).toBeAttached()
@@ -217,7 +217,7 @@ test('keeps desktop chat visible and resizes the right preview pane', async ({ p
     observer.observe(pane, { attributes: true, attributeFilter: ['class'] })
     return observation
   })
-  await page.getByRole('button', { name: 'Close file preview' }).click()
+  await page.getByRole('button', { name: '关闭预览' }).click()
   await expect.poll(() => closing.evaluate((value) => value.seen)).toBe(true)
   await closing.dispose()
   await expect

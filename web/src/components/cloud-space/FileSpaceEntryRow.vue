@@ -1,14 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import {
-  Code2,
   Copy,
   Download,
-  File,
-  FileText,
   Folder,
   FolderOpen,
-  Image,
   MessageSquare,
   MoreVertical,
   Pencil,
@@ -17,6 +13,7 @@ import {
 } from '@/shared/icons'
 import type { CloudFile } from '@/features/cloud-space'
 import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
+import { filePreviewIcon } from '@/features/file-preview'
 import { useUploadTitle } from './useUploadTitle'
 import { isHiddenSegment } from './fileSpaceState'
 
@@ -64,10 +61,7 @@ const isDot = computed(() => isHiddenSegment(props.entry.name))
 
 const icon = computed(() => {
   if (props.entry.is_dir) return props.entry.name === 'Uploads' ? Upload : Folder
-  if (props.entry.content_type.startsWith('image/')) return Image
-  if (props.entry.preview_kind === 'markdown') return FileText
-  if (props.entry.preview_kind === 'text') return Code2
-  return File
+  return filePreviewIcon(props.entry.name, props.entry.content_type, props.entry.preview_kind)
 })
 
 const iconClass = computed(() => {

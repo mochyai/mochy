@@ -6,10 +6,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // Restores old internal/ctxutil/ctxutil.go:331-357: a key the caller names
@@ -121,6 +123,72 @@ func TestKeyAccessFailClosedStagingAndObjectKeys(t *testing.T) {
 		}
 		if got, err := ka.Do(f.ctx, user.Owner, stepped.Key); err != nil || got.ID != stepped.ID {
 			t.Fatalf("stepped-aside named key %q = %+v, %v; want %s", stepped.Key, got, err, stepped.ID)
+		}
+
+		// 6. A UseEntry object stays fail-closed after read-only LookupFileID,
+		// becomes accessible through KeyAccess once explicitly shared via
+		// ShareFileIDs inside a transaction for the exact observed ObjectID,
+		// and fails closed again after the entry is deleted (releasing the object).
+		shareInTx := func(targets ...app.FileShareTarget) error {
+			return f.db.InTx(f.ctx, func(txCtx context.Context, tx store.Tx) error {
+				return k.ShareFileIDs(txCtx, tx, user.Owner, targets)
+			})
+		}
+		resolvedEv, resolvedKey, err := k.LookupFileID(f.ctx, user.Owner, ev.FileID)
+		if err != nil || resolvedKey != entryObjKey || resolvedEv.FileID != ev.FileID || resolvedEv.ObjectID != ev.ObjectID {
+			t.Fatalf("LookupFileID(%s) = (%+v, %q, %v)", ev.FileID, resolvedEv, resolvedKey, err)
+		}
+		if _, err := ka.Do(f.ctx, user.Owner, entryObjKey); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Errorf("LookupFileID must stay read-only: key %q = %v, want ErrForbiddenKey", entryObjKey, err)
+		}
+		if err := k.ShareFileIDs(f.ctx, nil, user.Owner, []app.FileShareTarget{{FileID: resolvedEv.FileID, ObjectID: resolvedEv.ObjectID}}); err == nil {
+			t.Fatal("ShareFileIDs with nil tx must return an error")
+		}
+		if err := shareInTx(app.FileShareTarget{FileID: resolvedEv.FileID, ObjectID: resolvedEv.ObjectID}); err != nil {
+			t.Fatalf("ShareFileIDs(%s): %v", resolvedEv.FileID, err)
+		}
+		if got, err := ka.Do(f.ctx, user.Owner, entryObjKey); err != nil || got.ID != ev.ObjectID {
+			t.Fatalf("shared UseEntry key %q = %+v, %v; want %s", entryObjKey, got, err, ev.ObjectID)
+		}
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("test-grant-key-32-bytes-long!!!!"), 5*time.Minute)
+		if err := sp.DeleteEntryWithImpact(f.ctx, user.Owner, ev.Path, "", false, "", nil); err != nil {
+			t.Fatalf("delete shared entry: %v", err)
+		}
+		if _, err := ka.Do(f.ctx, user.Owner, entryObjKey); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Errorf("deleted shared UseEntry key %q = %v, want ErrForbiddenKey", entryObjKey, err)
+		}
+
+		// 7. Phase 1 -> Phase 3 TOCTOU protection: if an entry is replaced
+		// between LookupFileID and ShareFileIDs, ShareFileIDs rejects with
+		// ErrVersionConflict and grants neither the old nor the new object.
+		v1 := f.mustWrite(user, "docs/toctou.txt", "version-1", "")
+		lkEv, lkKey, err := k.LookupFileID(f.ctx, user.Owner, v1.FileID)
+		if err != nil || lkEv.ObjectID != v1.ObjectID {
+			t.Fatalf("LookupFileID(toctou) = (%+v, %q, %v)", lkEv, lkKey, err)
+		}
+		v2 := f.mustWrite(user, "docs/toctou.txt", "version-2", v1.Token)
+		if v2.FileID != v1.FileID || v2.ObjectID == v1.ObjectID {
+			t.Fatalf("expected overwrite to keep file_id and replace object_id: v1=%+v v2=%+v", v1, v2)
+		}
+		if err := shareInTx(app.FileShareTarget{FileID: lkEv.FileID, ObjectID: lkEv.ObjectID}); !errors.Is(err, domain.ErrVersionConflict) {
+			t.Fatalf("stale ShareFileIDs = %v, want ErrVersionConflict", err)
+		}
+		if _, err := ka.Do(f.ctx, user.Owner, lkKey); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Errorf("old object key %q leaked grant: %v", lkKey, err)
+		}
+		v2Key := domain.ObjectKey(user.Owner, v2.ObjectID)
+		if _, err := ka.Do(f.ctx, user.Owner, v2Key); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Errorf("new object key %q leaked grant on stale share: %v", v2Key, err)
+		}
+		// Fresh (FileID, v2.ObjectID) succeeds and grants v2Key only.
+		if err := shareInTx(app.FileShareTarget{FileID: v2.FileID, ObjectID: v2.ObjectID}); err != nil {
+			t.Fatalf("fresh ShareFileIDs = %v", err)
+		}
+		if got, err := ka.Do(f.ctx, user.Owner, v2Key); err != nil || got.ID != v2.ObjectID {
+			t.Fatalf("shared v2 key %q = %+v, %v; want %s", v2Key, got, err, v2.ObjectID)
+		}
+		if _, err := ka.Do(f.ctx, user.Owner, lkKey); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Errorf("replaced v1 key %q = %v, want ErrForbiddenKey", lkKey, err)
 		}
 	})
 }

@@ -7,14 +7,19 @@ import type {
   DownloadUrlResponse,
   FileReference,
   MoveFolderResponse,
+  ResolveCloudSpacePathsResponse,
   SaveAttachmentRequest,
   UploadPlanFile,
   UploadPlanResponse,
 } from '../types'
-import { chatApiClient } from '@/shared/api/base'
+import { chatApiClient, getRuntimeApiUrl } from '@/shared/api/base'
 import { isApiClientError } from '@/shared/api/errors'
 import { UPLOAD_IDLE_MS } from '@/shared/api/fileUploadApi'
 import { requestWithPolicy } from '@/shared/api/request'
+
+/** Canonical runtime URL for streaming a File Space entry's content (thumbnails & inline previews). */
+export const cloudFileContentUrl = (fileId: string): string =>
+  getRuntimeApiUrl(`/api/cloud-space/files/${encodeURIComponent(fileId)}/content`)
 
 export const fetchCloudFiles = async (
   query?: string,
@@ -39,10 +44,19 @@ export const fetchCloudFiles = async (
   )
 }
 
-export const uploadCloudFile = async (file: File, path?: string): Promise<CloudFile> => {
+export interface UploadCloudFileOptions {
+  conflict?: 'rename'
+}
+
+export const uploadCloudFile = async (
+  file: File,
+  path?: string,
+  options?: UploadCloudFileOptions
+): Promise<CloudFile> => {
   const formData = new FormData()
   formData.append('file', file)
   if (path) formData.append('path', path)
+  if (options?.conflict) formData.append('conflict', options.conflict)
   return requestWithPolicy(
     async (signal) => {
       const response = await chatApiClient.post<CloudFile>('/api/cloud-space/files', formData, {
@@ -267,4 +281,36 @@ export const saveAttachmentToCloudSpace = async (
     },
     { retryCount: 0, timeoutMs: 30000 }
   )
+}
+
+/** Max decoded space-relative paths per resolve-paths request (mirrors backend limit). */
+export const RESOLVE_CLOUD_SPACE_PATHS_BATCH = 64
+
+export const resolveCloudSpacePaths = async (
+  paths: readonly string[],
+  signal?: AbortSignal
+): Promise<Record<string, CloudFile>> => {
+  const unique = [...new Set(paths.filter(Boolean))]
+  if (!unique.length) return {}
+  const batches: string[][] = []
+  for (let i = 0; i < unique.length; i += RESOLVE_CLOUD_SPACE_PATHS_BATCH) {
+    batches.push(unique.slice(i, i + RESOLVE_CLOUD_SPACE_PATHS_BATCH))
+  }
+  const results = await Promise.all(
+    batches.map((batch) =>
+      requestWithPolicy(
+        async (requestSignal) => {
+          const response = await chatApiClient.post<ResolveCloudSpacePathsResponse>(
+            '/api/cloud-space/resolve-paths',
+            { paths: batch },
+            { signal: requestSignal }
+          )
+          return response.data?.files ?? {}
+        },
+        { retryCount: 1, timeoutMs: 10000 },
+        signal
+      )
+    )
+  )
+  return Object.assign({}, ...results) as Record<string, CloudFile>
 }

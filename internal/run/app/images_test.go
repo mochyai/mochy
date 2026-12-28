@@ -17,6 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/msg"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	"github.com/mochyai/mochy/internal/run/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // ownKeys allows only keys under the owner's own prefix.
@@ -41,6 +42,21 @@ func (k ownKeys) ProbeImage(_ context.Context, o kernel.OwnerID, key string) (fi
 		return filesapp.ImageProbe{}, err
 	}
 	return filesapp.ImageProbe{Format: "png", MIME: "image/png", Width: 16, Height: 16}, nil
+}
+
+func (k ownKeys) VerifyFileIDTarget(_ context.Context, _ kernel.OwnerID, _ filesapp.FileShareTarget) error {
+	return k.fail
+}
+
+func (k ownKeys) ProbeFileIDImage(_ context.Context, _ kernel.OwnerID, _ filesapp.FileShareTarget) (filesapp.ImageProbe, error) {
+	if k.probeErr != nil {
+		return filesapp.ImageProbe{}, k.probeErr
+	}
+	return filesapp.ImageProbe{Format: "png", MIME: "image/png", Width: 16, Height: 16}, nil
+}
+
+func (k ownKeys) ShareFileIDs(_ context.Context, _ store.Tx, _ kernel.OwnerID, _ []filesapp.FileShareTarget) error {
+	return k.fail
 }
 
 // textOnly is a model whose catalog entry declares only text input when

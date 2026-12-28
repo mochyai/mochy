@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  reactive,
+  ref,
+  useId,
+  watch,
+  watchEffect,
+} from 'vue'
 import { AlertCircle, FileQuestion, Image, Quote, RefreshCw } from '@/shared/icons'
 import {
   aspectRatioValue,
@@ -19,10 +29,14 @@ import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import { layoutSpring } from '@/shared/motion/tokens'
 import { followedElements } from '@/shared/motion/followLayout'
 import { injectImageLightbox, type ImageLightboxSource } from './imageLightboxContext'
+import { parseDeliverableUri } from '@/shared/uri/deliverableUri'
+import { injectComposerFileQuote } from './composerFileQuote'
+import { buildPickedAttachment } from './useComposerAttachments'
 import { FOLD_AFTER, injectMessageTurn } from './imageFold'
 import { croppedShape, shownRatio } from './imageShape'
 import { useImageFoldMotion } from './useImageFoldMotion'
 import { decodeLiveImage, type ImageSize } from './liveImagePreload'
+import { injectMenuTargetRegistry } from '../messageMenu/menuTargetActions'
 
 const props = withDefaults(
   defineProps<{
@@ -48,8 +62,12 @@ const props = withDefaults(
   }
 )
 
+const uid = useId()
 const lightbox = injectImageLightbox()
 const imageRefHost = injectImageReference()
+const quoteFileHost = injectComposerFileQuote()
+const menuTargets = injectMenuTargetRegistry()
+const targetIdOf = (index: number) => `chat-img-${uid}-${index}`
 const { items, onLoad, onError, unavailable, deleted, retry, refreshing, revision } =
   useImageSources(
     () => props.conversationId,
@@ -315,8 +333,55 @@ function onImageLoad(item: MessageImageItem, event: Event) {
 }
 
 const showsOrder = computed(() => props.numbered && props.items.length >= 2)
-// Only where something can take a quote, and only of a picture the conversation stored.
-const quotable = (item: MessageImageItem) => !!imageRefHost && !!quotableAttachmentRef(item)
+const deletedLabelOf = (item: MessageImageItem): string =>
+  parseDeliverableUri(item.ref)?.kind === 'space' ? '[文件不存在]' : '[附件已删除]'
+const spaceImageQuoteOf = (item: MessageImageItem) => {
+  if (!item.ref || item.deleted || !item.fileId) return null
+  const parsed = parseDeliverableUri(item.ref)
+  if (parsed?.kind !== 'space') return null
+  return buildPickedAttachment({
+    fileId: item.fileId,
+    name: item.name || parsed.name,
+    contentType: item.mimeType,
+    size: item.size,
+    spacePath: parsed.path,
+  })
+}
+// Only where something can take a quote, and only of a stored conversation or File Space picture.
+const quotable = (item: MessageImageItem) =>
+  Boolean(
+    (imageRefHost && quotableAttachmentRef(item)) ||
+    (quoteFileHost?.canQuote() && spaceImageQuoteOf(item))
+  )
+const quoteImage = (item: MessageImageItem) => {
+  if (imageRefHost && quotableAttachmentRef(item)) {
+    imageRefHost.insertReference(item)
+    return
+  }
+  const spaceQuote = spaceImageQuoteOf(item)
+  if (spaceQuote) quoteFileHost?.quoteSpaceFile(spaceQuote)
+}
+
+const registeredMenuIds = new Set<string>()
+const clearMenuTargets = () => {
+  if (!menuTargets) return
+  for (const id of registeredMenuIds) menuTargets.unregister(id)
+  registeredMenuIds.clear()
+}
+watchEffect(() => {
+  clearMenuTargets()
+  if (!menuTargets) return
+  shownItems.value.forEach((item, index) => {
+    const id = targetIdOf(index)
+    registeredMenuIds.add(id)
+    menuTargets.register(id, {
+      kind: 'image',
+      canQuote: () => !deleted(item) && quotable(item),
+      quote: () => quoteImage(item),
+    })
+  })
+})
+onBeforeUnmount(clearMenuTargets)
 
 function openLightbox(index: number) {
   if (!props.items.length) return
@@ -369,6 +434,7 @@ function openLightbox(index: number) {
           :key="item.ref || `${item.src}-${index}`"
           ref="cells"
           data-testid="chat-image"
+          :data-menu-target-id="targetIdOf(index)"
           class="chat-image-cell"
           :class="{ 'is-lead': index === 0, 'is-extra': foldable && index >= PILE_DEPTH }"
           :data-depth="foldable ? depthOf(index) : undefined"
@@ -382,7 +448,20 @@ function openLightbox(index: number) {
             role="status"
           >
             <FileQuestion :size="16" class="shrink-0 text-ink-3" aria-hidden="true" />
-            <span class="text-xs text-ink-3">[附件已删除]</span>
+            <span class="text-xs text-ink-3">{{ deletedLabelOf(item) }}</span>
+            <span v-if="item.name" class="max-w-44 truncate text-meta text-ink-3">{{
+              item.name
+            }}</span>
+          </div>
+
+          <div
+            v-else-if="item.unavailableReason"
+            data-testid="chat-image-env-unavailable"
+            class="chat-image-deleted"
+            role="status"
+          >
+            <FileQuestion :size="16" class="shrink-0 text-ink-3" aria-hidden="true" />
+            <span class="text-xs text-ink-3">{{ item.unavailableReason }}</span>
             <span v-if="item.name" class="max-w-44 truncate text-meta text-ink-3">{{
               item.name
             }}</span>
@@ -440,7 +519,7 @@ function openLightbox(index: number) {
               data-share-ui="true"
               class="chat-image-quote media-theme-dark"
               :aria-label="`引用 ${item.alt || label || `第 ${index + 1} 张图片`}`"
-              @click.stop="imageRefHost?.insertReference(item)"
+              @click.stop="quoteImage(item)"
             >
               <Quote :size="14" aria-hidden="true" />
               <span>引用</span>
@@ -652,10 +731,10 @@ function openLightbox(index: number) {
   pointer-events: none;
 }
 
-/* A picture's place among several, in the corner opposite the shape mark. */
+/* A picture's place among several, bottom left beside the shape mark at bottom right. */
 .chat-image-order {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   left: 8px;
   min-width: 20px;
   padding: 2px 4px;

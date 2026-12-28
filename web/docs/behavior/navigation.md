@@ -52,6 +52,14 @@
 - 代码：`src/shared/composables/useDestinationNav.ts` 的 `isDestination`、`leaveDestination`；`src/layout/ChatLayout.vue` 的 `handleNavigate`、`handleCreateConversation`
 - 测试：`src/router/chatRoutes.test.ts`「land on settings only once its panes have loaded, so they render with the layout」；`src/shared/composables/useDestinationNav.test.ts`「leaveDestination returns to where what is open underneath lives: %s」；`useConversationRoute.test.ts`「is still shown on leaving settings for its source’s address」；`src/layout/ChatLayout.test.ts`「the new-conversation button opens the empty draft, from a settings destination too」
 
+### 桌面主导航保持右侧对话连续，按需才切整页目的页
+
+桌面上点击左侧主导航（消息 / 文件空间 / 环境）优先只切换左侧抽屉列表，不顶掉右侧玻璃窗里的当前对话；只有在列表里点选明确需要详情页的目标（例如环境条目、`.agents` 管理项、或文件空间树头的「管理」入口）以及点击「设置」时，才切换到整页目的页。
+
+桌面点击文件空间左侧树里的文件时，若当前在对话中，直接在右侧分屏预览（`FilePreviewPane`）里打开该文件；悬停或聚焦「引用」以及把文件拖进输入框时，直接以结构化附件卡片加入当前输入框，不离开当前对话。
+
+桌面进入「设置」时，左侧列表槽显示设置分区列表（`SettingsList`），右侧玻璃窗仅显示对应设置详情，不再出现三栏重复。手机端沿用原有路由导航行为。
+
 ### 主导航记住各自上次打开的位置
 
 在同一标签页内切换功能，消息回原会话或草稿，文件空间回上次目录，环境回上次选中的设备或工作区及其选项卡，设置回上次分区和下钻页。文件空间和环境记住打开的文件，回来时重新读取预览，聊天附件独立保留。关闭预览或返回上一级后，以新位置为准。

@@ -128,6 +128,20 @@
 - 代码：`src/components/chat/ModelAvatar.vue` 的 `cellKind`；`src/components/chat/agent/AgentAvatar.vue`
 - 测试：`src/components/chat/ModelAvatar.test.ts`、`src/components/chat/agent/AgentAvatar.test.ts`
 
+### 双方文件气泡统一、三类合法路径与在线 CAS 文本编辑
+
+用户发送的文件附件与 Agent 交付的文件统一支持三类合法路径：`space:/<路径>`（文件空间）、`attachment:/<节点>/<序号>`（会话附件）以及焦点机器 / 执行环境文件路径（POSIX 绝对路径、Windows 盘符路径如 `C:\work\a.txt` 归一化为 `/C:/work/a.txt`，以及相对 `work_dir` 的合法文件路径；严格拒绝 `#`、`?`、`//`、`/api/`、`/proc|/sys|/dev`、目录尾部斜杠、未知 URL scheme 与受保护的 `.agents/`）。
+
+独立成段或单换行独占一行的文件链接与图片链接均切分为独立文字气泡与独立文件卡片 / 图片气泡（严格避开围栏/缩进代码块、行内代码、表格、引用块、列表与行内嵌套样式）；混在句子中的文件链接保持行内不拆断，渲染为前置类型图标的可点击小按钮。卡片、行内按钮与右键 / 三点 / 长按菜单均支持「预览」与对应来源操作：
+
+- `space:/<路径>` 严格按路径寻址：前端经只读 `POST /api/cloud-space/resolve-paths` 批量解析元数据并按路径编码 ID（`CloudFile.id`）读取预览与下载，不跟随改名或移动后的文件；文件空间关闭或路径不存在时诚实展示 `[文件不存在]`（逻辑 `file_id` 仅用于引用回输入框）。
+- `attachment:/<节点>/<序号>` 始终经分支与附件引用读取预览和下载，保持会话不可变快照语义，未保存时支持「存入空间」。
+- 执行环境路径仅按当前分支的权威焦点环境（保留 `environment_id`，不盲目回退到 `mountedMachineIds[0]`）解析，渲染期绝不自动探测或唤醒休眠环境：环境在线时副标题展示「类型 · 大小（若已知） · 环境名」，点击前二次复核状态，支持右侧分屏预览、下载以及（文件空间开启时）预检大小并防覆盖命名转存至 `Downloads/`；环境休眠或设备离线时诚实置灰提示「所在环境已休眠」或「所在设备已离线」，未鉴权或分享视图不发起环境文件请求。
+
+在消息气泡正文划选文字时会浮出跨端「引用」胶囊，点击以 Markdown `> ` 段落插入输入框。
+
+在右侧分屏预览窗（`FilePreviewPane`）与文件空间详情检视器（`SharedFileInspector`）中，文件空间的 Markdown 与纯文本文件（排除 `.agents/` 受保护目录及超出 2 MiB 的文件）均支持在线编辑、Markdown 实时预览切换与乐观并发保存（`PUT /api/cloud-space/entries/{id}/content` 携带 `expected_token`）；大小未知的交付项不会当作 0 字节空文件打开空白编辑器覆盖原内容，保存遇 409 版本冲突时保留当前草稿并提示复制或重新加载最新内容。
+
 ### 云空间文件交给浏览器下载
 
 浏览器里的云空间侧栏和预览窗都直接用带会话身份的 `GET /api/cloud-space/files/{id}/content?download=1`，无需额外申请签名。页面无法检测签名链接交给浏览器后的传输失败。直接下载经鉴权的响应时，浏览器负责流式下载和报告传输结果，页面点击链接后不宣称文件已保存。

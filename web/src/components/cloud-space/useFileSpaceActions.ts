@@ -63,7 +63,7 @@ export function useFileSpaceActions(options: {
       } else {
         await moveEntry(key, payload.destPath)
         if (
-          options.activeFileId.value === payload.entry.id &&
+          (options.activeFileId.value === payload.entry.id || options.activeFileId.value === key) &&
           options.currentFile.value?.source === 'cloud-space'
         ) {
           const nextName = payload.destPath.split('/').pop() || payload.entry.name
@@ -124,8 +124,14 @@ export function useFileSpaceActions(options: {
         impactDrifted.value = result.drifted || result.impact.total_refs > 0
         return
       }
-      if (target.is_dir) bumpFileSpaceTree()
-      else if (options.activeFileId.value === target.id) options.closeInspector()
+      bumpFileSpaceTree()
+      if (
+        !target.is_dir &&
+        (options.activeFileId.value === target.id ||
+          options.activeFileId.value === cloudEntryKey(target))
+      ) {
+        options.closeInspector()
+      }
       closeDeleteModal()
     } catch (error) {
       impactError.value = normalizeApiError(error, '删除失败').message

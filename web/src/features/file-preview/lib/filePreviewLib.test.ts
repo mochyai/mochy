@@ -20,6 +20,27 @@ describe('file preview text handling', () => {
     expect(inferPreviewKind('icon.svg', 'image/svg+xml')).toBe('text')
     expect(inferPreviewKind('run.js', 'application/javascript')).toBe('text')
     expect(inferPreviewKind('report.docx', 'application/octet-stream')).toBe('unsupported')
+    for (const codeFile of [
+      'main.cpp',
+      'main.cc',
+      'main.cxx',
+      'header.hpp',
+      'header.hh',
+      'header.h',
+      'kernel.c',
+      'lib.rs',
+      'server.go',
+      'Main.java',
+      'App.kt',
+      'View.swift',
+      'app.rb',
+      'index.php',
+      'schema.sql',
+      'Cargo.toml',
+      'settings.ini',
+    ]) {
+      expect(inferPreviewKind(codeFile, 'application/octet-stream')).toBe('text')
+    }
   })
 })
 

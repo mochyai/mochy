@@ -168,9 +168,9 @@ func (s txStore) writeObject(w app.ObjectWrite) error {
 		}
 		return soft(query.ExpectOne(r))
 	}
-	r, err := query.Of(s.q).Exec(`UPDATE files_objects SET size = ?, hash = ?, md5 = ?, media_type = ?, state = ?, expires_at = ?, bound_epoch = ?, version = version + 1
+	r, err := query.Of(s.q).Exec(`UPDATE files_objects SET size = ?, hash = ?, md5 = ?, media_type = ?, state = ?, expires_at = ?, blob_key = ?, bound_epoch = ?, version = version + 1
 		WHERE owner = ? AND id = ? AND version = ?`,
-		d.Size, d.Hash.String(), d.MD5.String(), d.MediaType, string(o.State()), o.ExpiresAt(), nullableInt64(o.BoundEpoch()), string(o.Owner()), string(o.ID()), int64(w.Expected))
+		d.Size, d.Hash.String(), d.MD5.String(), d.MediaType, string(o.State()), o.ExpiresAt(), nullable(o.Snapshot().Key), nullableInt64(o.BoundEpoch()), string(o.Owner()), string(o.ID()), int64(w.Expected))
 	if err != nil {
 		return err
 	}
