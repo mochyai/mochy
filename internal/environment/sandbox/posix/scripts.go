@@ -66,7 +66,11 @@ out_size() {
     done
     f=$1/out; [ "$last" = 0 ] || f=$1/out.$last
     n=$(size_of "$f") && { echo $((last + n)); return 0; }
-    [ "$last" = 0 ] && { echo 0; return 0; }
+    if [ "$last" = 0 ]; then
+      has=
+      for f in "$1"/out.*; do [ -e "$f" ] && { has=1; break; }; done
+      [ -z "$has" ] && { echo 0; return 0; }
+    fi
   done
 }
 nap() { sleep "$1" 2>/dev/null || sleep 1; }
@@ -205,6 +209,12 @@ seal "$rec" "x $rc $(out_size "$rec")"
 
 // PollScript $1=rec $2=off $3=max $4=wait-ms $5=pending-limit-s reads a process
 // record, waiting up to wait-ms for output past off or the seal.
+//
+// Once `< "$f"` opens the segment on stdin, advancing and reading must stay on
+// that open file descriptor (via dd skip + head -c) rather than invoking tail:
+// some tail implementations resolve /proc/self/fd/0 and re-open by pathname,
+// which races with rotate() unlinking the segment and fails with ENOENT after
+// the header has already been emitted.
 const PollScript = Prelude + `rec=$1 off=$2 max=$3 wait=$4 limit=$5
 shim_alive() {
   read -r sp sb < "$rec/shim" 2>/dev/null || return 1
@@ -259,8 +269,17 @@ while :; do
   n=$((end - from)); [ "$n" -gt "$max" ] && n=$max
   if [ -z "$at" ] || [ "$n" -le 0 ]; then echo "$k $c $sz $ex 0 $from"; exit 0; fi
   f=$rec/out; [ "$at" -gt 0 ] && f=$rec/out.$at
-  { opened=1; echo "$k $c $sz $ex $n $from"; tail -c +$((from - at + 1)) | head -c "$n"; } 2>/dev/null < "$f"
-  [ -n "$opened" ] && exit 0
+  {
+    opened=1
+    skip=$((from - at))
+    if [ "$skip" -gt 0 ]; then
+      dd bs=1 skip="$skip" count=0 || exit 1
+    fi
+    echo "$k $c $sz $ex $n $from"
+    head -c "$n"
+  } 2>/dev/null < "$f"
+  rc=$?
+  [ -n "$opened" ] && exit "$rc"
   [ -e "$f" ] && { echo "cannot read $f" >&2; exit 1; }
 done
 `
