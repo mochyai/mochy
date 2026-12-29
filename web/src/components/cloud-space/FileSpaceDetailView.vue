@@ -213,7 +213,7 @@ const openEntry = (entry: CloudFile) => {
   }
   if (
     previewOpen.value &&
-    (activeFileId.value === entry.id || filePreview.isSamePreviewTarget(previewPayload)) &&
+    filePreview.isSamePreviewTarget(previewPayload) &&
     !filePreview.errorCode
   ) {
     return

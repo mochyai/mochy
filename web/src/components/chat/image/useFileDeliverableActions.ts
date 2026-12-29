@@ -93,8 +93,15 @@ onCloudEntryDeleted((ev) => {
     const idMatches = Boolean(
       savedId && (savedId === ev.id || (ev.fileId && savedId === ev.fileId))
     )
+    if (idMatches) {
+      keysToEvict.add(key)
+      continue
+    }
+    if (savedId && ev.fileId && savedId !== ev.fileId) {
+      continue
+    }
     const pathMatches = Boolean(normEvPath && normSavedPath && normSavedPath === normEvPath)
-    if (idMatches || pathMatches) {
+    if (pathMatches) {
       keysToEvict.add(key)
     }
   }

@@ -272,16 +272,19 @@ function createFilePreview() {
             const active = currentFile.value
             if (version !== requestVersion || !active) return
             if (meta?.size === 0) {
+              const curFid = resolveCloudFileId(active.id, active.fileId, entryFileId.value)
+              if (curFid && meta.fileId && curFid !== meta.fileId) return
               active.size = 0
               text.value = ''
               encoding.value = 'utf-8'
               loadedBytes.value = 0
               totalBytes.value = 0
               if (meta.entryToken) {
-                entryToken.value = meta.entryToken
-                active.entryToken = meta.entryToken
+                const nextTok = pickFresherSameObjectToken(entryToken.value, meta.entryToken)
+                entryToken.value = nextTok
+                active.entryToken = nextTok
               }
-              if (meta.fileId) {
+              if (meta.fileId && !curFid) {
                 entryFileId.value = meta.fileId
                 active.fileId = meta.fileId
               }
@@ -385,11 +388,14 @@ function createFilePreview() {
               await loadTextChunk()
               return
             }
+            const curFid = resolveCloudFileId(active.id, active.fileId, entryFileId.value)
+            if (curFid && meta?.fileId && curFid !== meta.fileId) return
             if (meta?.entryToken) {
-              entryToken.value = meta.entryToken
-              active.entryToken = meta.entryToken
+              const nextTok = pickFresherSameObjectToken(entryToken.value, meta.entryToken)
+              entryToken.value = nextTok
+              active.entryToken = nextTok
             }
-            if (meta?.fileId) {
+            if (meta?.fileId && !curFid) {
               entryFileId.value = meta.fileId
               active.fileId = meta.fileId
             }
@@ -511,8 +517,6 @@ function createFilePreview() {
     }
 
     const version = requestVersion
-    const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId.value)
-    const prevToken = entryToken.value || current.entryToken || ''
     const updated: PreviewFile = {
       ...current,
       path: nextPath,
@@ -528,12 +532,15 @@ function createFilePreview() {
       if (updated.id.startsWith('f_')) {
         const meta = await fetchCloudEntryMeta(updated.id)
         if (!isStillCurrent() || !meta || !currentFile.value) return
+        const latest = currentFile.value
+        const curFid = resolveCloudFileId(latest.id, latest.fileId, entryFileId.value)
         if (curFid && meta.fileId && curFid !== meta.fileId) return
+        const prevToken = entryToken.value || latest.entryToken || ''
         const nextToken =
           meta.entryToken && (!prevToken || sameEntryContentObject(prevToken, meta.entryToken))
-            ? meta.entryToken
+            ? pickFresherSameObjectToken(prevToken, meta.entryToken)
             : undefined
-        currentFile.value = applyCloudEntryMetaRefresh(currentFile.value, meta, nextToken)
+        currentFile.value = applyCloudEntryMetaRefresh(latest, meta, nextToken)
         if (nextToken) entryToken.value = nextToken
         if (!curFid && meta.fileId) entryFileId.value = meta.fileId
         return
@@ -541,13 +548,16 @@ function createFilePreview() {
       if (!resolvePathMeta) return
       const resolved = await resolvePathMeta(nextPath)
       if (!isStillCurrent() || !resolved || !currentFile.value) return
+      const latest = currentFile.value
+      const curFid = resolveCloudFileId(latest.id, latest.fileId, entryFileId.value)
       if (curFid && resolved.file_id && curFid !== resolved.file_id) return
+      const prevToken = entryToken.value || latest.entryToken || ''
       const nextToken =
         resolved.entry_token &&
         (!prevToken || sameEntryContentObject(prevToken, resolved.entry_token))
-          ? resolved.entry_token
+          ? pickFresherSameObjectToken(prevToken, resolved.entry_token)
           : undefined
-      currentFile.value = applyResolvedCloudMetaRefresh(currentFile.value, resolved, nextToken)
+      currentFile.value = applyResolvedCloudMetaRefresh(latest, resolved, nextToken)
       if (nextToken) entryToken.value = nextToken
       if (!curFid && resolved.file_id) entryFileId.value = resolved.file_id
     } catch {

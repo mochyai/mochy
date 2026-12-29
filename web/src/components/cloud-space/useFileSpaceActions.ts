@@ -156,12 +156,21 @@ export function useFileSpaceActions(options: {
         return
       }
       bumpFileSpaceTree()
-      if (
-        !target.is_dir &&
-        (options.activeFileId.value === target.id ||
-          options.activeFileId.value === cloudEntryKey(target))
-      ) {
-        options.closeInspector()
+      if (!target.is_dir) {
+        const openFile = inspectorPreview.currentFile
+        const openFid =
+          inspectorPreview.entryFileId ||
+          openFile?.fileId ||
+          (openFile?.id.startsWith('f_') ? openFile.id : '')
+        const targetFid = target.file_id || (target.id.startsWith('f_') ? target.id : '')
+        const matchesInspector =
+          openFid && targetFid
+            ? openFid === targetFid
+            : options.activeFileId.value === target.id ||
+              options.activeFileId.value === cloudEntryKey(target)
+        if (matchesInspector) {
+          options.closeInspector()
+        }
       }
       closeDeleteModal()
     } catch (error) {

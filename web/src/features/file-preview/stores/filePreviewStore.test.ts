@@ -776,13 +776,32 @@ describe('file preview store', () => {
     })
 
     // Stale async response arriving after switching to another file must be dropped.
-    let releaseStale!: (meta: { entryToken: string; version: number }) => void
+    let releaseStale!: (meta: { entryToken: string; version: number; fileId?: string }) => void
     vi.mocked(fetchCloudEntryMeta).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           releaseStale = resolve
         })
     )
+    vi.mocked(fetchPreviewRange)
+      .mockResolvedValueOnce({
+        bytes: body,
+        contentType: 'text/plain',
+        start: 0,
+        end: body.byteLength - 1,
+        total: body.byteLength,
+        entryToken: 'obj_stale:1',
+        fileId: 'f_stale_1',
+      })
+      .mockResolvedValueOnce({
+        bytes: body,
+        contentType: 'text/plain',
+        start: 0,
+        end: body.byteLength - 1,
+        total: body.byteLength,
+        entryToken: 'obj_other:1',
+        fileId: 'f_other_2',
+      })
     await store.open({
       ...textFile(body.byteLength),
       id: 'f_stale_1',
@@ -798,10 +817,11 @@ describe('file preview store', () => {
       name: 'other.txt',
       path: 'Other/other.txt',
     })
-    releaseStale({ entryToken: 'obj_folder:99', version: 99 })
+    releaseStale({ entryToken: 'obj_stale:99', version: 99, fileId: 'f_stale_1' })
     await staleSync
     expect(store.currentFile?.id).toBe('f_other_2')
-    expect(store.entryToken).toBe('obj_folder:1')
+    expect(store.entryFileId).toBe('f_other_2')
+    expect(store.entryToken).toBe('obj_other:1')
   })
 
   it('prevents move sync from bypassing version conflict, hijacking recreated same-path files, or dropping in-flight initial loads', async () => {
@@ -916,6 +936,84 @@ describe('file preview store', () => {
     expect(store.loadedBytes).toBe(body.byteLength)
     expect(store.currentFile?.path).toBe('Archive/moved-loading.txt')
     expect(store.entryToken).toBe('obj_inflight:2')
+
+    // 4. Empty file moved during metadata probe keeps the fresher moved token (obj_empty:2) instead of downgrading to obj_empty:1.
+    store.close()
+    let resolveEmptyMeta!: (meta: { size: number; entryToken: string; fileId: string }) => void
+    vi.mocked(fetchCloudEntryMeta).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveEmptyMeta = resolve
+        })
+    )
+    const emptyOpen = store.open({
+      ...textFile(0),
+      id: 'f_empty_move',
+      fileId: 'f_empty_move',
+      name: 'empty.txt',
+      path: 'Docs/empty.txt',
+    })
+    store.syncMovedCloudEntry(
+      { id: 'entry-empty', file_id: 'f_empty_move', path: 'Docs/empty.txt' },
+      {
+        id: 'entry-empty-2',
+        file_id: 'f_empty_move',
+        entry_token: 'obj_empty:2',
+        version: 2,
+        name: 'empty-moved.txt',
+        path: 'Archive/empty-moved.txt',
+      }
+    )
+    resolveEmptyMeta({ size: 0, entryToken: 'obj_empty:1', fileId: 'f_empty_move' })
+    await emptyOpen
+    expect(store.entryToken).toBe('obj_empty:2')
+    expect(store.currentFile?.path).toBe('Archive/empty-moved.txt')
+
+    // 5. Folder move initiated before initial chunk finishes re-checks entryToken after await so concurrent edits (obj_B:3) cannot overwrite obj_A:1.
+    store.close()
+    let resolveChunk2!: (chunk: {
+      bytes: Uint8Array<ArrayBuffer>
+      contentType: string
+      start: number
+      end: number
+      total: number
+      entryToken: string
+      fileId: string
+    }) => void
+    let resolveFolderMeta!: (meta: { entryToken: string; fileId: string; version: number }) => void
+    vi.mocked(fetchPreviewRange).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveChunk2 = resolve
+        })
+    )
+    vi.mocked(fetchCloudEntryMeta).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFolderMeta = resolve
+        })
+    )
+    const openRace = store.open({
+      ...textFile(body.byteLength),
+      id: 'f_race_folder',
+      fileId: 'f_race_folder',
+      name: 'race.txt',
+      path: 'OldDir/race.txt',
+    })
+    const folderRace = store.syncMovedCloudFolder('OldDir', 'NewDir')
+    resolveChunk2({
+      bytes: body,
+      contentType: 'text/plain',
+      start: 0,
+      end: body.byteLength - 1,
+      total: body.byteLength,
+      entryToken: 'obj_A:1',
+      fileId: 'f_race_folder',
+    })
+    await openRace
+    resolveFolderMeta({ entryToken: 'obj_B:3', fileId: 'f_race_folder', version: 3 })
+    await folderRace
+    expect(store.entryToken).toBe('obj_A:1')
   })
 
   it('protects unsaved edits on re-click, file switch, and conflict via guardUnsaved and requestOpen', async () => {
