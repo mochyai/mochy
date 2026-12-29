@@ -116,7 +116,7 @@ describe('FilePreviewPane', () => {
     wrapper.unmount()
   })
 
-  it('guards closing with unsaved edits via alertdialog and honors cancel and confirm', async () => {
+  it('renders the unsaved-edit alertdialog and honors cancel and confirm actions', async () => {
     const store = setFile('text')
     store.text = 'original text'
     store.entryToken = 'tok-1'
@@ -127,9 +127,11 @@ describe('FilePreviewPane', () => {
     store.draftText = 'modified unsaved draft'
 
     const wrapper = mount(FilePreviewPane)
+    const guardedClose = vi.fn()
+    store.guardUnsaved(guardedClose)
+    await wrapper.vm.$nextTick()
 
-    await wrapper.get('button[aria-label="关闭预览"]').trigger('click')
-    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(guardedClose).not.toHaveBeenCalled()
     const dialog = wrapper.get('[data-testid="preview-discard-dialog"]')
     expect(dialog.text()).toContain('放弃未保存的修改？')
     expect(dialog.text()).toContain('当前文件有未保存的编辑内容，切换或关闭后将丢失。')
@@ -139,13 +141,14 @@ describe('FilePreviewPane', () => {
     expect(wrapper.find('[data-testid="preview-discard-dialog"]').exists()).toBe(false)
     expect(store.isEditing).toBe(true)
     expect(store.draftText).toBe('modified unsaved draft')
-    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(guardedClose).not.toHaveBeenCalled()
 
-    await wrapper.get('button[aria-label="关闭预览"]').trigger('click')
+    store.guardUnsaved(guardedClose)
+    await wrapper.vm.$nextTick()
     await wrapper.get('[data-testid="preview-discard-confirm"]').trigger('click')
     expect(wrapper.find('[data-testid="preview-discard-dialog"]').exists()).toBe(false)
     expect(store.isEditing).toBe(false)
-    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(guardedClose).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

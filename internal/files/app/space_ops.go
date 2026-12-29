@@ -453,63 +453,57 @@ func (s *Space) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst do
 // attachments stored under legacy keys copy bytes once into a new UseEntry.
 func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key string, dst domain.Path,
 	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
-	a := userOf(owner)
+	return s.copyAttachment(ctx, owner, key, dst, false, check)
+}
+
+// CopyAttachmentUnique saves an authorized live attachment key into dst's
+// directory under dst's filename without overwriting any existing entry: for
+// ObjectKey-backed objects it binds a fresh FileID at the first unoccupied
+// path under LockOwnerNamespace; for legacy keys it copies bytes once via
+// PutStreamUnique.
+func (s *Space) CopyAttachmentUnique(ctx context.Context, owner kernel.OwnerID, key string, dst domain.Path,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+	return s.copyAttachment(ctx, owner, key, dst, true, check)
+}
+
+func (s *Space) copyAttachment(ctx context.Context, owner kernel.OwnerID, key string, dst domain.Path, unique bool,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
 	if dst.IsRoot() {
 		return domain.EntryView{}, domain.ErrInvalidPath
 	}
-	if err := s.cfg.grants.CanWrite(a, owner, dst); err != nil {
-		return domain.EntryView{}, err
-	}
-	if !domain.OwnsKey(owner, key) {
-		return domain.EntryView{}, domain.ErrForbiddenKey
-	}
-	ctx, obj, found, err := s.prepareCopyAttachment(ctx, owner, key, dst)
-	if err != nil {
-		return domain.EntryView{}, err
-	}
-	if found && obj.Key() == domain.ObjectKey(owner, obj.ID()) {
-		return s.bindSharedObject(ctx, owner, obj, dst, check)
-	}
-	data, mt, err := s.readLegacyAttachmentBytes(ctx, key, obj, found)
-	if err != nil {
-		return domain.EntryView{}, err
-	}
-	return s.Put(ctx, owner, dst, data, mt, check)
-}
-
-// CopyAttachmentUnique saves an authorized live attachment key into dir under
-// filename without overwriting any existing entry: for ObjectKey-backed objects
-// it binds a fresh FileID at the first unoccupied path under LockOwnerNamespace;
-// for legacy keys it copies bytes once via PutStreamUnique.
-func (s *Space) CopyAttachmentUnique(ctx context.Context, owner kernel.OwnerID, key string, dir domain.Path, filename string,
-	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
-	candName, err := domain.SpaceFilenameInDir(dir, filename, "")
-	if err != nil {
-		return domain.EntryView{}, err
-	}
-	candPath, err := joinDirFilename(dir, candName)
-	if err != nil {
-		return domain.EntryView{}, err
+	target := dst
+	if unique {
+		candName, err := domain.SpaceFilenameInDir(dst.Dir(), dst.Base(), "")
+		if err != nil {
+			return domain.EntryView{}, err
+		}
+		target, err = joinDirFilename(dst.Dir(), candName)
+		if err != nil {
+			return domain.EntryView{}, err
+		}
 	}
 	a := userOf(owner)
-	if err := s.cfg.grants.CanWrite(a, owner, candPath); err != nil {
+	if err := s.cfg.grants.CanWrite(a, owner, target); err != nil {
 		return domain.EntryView{}, err
 	}
 	if !domain.OwnsKey(owner, key) {
 		return domain.EntryView{}, domain.ErrForbiddenKey
 	}
-	ctx, obj, found, err := s.prepareCopyAttachment(ctx, owner, key, candPath)
+	ctx, obj, found, err := s.prepareCopyAttachment(ctx, owner, key, target)
 	if err != nil {
 		return domain.EntryView{}, err
 	}
 	if found && obj.Key() == domain.ObjectKey(owner, obj.ID()) {
-		return s.bindSharedObjectUnique(ctx, owner, obj, dir, filename, s.cfg.matchingGates(candPath), check)
+		return s.bindSharedObject(ctx, owner, obj, dst, target, unique, check)
 	}
 	data, mt, err := s.readLegacyAttachmentBytes(ctx, key, obj, found)
 	if err != nil {
 		return domain.EntryView{}, err
 	}
-	return s.PutStreamUnique(ctx, owner, dir, filename, bytes.NewReader(data), mt, check)
+	if unique {
+		return s.PutStreamUnique(ctx, owner, dst.Dir(), dst.Base(), bytes.NewReader(data), mt, check)
+	}
+	return s.Put(ctx, owner, dst, data, mt, check)
 }
 
 func (s *Space) prepareCopyAttachment(ctx context.Context, owner kernel.OwnerID, key string, target domain.Path) (context.Context, domain.Object, bool, error) {
@@ -579,11 +573,12 @@ func (s *Space) readLegacyAttachmentBytes(ctx context.Context, key string, obj d
 	return data, mt, nil
 }
 
-func (s *Space) bindSharedObjectUnique(ctx context.Context, owner kernel.OwnerID, obj domain.Object, dir domain.Path, filename string,
-	gates []NamespaceGate, check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj domain.Object, dst, gateTarget domain.Path, unique bool,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
 	a := userOf(owner)
 	now := s.clock.Now()
 	d := obj.Declared()
+	gates := s.cfg.matchingGates(gateTarget)
 	var out domain.EntryView
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		if check != nil {
@@ -607,75 +602,21 @@ func (s *Space) bindSharedObjectUnique(ctx context.Context, owner kernel.OwnerID
 		if !curObj.Live() {
 			return domain.ErrObjectDeleted
 		}
-		targetPath, err := pickUniquePath(st, owner, dir, filename, 1)
-		if err != nil {
-			return err
-		}
-		if err := s.cfg.grants.CanWrite(a, owner, targetPath); err != nil {
-			return err
-		}
-		ev := domain.EntryView{
-			Owner:     owner,
-			Path:      targetPath,
-			FileID:    domain.NewFileID(),
-			ObjectID:  obj.ID(),
-			Version:   1,
-			Token:     domain.FormatEntryToken(obj.ID(), 1),
-			Size:      d.Size,
-			Hash:      d.Hash,
-			MD5:       d.MD5,
-			MediaType: d.MediaType,
-			CreatedAt: now,
-			Modified:  now,
-		}
-		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: targetPath, Entry: ev}}}); err != nil {
-			return err
-		}
-		if err := s.cfg.afterMutateGates(ctx, tx, owner, gates); err != nil {
-			return err
-		}
-		tx.OnCommit(func() {
-			out = ev
-		})
-		return nil
-	})
-	return out, err
-}
-
-func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj domain.Object, dst domain.Path,
-	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
-	now := s.clock.Now()
-	d := obj.Declared()
-	gates := s.cfg.matchingGates(dst)
-	var out domain.EntryView
-	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		if check != nil {
-			if err := check(ctx, tx); err != nil {
-				return err
-			}
-		}
-		if len(gates) > 0 {
-			if _, err := s.cfg.checkAndLockGates(ctx, tx, owner, true, nil, gates); err != nil {
-				return err
-			}
-		}
-		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(owner); err != nil {
-			return err
-		}
-		curObj, _, err := st.Object(owner, obj.ID())
-		if err != nil {
-			return err
-		}
-		if !curObj.Live() {
-			return domain.ErrObjectDeleted
-		}
+		targetPath := dst
 		var expected domain.EntryToken
 		var candidates []domain.ObjectID
 		var nextVer int64 = 1
 		fid := domain.NewFileID()
 		createdAt := now
-		if curDst, derr := st.Entry(owner, dst); derr == nil {
+		if unique {
+			targetPath, err = pickUniquePath(st, owner, dst.Dir(), dst.Base(), 1)
+			if err != nil {
+				return err
+			}
+			if err := s.cfg.grants.CanWrite(a, owner, targetPath); err != nil {
+				return err
+			}
+		} else if curDst, derr := st.Entry(owner, dst); derr == nil {
 			expected = curDst.Token()
 			if curDst.FileID() != "" {
 				fid = curDst.FileID()
@@ -692,7 +633,7 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 		}
 		ev := domain.EntryView{
 			Owner:     owner,
-			Path:      dst,
+			Path:      targetPath,
 			FileID:    fid,
 			ObjectID:  obj.ID(),
 			Version:   nextVer,
@@ -704,11 +645,13 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 			CreatedAt: createdAt,
 			Modified:  now,
 		}
-		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: dst, Entry: ev, Expected: expected}}}); err != nil {
+		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: targetPath, Entry: ev, Expected: expected}}}); err != nil {
 			return err
 		}
-		if err := s.cfg.releaseReplacedCandidates(tx, st, owner, candidates, now); err != nil {
-			return err
+		if len(candidates) > 0 {
+			if err := s.cfg.releaseReplacedCandidates(tx, st, owner, candidates, now); err != nil {
+				return err
+			}
 		}
 		if err := s.cfg.afterMutateGates(ctx, tx, owner, gates); err != nil {
 			return err

@@ -11,10 +11,10 @@ import {
   saveCloudPreviewContent,
 } from '../api/filePreviewApi'
 import {
-  applyCloudEntryMetaRefresh,
+  applyCloudMetaRefresh,
   applyMovedCloudEntry,
-  applyResolvedCloudMetaRefresh,
   isSameCloudPreviewTarget,
+  matchesDeletedCloudEntry,
   matchesMovedCloudEntry,
   normalizeCloudPath,
   pickFresherSameObjectToken,
@@ -22,6 +22,7 @@ import {
   resolveMovedFolderFilePath,
   sameEntryContentObject,
   type CloudPathMetaResolver,
+  type DeletedCloudEntryTarget,
   type MovedCloudEntryMeta,
   type MovedCloudEntryResult,
   type MovedCloudEntryTarget,
@@ -40,6 +41,7 @@ export const MAX_BINARY_PREVIEW_BYTES = 50 * 1024 * 1024
 
 export type {
   CloudPathMetaResolver,
+  DeletedCloudEntryTarget,
   MovedCloudEntryMeta,
   MovedCloudEntryResult,
   MovedCloudEntryTarget,
@@ -482,22 +484,22 @@ function createFilePreview() {
     const current = currentFile.value
     if (!matchesMovedCloudEntry(current, oldEntry, entryFileId.value)) return
     const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId.value)
-    if (curFid && moved.file_id && curFid !== moved.file_id) return
+    if (curFid && moved.fileId && curFid !== moved.fileId) return
     invalidateCloudPreviewUrl(current.id)
     if (entryFileId.value && entryFileId.value !== current.id) {
       invalidateCloudPreviewUrl(entryFileId.value)
     }
     const prevToken = entryToken.value || current.entryToken || ''
     const nextToken =
-      moved.entry_token && (!prevToken || sameEntryContentObject(prevToken, moved.entry_token))
-        ? moved.entry_token
+      moved.entryToken && (!prevToken || sameEntryContentObject(prevToken, moved.entryToken))
+        ? pickFresherSameObjectToken(prevToken, moved.entryToken)
         : undefined
     currentFile.value = applyMovedCloudEntry(current, moved, nextToken)
     if (nextToken) {
       entryToken.value = nextToken
     }
-    if (!curFid && moved.file_id) {
-      entryFileId.value = moved.file_id
+    if (!curFid && moved.fileId) {
+      entryFileId.value = moved.fileId
     }
   }
 
@@ -529,39 +531,31 @@ function createFilePreview() {
       normalizeCloudPath(currentFile.value.path) === nextPath
 
     try {
-      if (updated.id.startsWith('f_')) {
-        const meta = await fetchCloudEntryMeta(updated.id)
-        if (!isStillCurrent() || !meta || !currentFile.value) return
-        const latest = currentFile.value
-        const curFid = resolveCloudFileId(latest.id, latest.fileId, entryFileId.value)
-        if (curFid && meta.fileId && curFid !== meta.fileId) return
-        const prevToken = entryToken.value || latest.entryToken || ''
-        const nextToken =
-          meta.entryToken && (!prevToken || sameEntryContentObject(prevToken, meta.entryToken))
-            ? pickFresherSameObjectToken(prevToken, meta.entryToken)
-            : undefined
-        currentFile.value = applyCloudEntryMetaRefresh(latest, meta, nextToken)
-        if (nextToken) entryToken.value = nextToken
-        if (!curFid && meta.fileId) entryFileId.value = meta.fileId
-        return
-      }
-      if (!resolvePathMeta) return
-      const resolved = await resolvePathMeta(nextPath)
-      if (!isStillCurrent() || !resolved || !currentFile.value) return
+      const meta = updated.id.startsWith('f_')
+        ? await fetchCloudEntryMeta(updated.id)
+        : resolvePathMeta
+          ? await resolvePathMeta(nextPath)
+          : null
+      if (!isStillCurrent() || !meta || !currentFile.value) return
       const latest = currentFile.value
       const curFid = resolveCloudFileId(latest.id, latest.fileId, entryFileId.value)
-      if (curFid && resolved.file_id && curFid !== resolved.file_id) return
+      if (curFid && meta.fileId && curFid !== meta.fileId) return
       const prevToken = entryToken.value || latest.entryToken || ''
       const nextToken =
-        resolved.entry_token &&
-        (!prevToken || sameEntryContentObject(prevToken, resolved.entry_token))
-          ? pickFresherSameObjectToken(prevToken, resolved.entry_token)
+        meta.entryToken && (!prevToken || sameEntryContentObject(prevToken, meta.entryToken))
+          ? pickFresherSameObjectToken(prevToken, meta.entryToken)
           : undefined
-      currentFile.value = applyResolvedCloudMetaRefresh(latest, resolved, nextToken)
+      currentFile.value = applyCloudMetaRefresh(latest, meta, nextToken)
       if (nextToken) entryToken.value = nextToken
-      if (!curFid && resolved.file_id) entryFileId.value = resolved.file_id
+      if (!curFid && meta.fileId) entryFileId.value = meta.fileId
     } catch {
       // Keep the moved path and active edit state intact; user can reload or retry save later.
+    }
+  }
+
+  const syncDeletedCloudEntry = (target: DeletedCloudEntryTarget) => {
+    if (matchesDeletedCloudEntry(currentFile.value, target, entryFileId.value)) {
+      close()
     }
   }
 
@@ -641,6 +635,7 @@ function createFilePreview() {
     requestOpen,
     syncMovedCloudEntry,
     syncMovedCloudFolder,
+    syncDeletedCloudEntry,
     open,
     close,
     reload,

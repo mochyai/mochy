@@ -2,6 +2,7 @@ import type { AguiEvent, NativeAgentSelection, WireAgentSelection } from '@/shar
 import type {
   InboxDelivery,
   InboxDeliveryRequest,
+  InboxEntryAttachment,
   InboxSnapshotResponse,
   NativeMessagePart,
   NativeMessageRow,
@@ -18,7 +19,7 @@ import type {
   SessionMessageInputPart,
   SessionMessagesResponse,
 } from '@/features/chat/wire'
-import { interleaveInboxParts } from '@/features/chat/mappers/inboxEntry'
+import { attachmentToInputPart, interleaveInboxParts } from '@/features/chat/mappers/inboxEntry'
 import {
   chatApiClient,
   getRuntimeApiUrl,
@@ -193,18 +194,10 @@ interface NativeInboxImage {
   size?: number
 }
 
-interface NativeInboxFile {
-  key?: string
-  file_id?: string
-  name?: string
-  mime_type?: string
-  size?: number
-}
-
 interface NativeInboxMessage {
   text: string
   images?: NativeInboxImage[]
-  files?: NativeInboxFile[]
+  files?: InboxEntryAttachment[]
   part_order?: Array<'image' | 'file'>
 }
 
@@ -272,22 +265,10 @@ const buildInboxSessionMessage = (message?: NativeInboxMessage): SessionMessage 
       },
     }
   })
-  const fileParts: SessionMessageInputPart[] = []
-  for (const f of files) {
-    if (!f.key && !f.file_id) continue
-    fileParts.push({
-      type: 'file_url',
-      file: {
-        ...(f.name ? { name: f.name } : {}),
-        ...(f.mime_type ? { mime_type: f.mime_type } : {}),
-        ...(typeof f.size === 'number' && Number.isFinite(f.size) ? { size: f.size } : {}),
-        extra: {
-          ...(f.key ? { s3_key: f.key } : {}),
-          ...(f.file_id ? { file_id: f.file_id } : {}),
-        },
-      },
-    })
-  }
+  const fileParts = files.flatMap((file) => {
+    const part = attachmentToInputPart(file)
+    return part ? [part] : []
+  })
   const ordered = interleaveInboxParts(imageParts, fileParts, message?.part_order)
   if (ordered.length === 0) {
     return { role: 'user', content: text }

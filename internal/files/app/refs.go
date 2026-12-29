@@ -206,34 +206,46 @@ func (r *RefService) BindConversationUploadsInTx(ctx context.Context, tx store.T
 		fid := it.FileID
 		var boundPath domain.Path
 		if fid != "" {
-			existing, err := s.EntryByFileID(req.Owner, fid)
-			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			_, revoked, err := s.CheckRefState(req.Owner, "", fid)
+			if err != nil {
 				return nil, err
 			}
-			entryFound := err == nil
-			if it.Key != "" || it.ObjectID != "" {
-				valid := entryFound && existing.Object() == o.ID()
-				if !valid {
-					hasRef, herr := s.HasActiveRefForFileObject(req.Owner, fid, o.ID())
-					if herr != nil {
-						return nil, herr
-					}
-					valid = hasRef
+			if revoked {
+				fid = ""
+				boundPath = domain.Path{}
+			} else {
+				existing, err := s.EntryByFileID(req.Owner, fid)
+				if err != nil && !errors.Is(err, domain.ErrNotFound) {
+					return nil, err
 				}
-				if !valid {
-					fid = ""
-					boundPath = domain.Path{}
+				entryFound := err == nil
+				if it.Key != "" || it.ObjectID != "" {
+					valid := entryFound && existing.Object() == o.ID()
+					if !valid {
+						hasRef, herr := s.HasActiveRefForFileObject(req.Owner, fid, o.ID())
+						if herr != nil {
+							return nil, herr
+						}
+						valid = hasRef
+					}
+					if !valid && entryFound && o.Use() == domain.UseEntry && o.Target() == existing.Path() && o.AttachmentShared(o.Key()) && !o.ExpiresAt().IsZero() && now.Before(o.ExpiresAt()) {
+						valid = true
+					}
+					if !valid {
+						fid = ""
+						boundPath = domain.Path{}
+					} else if entryFound {
+						boundPath = existing.Path()
+					}
 				} else if entryFound {
 					boundPath = existing.Path()
 				}
-			} else if entryFound {
-				boundPath = existing.Path()
 			}
 		}
 		// Only bind a new Uploads/<session>/ space entry when Cloud Space is
-		// enabled, the part does not already carry a file_id, and the object
-		// uses the unified ObjectKey physical layout.
-		if !req.DisableCloudSpace && !it.Internal && fid == "" && o.Key() == domain.ObjectKey(req.Owner, o.ID()) {
+		// enabled, the part was not explicitly file_id-referenced, and the
+		// object uses the unified ObjectKey physical layout.
+		if !req.DisableCloudSpace && !it.Internal && it.FileID == "" && o.Key() == domain.ObjectKey(req.Owner, o.ID()) {
 			dir, err := ensureFolder()
 			if err != nil {
 				return nil, err

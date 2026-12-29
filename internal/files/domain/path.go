@@ -71,6 +71,14 @@ func (p Path) IsRoot() bool { return p.s == "" }
 // Base returns the last segment.
 func (p Path) Base() string { return p.s[strings.LastIndexByte(p.s, '/')+1:] }
 
+// Dir returns the parent directory path, or the root Path when p is a top-level segment.
+func (p Path) Dir() Path {
+	if idx := strings.LastIndexByte(p.s, '/'); idx >= 0 {
+		return Path{s: p.s[:idx]}
+	}
+	return Path{}
+}
+
 // Within reports whether p is dir or lies below it. Every path lies within
 // the root.
 func (p Path) Within(dir Path) bool {

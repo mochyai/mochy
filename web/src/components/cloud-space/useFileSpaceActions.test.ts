@@ -84,7 +84,6 @@ const createHarness = (opts?: {
 }) => {
   const activeFileId = ref<string | null>(opts?.activeFileId ?? null)
   const menuEntryId = ref<string | null>(opts?.menuEntryId ?? 'menu-entry')
-  const closeInspector = vi.fn()
   const inspectorPreview = useInspectorPreviewStore()
   const chatPreview = useFilePreviewStore()
   if (opts?.inspectorFile !== undefined) inspectorPreview.currentFile = opts.inspectorFile
@@ -92,12 +91,10 @@ const createHarness = (opts?: {
   const actions = useFileSpaceActions({
     activeFileId,
     menuEntryId,
-    closeInspector,
   })
   return {
     activeFileId,
     menuEntryId,
-    closeInspector,
     inspectorPreview,
     chatPreview,
     actions,
@@ -344,7 +341,11 @@ describe('useFileSpaceActions', () => {
   it('confirms deletion across success, active-preview close, conflict drift, and error branches', async () => {
     const file = makeFile({ id: 'entry-1', file_id: 'file-1' })
     const folder = makeFolder({ id: 'dir-1' })
-    const { actions, activeFileId, closeInspector } = createHarness({ activeFileId: 'file-1' })
+    const { actions, inspectorPreview, chatPreview } = createHarness({
+      activeFileId: 'file-1',
+      inspectorFile: makePreviewFile({ id: 'file-1', fileId: 'file-1' }),
+      chatFile: makePreviewFile({ id: 'entry-1', fileId: 'file-1' }),
+    })
 
     // 1. Conflict with drifted=true updates impact and flags drift without closing modal
     const conflictImpact = makeImpact({ total_refs: 0, impact_token: 'tok-conflict' })
@@ -365,7 +366,8 @@ describe('useFileSpaceActions', () => {
     expect(actions.deleteImpact.value).toEqual(conflictImpact)
     expect(actions.impactDrifted.value).toBe(true)
     expect(actions.deleteTarget.value).toEqual(file)
-    expect(closeInspector).not.toHaveBeenCalled()
+    expect(inspectorPreview.currentFile).not.toBeNull()
+    expect(chatPreview.currentFile).not.toBeNull()
     expect(fileSpaceTreeRevision.value).toBe(0)
 
     // 2. Conflict with drifted=false and total_refs>0 also flags impactDrifted
@@ -378,7 +380,7 @@ describe('useFileSpaceActions', () => {
     await actions.confirmDelete(file)
     expect(actions.impactDrifted.value).toBe(true)
 
-    // 3. Subsequent confirm passes force: true and closes active inspector on success
+    // 3. Subsequent confirm passes force: true and closes matching previews across both stores
     spaceApi.deleteWithImpact.mockResolvedValueOnce({ ok: true })
     await actions.confirmDelete(file)
     expect(spaceApi.deleteWithImpact).toHaveBeenCalledWith('file-1', false, {
@@ -388,12 +390,22 @@ describe('useFileSpaceActions', () => {
       fileId: 'file-1',
     })
     expect(fileSpaceTreeRevision.value).toBe(1)
-    expect(closeInspector).toHaveBeenCalledTimes(1)
+    expect(inspectorPreview.currentFile).toBeNull()
+    expect(chatPreview.currentFile).toBeNull()
     expect(actions.deleteTarget.value).toBeNull()
     expect(actions.deleting.value).toBe(false)
 
-    // 4. Deleting a folder does not close inspector even if activeFileId happens to match id
-    activeFileId.value = 'dir-1'
+    // 4. Deleting a folder closes descendant previews in both stores while leaving unrelated files open
+    inspectorPreview.currentFile = makePreviewFile({
+      id: 'f_nested',
+      fileId: 'f_nested',
+      path: 'Documents/Drafts/child.md',
+    })
+    chatPreview.currentFile = makePreviewFile({
+      id: 'f_outside',
+      fileId: 'f_outside',
+      path: 'Documents/keep.md',
+    })
     actions.deleteTarget.value = folder
     spaceApi.deleteWithImpact.mockResolvedValueOnce({ ok: true })
     await actions.confirmDelete(folder)
@@ -402,14 +414,19 @@ describe('useFileSpaceActions', () => {
       impactToken: undefined,
       path: 'Documents/Drafts',
     })
-    expect(closeInspector).toHaveBeenCalledTimes(1)
+    expect(inspectorPreview.currentFile).toBeNull()
+    expect(chatPreview.currentFile?.id).toBe('f_outside')
     expect(fileSpaceTreeRevision.value).toBe(2)
 
-    // 5. Deleting a file matched by entry.id closes inspector
-    activeFileId.value = 'entry-1'
+    // 5. Deleting a recreated file with a different file_id at the same path does not close the open draft
+    inspectorPreview.currentFile = makePreviewFile({
+      id: 'entry-1',
+      fileId: 'f_original',
+      path: 'Documents/notes.md',
+    })
     spaceApi.deleteWithImpact.mockResolvedValueOnce({ ok: true })
     await actions.confirmDelete(file)
-    expect(closeInspector).toHaveBeenCalledTimes(2)
+    expect(inspectorPreview.currentFile?.fileId).toBe('f_original')
 
     // 6. Error branch sets impactError and fallback message
     spaceApi.deleteWithImpact.mockRejectedValueOnce(new Error('权限不足'))

@@ -22,7 +22,6 @@ import {
   normalizePreviewKind,
   probeEnvFileSize,
   useFilePreviewStore,
-  type PreviewFile,
 } from '@/features/file-preview'
 import { bumpFileSpaceTree } from '@/components/cloud-space/fileSpaceState'
 import { injectMenuTargetRegistry, type MenuTargetHandler } from '../messageMenu/menuTargetActions'
@@ -318,19 +317,6 @@ export function useFileDeliverableActions(options: {
   const canOpen = (item: ImageAttachment, key: string): boolean =>
     canPreview(item, key) || canDownload(item, key)
 
-  function requestPreview(file: PreviewFile) {
-    if (
-      filePreview.currentFile &&
-      filePreview.isSamePreviewTarget(file) &&
-      !filePreview.errorCode
-    ) {
-      return
-    }
-    filePreview.guardUnsaved(() => {
-      void filePreview.open(file)
-    })
-  }
-
   function preview(item: ImageAttachment, key: string) {
     if (!canPreview(item, key)) return
     errorByKey.delete(key)
@@ -346,7 +332,7 @@ export function useFileDeliverableActions(options: {
         quoteHost?.notify?.(live.reason, 'error')
         return
       }
-      requestPreview({
+      filePreview.requestOpen({
         source: 'container',
         id: `${live.envId}:${live.absPath}`,
         containerId: live.envId,
@@ -361,7 +347,7 @@ export function useFileDeliverableActions(options: {
     }
 
     if (source === 'attachment' && item.ref && branchId.value) {
-      requestPreview({
+      filePreview.requestOpen({
         source: 'attachment',
         id: item.ref,
         branchId: branchId.value,
@@ -378,7 +364,7 @@ export function useFileDeliverableActions(options: {
 
     const readId = spaceReadIdOf(item)
     if (readId && capabilities.cloudSpace) {
-      requestPreview({
+      filePreview.requestOpen({
         source: 'cloud-space',
         id: readId,
         name,

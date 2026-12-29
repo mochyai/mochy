@@ -238,5 +238,38 @@ func TestKeyAccessFailClosedStagingAndObjectKeys(t *testing.T) {
 		if len(bound) != 1 || bound[0].ObjectID != queuedV1.ObjectID {
 			t.Fatalf("bound queuedV1 = %+v, want object %s", bound, queuedV1.ObjectID)
 		}
+
+		// 9. UseAttachment-backed File Space entry (e.g. saved to Downloads/ via
+		// CopyAttachment, zero active refs) queued via ShareFileIDs and
+		// overwritten in File Space must stay live during DraftOrphanTTL.
+		attDraft, err := k.UploadDraft(f.ctx, app.UploadRequest{
+			Actor: user, Kind: app.UploadFile, Filename: "saved-att.txt", MediaType: "text/plain", Data: []byte("att-v1"),
+		}, "saved-att-1")
+		if err != nil {
+			t.Fatalf("UploadDraft: %v", err)
+		}
+		dlPath, _ := domain.ParsePath("Downloads/saved-att.txt")
+		dlV1, err := sp.CopyAttachment(f.ctx, user.Owner, attDraft.Key, dlPath, nil)
+		if err != nil {
+			t.Fatalf("CopyAttachment: %v", err)
+		}
+		// Advance clock past initial draft expiry so ShareFileIDs must refresh DraftOrphanTTL.
+		f.clock.advance(app.DraftOrphanTTL + time.Minute)
+		if err := shareInTx(app.FileShareTarget{FileID: dlV1.FileID, ObjectID: dlV1.ObjectID}); err != nil {
+			t.Fatalf("ShareFileIDs(dlV1): %v", err)
+		}
+		dlV2 := f.mustWrite(user, "Downloads/saved-att.txt", "att-v2", dlV1.Token)
+		if dlV2.ObjectID == dlV1.ObjectID {
+			t.Fatalf("expected new object on overwrite: v1=%+v v2=%+v", dlV1, dlV2)
+		}
+		if obj, _, ok := f.object(user.Owner, dlV1.ObjectID); !ok || !obj.Live() {
+			t.Fatalf("shared UseAttachment object after overwrite = %+v (ok=%v), want Live", obj.Snapshot(), ok)
+		}
+		if _, ok := f.reclaim(dlV1.ObjectID, app.StageDraft); !ok {
+			t.Fatal("expected StageDraft reclaim scheduled for overwritten UseAttachment-backed entry")
+		}
+		if got, err := ka.Do(f.ctx, user.Owner, attDraft.Key); err != nil || got.ID != dlV1.ObjectID {
+			t.Fatalf("KeyAccess after overwrite of shared UseAttachment = %+v, %v; want %s", got, err, dlV1.ObjectID)
+		}
 	})
 }

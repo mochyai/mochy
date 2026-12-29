@@ -237,16 +237,7 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	var ev filesdomain.EntryView
 	if conflict == "rename" {
-		var dirStr string
-		if idx := strings.LastIndexByte(dst.String(), '/'); idx >= 0 {
-			dirStr = dst.String()[:idx]
-		}
-		dir, derr := filesdomain.ParseDir(dirStr)
-		if derr != nil {
-			h.writeError(w, r, fmt.Errorf("%w: invalid dest_path", errBadRequest))
-			return
-		}
-		ev, err = h.space.CopyAttachmentUnique(ctx, o, auth.Key, dir, dst.Base(), nil)
+		ev, err = h.space.CopyAttachmentUnique(ctx, o, auth.Key, dst, nil)
 	} else {
 		ev, err = h.space.CopyAttachment(ctx, o, auth.Key, dst, nil)
 	}

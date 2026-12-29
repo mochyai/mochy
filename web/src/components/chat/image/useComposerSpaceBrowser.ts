@@ -168,7 +168,6 @@ export function useComposerSpaceBrowser(options: {
   const selectableEntries = computed(() => visibleEntries.value.filter((entry) => !entry.is_dir))
 
   let isRefreshing = false
-  let pageEpoch = 0
 
   const runLoad = async (targetPath: string, targetQuery: string, forceSpinner: boolean) => {
     const seq = ++requestSeq
@@ -201,7 +200,6 @@ export function useComposerSpaceBrowser(options: {
           total: nextTotal,
         })
       }
-      pageEpoch += 1
       const changed =
         committedPath.value !== targetPath ||
         committedQuery.value !== targetQuery ||
@@ -236,7 +234,6 @@ export function useComposerSpaceBrowser(options: {
     const offset = rawLoadedCount.value
     const seq = requestSeq
     const epoch = cacheEpoch
-    const loadEpoch = pageEpoch
     isLoadingMore.value = true
     try {
       const res = await fetchCloudFiles(
@@ -248,7 +245,6 @@ export function useComposerSpaceBrowser(options: {
       if (
         seq !== requestSeq ||
         epoch !== cacheEpoch ||
-        loadEpoch !== pageEpoch ||
         rawLoadedCount.value !== offset ||
         committedPath.value !== targetPath ||
         committedQuery.value !== targetQuery
@@ -305,7 +301,6 @@ export function useComposerSpaceBrowser(options: {
   const loadDirectory = (targetPath: string, targetQuery: string, forceSpinner = false) => {
     const cached = !targetQuery && !forceSpinner ? dirCache.get(targetPath) : undefined
     if (cached) {
-      pageEpoch += 1
       entries.value = cached.entries
       committedPath.value = targetPath
       committedQuery.value = ''

@@ -89,7 +89,7 @@ function setupActions(
   const pinia = options.pinia ?? createPinia()
   setActivePinia(pinia)
   const previewStore = useFilePreviewStore()
-  const openSpy = vi.spyOn(previewStore, 'open').mockImplementation(mocks.openPreview)
+  const openSpy = vi.spyOn(previewStore, 'requestOpen').mockImplementation(mocks.openPreview)
   const containerStore = useContainerInspectorStore()
   const loadContainersSpy = vi.spyOn(containerStore, 'loadContainers').mockResolvedValue(undefined)
   const quoteSpaceFile = vi.fn()
@@ -759,7 +759,7 @@ describe('useFileDeliverableActions', () => {
     setActivePinia(pinia)
     useCapabilitiesStore().cloudSpace = true
     const previewStore = useFilePreviewStore()
-    const openSpy = vi.spyOn(previewStore, 'open').mockImplementation(mocks.openPreview)
+    const openSpy = vi.spyOn(previewStore, 'requestOpen').mockImplementation(mocks.openPreview)
     const notify = vi.fn()
 
     const message: Ref<Message> = ref({
@@ -1330,6 +1330,7 @@ describe('useFileDeliverableActions', () => {
     expect(actions.canQuote(envFile, key2)).toBe(true)
 
     // Previewing another deliverable while an edit has unsaved changes prompts discard confirmation.
+    openSpy.mockRestore()
     previewStore.currentFile = {
       source: 'cloud-space',
       id: 'f_editing',
@@ -1344,26 +1345,25 @@ describe('useFileDeliverableActions', () => {
     previewStore.text = 'saved'
     previewStore.isEditing = true
     previewStore.draftText = 'unsaved draft'
-    openSpy.mockClear()
 
     actions.preview(
       {
         kind: 'file',
-        mimeType: 'text/plain',
+        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         data: '',
-        name: 'other.txt',
+        name: 'other.docx',
         fileId: 'f_other',
-        spacePath: 'Documents/other.txt',
+        spacePath: 'Documents/other.docx',
       },
       'space:f_other'
     )
     expect(previewStore.discardConfirmOpen).toBe(true)
-    expect(openSpy).not.toHaveBeenCalled()
+    expect(previewStore.currentFile?.id).toBe('f_editing')
 
     previewStore.confirmDiscard()
-    expect(openSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ source: 'cloud-space', id: 'f_other', name: 'other.txt' })
-    )
+    expect(previewStore.discardConfirmOpen).toBe(false)
+    expect(previewStore.isEditing).toBe(false)
+    expect(previewStore.currentFile?.id).toBe('f_other')
     wrapper.unmount()
   })
 })

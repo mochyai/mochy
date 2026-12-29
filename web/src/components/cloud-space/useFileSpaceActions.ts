@@ -1,4 +1,4 @@
-import { isReadonly, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { normalizeApiError } from '@/shared/api/errors'
 import {
   cloudEntryKey,
@@ -7,18 +7,30 @@ import {
   type CloudFile,
   type DeleteImpact,
 } from '@/features/cloud-space'
-import { useFilePreviewStore, useInspectorPreviewStore } from '@/features/file-preview'
+import {
+  useFilePreviewStore,
+  useInspectorPreviewStore,
+  type MovedCloudEntryMeta,
+} from '@/features/file-preview'
 import { bumpFileSpaceTree } from './fileSpaceState'
 
-const resolveMovedPathMeta = async (path: string) => {
+const resolveMovedPathMeta = async (path: string): Promise<MovedCloudEntryMeta | null> => {
   const files = await resolveCloudSpacePaths([path])
-  return files[path] ?? files[`/${path}`] ?? null
+  const match = files[path] ?? files[`/${path}`]
+  if (!match) return null
+  return {
+    id: match.id,
+    ...(match.file_id ? { fileId: match.file_id } : {}),
+    ...(match.entry_token ? { entryToken: match.entry_token } : {}),
+    ...(match.version !== undefined ? { version: match.version } : {}),
+    name: match.name,
+    path: match.path,
+  }
 }
 
 export function useFileSpaceActions(options: {
-  activeFileId: Ref<string | null>
+  activeFileId?: Ref<string | null>
   menuEntryId: Ref<string | null>
-  closeInspector: () => void
 }) {
   const { moveEntry, moveFolder, getDeleteImpact, deleteWithImpact, createFolder, download } =
     useCloudSpace()
@@ -81,23 +93,23 @@ export function useFileSpaceActions(options: {
         const movedTarget = {
           id: moved?.id || payload.entry.id,
           ...(moved?.file_id
-            ? { file_id: moved.file_id }
+            ? { fileId: moved.file_id }
             : payload.entry.file_id
-              ? { file_id: payload.entry.file_id }
+              ? { fileId: payload.entry.file_id }
               : {}),
-          ...(moved?.entry_token ? { entry_token: moved.entry_token } : {}),
+          ...(moved?.entry_token ? { entryToken: moved.entry_token } : {}),
           ...(moved?.version !== undefined ? { version: moved.version } : {}),
           name: moved?.name || fallbackName,
           path: moved?.path || payload.destPath,
         }
         for (const previewStore of [inspectorPreview, chatPreview]) {
           previewStore.syncMovedCloudEntry(
-            { id: payload.entry.id, file_id: payload.entry.file_id, path: payload.entry.path },
+            { id: payload.entry.id, fileId: payload.entry.file_id, path: payload.entry.path },
             movedTarget
           )
         }
         if (
-          !isReadonly(options.activeFileId) &&
+          options.activeFileId &&
           (options.activeFileId.value === payload.entry.id || options.activeFileId.value === key)
         ) {
           options.activeFileId.value = movedTarget.id
@@ -156,21 +168,13 @@ export function useFileSpaceActions(options: {
         return
       }
       bumpFileSpaceTree()
-      if (!target.is_dir) {
-        const openFile = inspectorPreview.currentFile
-        const openFid =
-          inspectorPreview.entryFileId ||
-          openFile?.fileId ||
-          (openFile?.id.startsWith('f_') ? openFile.id : '')
-        const targetFid = target.file_id || (target.id.startsWith('f_') ? target.id : '')
-        const matchesInspector =
-          openFid && targetFid
-            ? openFid === targetFid
-            : options.activeFileId.value === target.id ||
-              options.activeFileId.value === cloudEntryKey(target)
-        if (matchesInspector) {
-          options.closeInspector()
-        }
+      for (const previewStore of [inspectorPreview, chatPreview]) {
+        previewStore.syncDeletedCloudEntry({
+          id: target.id,
+          ...(target.file_id ? { fileId: target.file_id } : {}),
+          path: target.path,
+          isDir: target.is_dir,
+        })
       }
       closeDeleteModal()
     } catch (error) {

@@ -261,7 +261,7 @@ describe('message menu: opening', () => {
     expect(document.getSelection()!.isCollapsed).toBe(true)
     expect(menuActions(w)).toEqual(['preview', 'quote', 'download', 'retry', 'share'])
 
-    const openSpy = vi.spyOn(useFilePreviewStore(), 'open').mockResolvedValue(undefined)
+    const openSpy = vi.spyOn(useFilePreviewStore(), 'requestOpen').mockImplementation(() => {})
     await item(w, 'preview').trigger('click')
     await flushPromises()
     expect(openSpy).toHaveBeenCalledWith(

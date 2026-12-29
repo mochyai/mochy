@@ -343,8 +343,8 @@ func TestBindConversationUploadsVerifiesFileIDAuthenticity(t *testing.T) {
 			})
 			return err
 		}))
-		if len(spoofOut) != 1 || spoofOut[0].FileID == victim.FileID || spoofOut[0].FileID == "" {
-			t.Fatalf("spoof bind = %+v, want fresh file_id != %s", spoofOut, victim.FileID)
+		if len(spoofOut) != 1 || spoofOut[0].FileID != "" {
+			t.Fatalf("spoof bind = %+v, want cleared file_id (no duplicate Uploads entry)", spoofOut)
 		}
 		victimRefs, err := sp.ListEntryReferences(f.ctx, user.Owner, victim.Path)
 		if err != nil {
@@ -404,6 +404,49 @@ func TestBindConversationUploadsVerifiesFileIDAuthenticity(t *testing.T) {
 		}))
 		if len(histOut) != 1 || histOut[0].FileID != v1.FileID || histOut[0].Path != v2.Path {
 			t.Fatalf("historical snapshot bind = %+v, want file_id=%s path=%s", histOut, v1.FileID, v2.Path)
+		}
+
+		// 3. First-time queued File Space entry edited while queued keeps f_1
+		// and does not spawn a duplicate Uploads/<session>/ entry.
+		q1 := f.mustWrite(user, "docs/first-queued.txt", "q-v1", "")
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			return k.ShareFileIDs(ctx, tx, user.Owner, []app.FileShareTarget{{FileID: q1.FileID, ObjectID: q1.ObjectID}})
+		}))
+		q2 := f.mustWrite(user, "docs/first-queued.txt", "q-v2", q1.Token)
+		if q2.FileID != q1.FileID || q2.ObjectID == q1.ObjectID {
+			t.Fatalf("expected queued edit to swap object only: q1=%+v q2=%+v", q1, q2)
+		}
+		var firstQueuedOut []app.BoundUpload
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			firstQueuedOut, err = refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-first-queued",
+				BranchID: "b-first-queued",
+				Items: []app.UploadBindItem{{
+					ObjectID:  q1.ObjectID,
+					Key:       domain.ObjectKey(user.Owner, q1.ObjectID),
+					FileID:    q1.FileID,
+					Name:      "first-queued.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-first-queued",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		if len(firstQueuedOut) != 1 || firstQueuedOut[0].FileID != q1.FileID || firstQueuedOut[0].ObjectID != q1.ObjectID || firstQueuedOut[0].Path != q2.Path {
+			t.Fatalf("first-time queued bind = %+v, want file_id=%s object=%s path=%s", firstQueuedOut, q1.FileID, q1.ObjectID, q2.Path)
+		}
+		uploadsDir, _ := domain.ParseDir("Uploads")
+		var listedUploads []domain.EntryView
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			listedUploads, err = sp.EntriesBelowLockedInTx(ctx, tx, user.Owner, uploadsDir)
+			return err
+		}))
+		if len(listedUploads) != 0 {
+			t.Fatalf("expected zero duplicate Uploads/ entries for file_id-referenced turns, got %+v", listedUploads)
 		}
 	})
 }

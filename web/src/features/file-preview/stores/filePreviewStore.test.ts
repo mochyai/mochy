@@ -633,11 +633,11 @@ describe('file preview store', () => {
     store.draftText = 'unsaved edits'
 
     store.syncMovedCloudEntry(
-      { id: 'entry-old', file_id: 'f_100', path: 'Documents/notes.md' },
+      { id: 'entry-old', fileId: 'f_100', path: 'Documents/notes.md' },
       {
         id: 'entry-new',
-        file_id: 'f_100',
-        entry_token: 'obj_100:2',
+        fileId: 'f_100',
+        entryToken: 'obj_100:2',
         version: 2,
         name: 'renamed.md',
         path: 'Archive/renamed.md',
@@ -679,11 +679,11 @@ describe('file preview store', () => {
     store.draftText = 'path-addressed draft'
 
     store.syncMovedCloudEntry(
-      { id: 'b64_old', file_id: 'f_200', path: 'Docs/old.txt' },
+      { id: 'b64_old', fileId: 'f_200', path: 'Docs/old.txt' },
       {
         id: 'b64_new',
-        file_id: 'f_200',
-        entry_token: 'obj_200:3',
+        fileId: 'f_200',
+        entryToken: 'obj_200:3',
         version: 3,
         name: 'new.txt',
         path: 'Archive/new.txt',
@@ -760,8 +760,8 @@ describe('file preview store', () => {
     })
     const resolvePath = vi.fn().mockResolvedValueOnce({
       id: 'b64_moved_inside',
-      file_id: 'f_resolved_2',
-      entry_token: 'obj_inside:5',
+      fileId: 'f_resolved_2',
+      entryToken: 'obj_inside:5',
       version: 5,
       name: 'inside.txt',
       path: 'Projects/Docs/inside.txt',
@@ -848,11 +848,11 @@ describe('file preview store', () => {
 
     // 1. Concurrent edit changed object ID (obj_orig -> obj_other) before move: keep obj_orig:1 so save hits 409.
     store.syncMovedCloudEntry(
-      { id: 'entry-1', file_id: 'f_orig', path: 'Docs/doc.txt' },
+      { id: 'entry-1', fileId: 'f_orig', path: 'Docs/doc.txt' },
       {
         id: 'entry-2',
-        file_id: 'f_orig',
-        entry_token: 'obj_other:3',
+        fileId: 'f_orig',
+        entryToken: 'obj_other:3',
         version: 3,
         name: 'doc-renamed.txt',
         path: 'Docs/doc-renamed.txt',
@@ -862,7 +862,7 @@ describe('file preview store', () => {
     expect(store.entryToken).toBe('obj_orig:1')
     expect(store.currentFile?.entryToken).toBe('obj_orig:1')
 
-    // 2. Different file_id at the same path must not match isSamePreviewTarget or syncMovedCloudEntry.
+    // 2. Different fileId at the same path must not match isSamePreviewTarget or syncMovedCloudEntry.
     expect(
       store.isSamePreviewTarget({
         ...textFile(body.byteLength),
@@ -873,11 +873,11 @@ describe('file preview store', () => {
       })
     ).toBe(false)
     store.syncMovedCloudEntry(
-      { id: 'entry-new', file_id: 'f_recreated', path: 'Docs/doc-renamed.txt' },
+      { id: 'entry-new', fileId: 'f_recreated', path: 'Docs/doc-renamed.txt' },
       {
         id: 'entry-new-2',
-        file_id: 'f_recreated',
-        entry_token: 'obj_recreated:2',
+        fileId: 'f_recreated',
+        entryToken: 'obj_recreated:2',
         version: 2,
         name: 'hijacked.txt',
         path: 'Docs/hijacked.txt',
@@ -886,6 +886,21 @@ describe('file preview store', () => {
     expect(store.currentFile?.path).toBe('Docs/doc-renamed.txt')
     expect(store.entryFileId).toBe('f_orig')
     expect(store.entryToken).toBe('obj_orig:1')
+
+    // 2b. syncDeletedCloudEntry ignores different fileId at same path, closes matching file and descendant folders.
+    store.syncDeletedCloudEntry({
+      id: 'entry-new',
+      fileId: 'f_recreated',
+      path: 'Docs/doc-renamed.txt',
+      isDir: false,
+    })
+    expect(store.currentFile?.fileId).toBe('f_orig')
+    store.syncDeletedCloudEntry({
+      id: 'dir-docs',
+      path: 'Docs',
+      isDir: true,
+    })
+    expect(store.currentFile).toBeNull()
 
     // 3. Moving a file while initial chunk fetch is in flight still populates text instead of leaving it blank.
     store.close()
@@ -912,11 +927,11 @@ describe('file preview store', () => {
       path: 'Docs/loading.txt',
     })
     store.syncMovedCloudEntry(
-      { id: 'entry-load', file_id: 'f_inflight', path: 'Docs/loading.txt' },
+      { id: 'entry-load', fileId: 'f_inflight', path: 'Docs/loading.txt' },
       {
         id: 'entry-load-2',
-        file_id: 'f_inflight',
-        entry_token: 'obj_inflight:2',
+        fileId: 'f_inflight',
+        entryToken: 'obj_inflight:2',
         version: 2,
         name: 'moved-loading.txt',
         path: 'Archive/moved-loading.txt',
@@ -954,11 +969,11 @@ describe('file preview store', () => {
       path: 'Docs/empty.txt',
     })
     store.syncMovedCloudEntry(
-      { id: 'entry-empty', file_id: 'f_empty_move', path: 'Docs/empty.txt' },
+      { id: 'entry-empty', fileId: 'f_empty_move', path: 'Docs/empty.txt' },
       {
         id: 'entry-empty-2',
-        file_id: 'f_empty_move',
-        entry_token: 'obj_empty:2',
+        fileId: 'f_empty_move',
+        entryToken: 'obj_empty:2',
         version: 2,
         name: 'empty-moved.txt',
         path: 'Archive/empty-moved.txt',

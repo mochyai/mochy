@@ -1,15 +1,15 @@
-import type { CloudEntryMeta, PreviewFile } from '../types'
+import type { PreviewFile } from '../types'
 
 export interface MovedCloudEntryTarget {
   id: string
-  file_id?: string
+  fileId?: string
   path: string
 }
 
 export interface MovedCloudEntryResult {
   id: string
-  file_id?: string
-  entry_token?: string
+  fileId?: string
+  entryToken?: string
   version?: number
   name: string
   path: string
@@ -17,11 +17,18 @@ export interface MovedCloudEntryResult {
 
 export interface MovedCloudEntryMeta {
   id?: string
-  file_id?: string
-  entry_token?: string
+  fileId?: string
+  entryToken?: string
   version?: number
   name?: string
   path?: string
+}
+
+export interface DeletedCloudEntryTarget {
+  id: string
+  fileId?: string
+  path: string
+  isDir?: boolean
 }
 
 export type CloudPathMetaResolver = (
@@ -84,7 +91,7 @@ export const matchesMovedCloudEntry = (
 ): current is PreviewFile => {
   if (!current || current.source !== 'cloud-space') return false
   const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId)
-  const oldFid = resolveCloudFileId(oldEntry.id, oldEntry.file_id)
+  const oldFid = resolveCloudFileId(oldEntry.id, oldEntry.fileId)
   if (curFid && oldFid) return curFid === oldFid
   if (current.id === oldEntry.id) return true
   const curPath = normalizeCloudPath(current.path)
@@ -92,16 +99,30 @@ export const matchesMovedCloudEntry = (
   return Boolean(oldPath) && curPath === oldPath
 }
 
+export const matchesDeletedCloudEntry = (
+  current: PreviewFile | null,
+  target: DeletedCloudEntryTarget,
+  entryFileId: string
+): current is PreviewFile => {
+  if (!current || current.source !== 'cloud-space') return false
+  if (target.isDir) {
+    const normDir = normalizeCloudPath(target.path)
+    const normCur = normalizeCloudPath(current.path)
+    return Boolean(normDir) && (normCur === normDir || normCur.startsWith(`${normDir}/`))
+  }
+  return matchesMovedCloudEntry(current, target, entryFileId)
+}
+
 export const applyMovedCloudEntry = (
   current: PreviewFile,
   moved: MovedCloudEntryResult,
   nextEntryToken?: string
 ): PreviewFile => {
-  const nextId = current.id.startsWith('f_') ? moved.file_id || current.id : moved.id
+  const nextId = current.id.startsWith('f_') ? moved.fileId || current.id : moved.id
   return {
     ...current,
     id: nextId,
-    ...(moved.file_id ? { fileId: moved.file_id } : {}),
+    ...(moved.fileId ? { fileId: moved.fileId } : {}),
     name: moved.name,
     path: moved.path,
     ...(nextEntryToken ? { entryToken: nextEntryToken } : {}),
@@ -122,32 +143,19 @@ export const resolveMovedFolderFilePath = (
   return normNew ? `${normNew}${suffix}` : suffix.replace(/^\/+/, '')
 }
 
-export const applyCloudEntryMetaRefresh = (
+export const applyCloudMetaRefresh = (
   current: PreviewFile,
-  meta: CloudEntryMeta,
-  nextEntryToken?: string
-): PreviewFile => ({
-  ...current,
-  ...(meta.fileId ? { fileId: meta.fileId } : {}),
-  ...(nextEntryToken ? { entryToken: nextEntryToken } : {}),
-  ...(meta.version !== undefined ? { version: meta.version } : {}),
-})
-
-export const applyResolvedCloudMetaRefresh = (
-  current: PreviewFile,
-  resolved: MovedCloudEntryMeta,
+  meta: MovedCloudEntryMeta,
   nextEntryToken?: string
 ): PreviewFile => {
-  const nextId = current.id.startsWith('f_')
-    ? resolved.file_id || current.id
-    : resolved.id || current.id
+  const nextId = current.id.startsWith('f_') ? meta.fileId || current.id : meta.id || current.id
   return {
     ...current,
     id: nextId,
-    ...(resolved.file_id ? { fileId: resolved.file_id } : {}),
-    ...(resolved.name ? { name: resolved.name } : {}),
-    ...(resolved.path ? { path: resolved.path } : {}),
+    ...(meta.fileId ? { fileId: meta.fileId } : {}),
+    ...(meta.name ? { name: meta.name } : {}),
+    ...(meta.path ? { path: meta.path } : {}),
     ...(nextEntryToken ? { entryToken: nextEntryToken } : {}),
-    ...(resolved.version !== undefined ? { version: resolved.version } : {}),
+    ...(meta.version !== undefined ? { version: meta.version } : {}),
   }
 }

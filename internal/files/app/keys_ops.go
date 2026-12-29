@@ -291,7 +291,7 @@ func (k *Keys) ShareFileIDs(ctx context.Context, tx store.Tx, owner kernel.Owner
 		if o.ID() != t.ObjectID {
 			return errShareTargetChanged{fileID: t.FileID}
 		}
-		if seenObj[o.ID()] || o.Use() != domain.UseEntry {
+		if seenObj[o.ID()] || (o.Use() != domain.UseEntry && o.Use() != domain.UseAttachment) {
 			continue
 		}
 		if o.AttachmentShared(o.Key()) && !o.ExpiresAt().Before(now.Add(DraftOrphanTTL/2)) {

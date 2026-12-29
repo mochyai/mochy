@@ -78,7 +78,7 @@ const quotedFilePart = (file: string, quotedRef: string | undefined) => {
   }
 }
 
-const attachmentToInputPart = (
+export const attachmentToInputPart = (
   attachment: InboxEntryAttachment
 ): SessionMessageInputPart | undefined => {
   if (!attachment.key && !attachment.file_id) return undefined

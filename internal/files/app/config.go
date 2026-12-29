@@ -187,7 +187,7 @@ func (c Config) releaseCandidatesWithMode(tx store.Tx, s Store, owner kernel.Own
 		if !o.Live() {
 			continue
 		}
-		if preserveSharedDraft && o.Use() == domain.UseEntry && o.AttachmentShared(o.Key()) && !o.ExpiresAt().IsZero() && now.Before(o.ExpiresAt()) {
+		if preserveSharedDraft && o.AttachmentShared(o.Key()) && !o.ExpiresAt().IsZero() && now.Before(o.ExpiresAt()) {
 			ch.Reclaim = append(ch.Reclaim, ReclaimAt{
 				Owner: owner,
 				ID:    id,

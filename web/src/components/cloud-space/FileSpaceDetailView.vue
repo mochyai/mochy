@@ -107,11 +107,6 @@ const handleCloseInspector = () => {
   clearReferences()
 }
 
-const forceCloseInspector = () => {
-  filePreview.close()
-  handleCloseInspector()
-}
-
 const {
   newFolderOpen,
   creatingFolder,
@@ -136,7 +131,6 @@ const {
 } = useFileSpaceActions({
   activeFileId,
   menuEntryId,
-  closeInspector: forceCloseInspector,
 })
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -303,11 +297,7 @@ let unmounting = false
 
 const applySelection = (saved: typeof selection.value) => {
   if (!saved || saved.directory !== normalizedPath.value) return
-  if (
-    previewOpen.value &&
-    (activeFileId.value === saved.entryId || filePreview.isSamePreviewTarget(saved.file)) &&
-    !filePreview.errorCode
-  ) {
+  if (previewOpen.value && filePreview.isSamePreviewTarget(saved.file) && !filePreview.errorCode) {
     return
   }
   if (filePreview.hasUnsavedChanges) {
