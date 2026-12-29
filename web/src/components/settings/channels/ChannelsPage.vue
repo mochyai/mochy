@@ -189,6 +189,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useDeploymentUI } from '@/extensions/ui'
 import { ChevronRight, GripVertical, Plus, RotateCcw, Search } from '@/shared/icons'
 import MotionList from '@/shared/ui/MotionList.vue'
 import {
@@ -219,6 +220,7 @@ import {
 } from '@/features/settings/channels/channelRules'
 
 const nav = useSettingsNav()
+const ui = useDeploymentUI()
 const providerStore = useProviderStore()
 const { providers } = storeToRefs(providerStore)
 const machineStore = useMachineStore()
@@ -256,7 +258,21 @@ const status = (
 ): { text: string; lamp?: string; warn?: boolean; balance?: RowBalance } => {
   if (e.official) {
     const b = officialBalance(e.official)
-    const balance = b ? rowBalance(b) : undefined
+    let balance = b ? rowBalance(b) : undefined
+    if (balance && e.official.balance !== null) {
+      const custom = ui.value?.formatChannelBalance?.({
+        id: e.official.id,
+        balance: e.official.balance,
+        currency: e.official.currency,
+      })
+      if (custom) {
+        balance = {
+          text: custom,
+          low: balance.low,
+          label: balance.low ? `余额不足 ${custom}` : `余额 ${custom}`,
+        }
+      }
+    }
     return balance?.low
       ? { text: '渠道余额已用尽 · 将被跳过', warn: true, balance }
       : { text: `${e.official.models.length} 个模型`, balance }
