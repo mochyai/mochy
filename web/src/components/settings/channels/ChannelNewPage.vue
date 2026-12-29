@@ -49,13 +49,15 @@
         </div>
         <button type="button" class="ms-btn ms-btn-quiet shrink-0" @click="nav.up()">换一个</button>
       </div>
-      <p v-else class="ms-lead">填写渠道地址与 Key；下一步将读取其模型列表，供选择要使用的模型。</p>
+      <p v-else class="ms-lead">填写渠道地址与 Key，系统会自动识别支持的接口格式与模型列表。</p>
       <ChannelForm
         v-model="draft"
         :has-key="false"
         :preset="preset"
         :suggest="!preset"
         @switch-preset="switchPreset"
+        @base-blur="onBaseBlur"
+        @formats-change="onFormatsChange"
       >
         <template #key>
           <!-- What checking the key found, and what checking it put in step 2. -->
@@ -187,9 +189,12 @@ import {
   draftOf,
   draftProblem,
   hostName,
+  inferKeyFormat,
+  isLoopbackUrl,
   keptEndpoints,
   keptRoutingPolicy,
   named,
+  normalizeCustomBaseUrl,
   preferredMachine,
   presetChannelName,
   probeLine,
@@ -288,6 +293,56 @@ onUnmounted(() => {
   if (!handingOff) handedKey = ''
 })
 
+// --- Local format inference for custom channels (stops once the user picks formats) ---
+const formatsTouched = ref(false)
+const onFormatsChange = () => {
+  formatsTouched.value = true
+}
+const defaultCustomFormat = () => store.requestFormats[0] ?? 'openai'
+let normalizedBaseTo = ''
+const normalizeDraftBase = () => {
+  if (preset.value || formatsTouched.value) return
+  const norm = normalizeCustomBaseUrl(draft.value.baseUrl)
+  if (norm.baseUrl !== draft.value.baseUrl) {
+    normalizedBaseTo = norm.baseUrl
+    draft.value.baseUrl = norm.baseUrl
+  }
+  if (norm.formats?.length) {
+    draft.value.formats = [...norm.formats]
+    draft.value.endpoints = {}
+  }
+}
+const onBaseBlur = () => {
+  normalizeDraftBase()
+}
+// Changing a custom channel's Base URL clears previously auto-detected formats/endpoints
+// so a new key is never sent to an old host's sub-base URL.
+watch(
+  () => draft.value.baseUrl,
+  (next) => {
+    if (next === normalizedBaseTo) {
+      normalizedBaseTo = ''
+      return
+    }
+    normalizedBaseTo = ''
+    if (preset.value || formatsTouched.value) return
+    draft.value.endpoints = {}
+    const inferred = inferKeyFormat(draft.value.apiKey)
+    draft.value.formats = [inferred ?? defaultCustomFormat()]
+  }
+)
+watch(
+  () => draft.value.apiKey,
+  (k) => {
+    if (preset.value || formatsTouched.value) return
+    const fmt = inferKeyFormat(k)
+    if (fmt && !draft.value.formats.includes(fmt)) {
+      draft.value.formats = [fmt]
+      draft.value.endpoints = {}
+    }
+  }
+)
+
 // --- Reading the channel through the server: its key, its models, its balance ---
 const probe = useRemoteModels()
 const target = computed<ProbeTarget>(() => ({
@@ -306,6 +361,7 @@ const machineOffline = computed(() => {
   return !m || modelRequestState(m) !== 'ready'
 })
 const listsNone = computed(() => preset.value?.modelList === 'none')
+const allowKeylessCustom = computed(() => !preset.value && isLoopbackUrl(draft.value.baseUrl))
 // A known channel is read once its key is in; any other once its address is.
 const canRead = computed(
   () =>
@@ -313,26 +369,42 @@ const canRead = computed(
     !machineOffline.value &&
     (!preset.value || !!draft.value.apiKey)
 )
+// Step-1 auto-probing runs for presets once a key is typed, and for custom channels once
+// a key is typed or the URL points at a local loopback service.
+const canAutoRead = computed(
+  () => canRead.value && (!!preset.value || !!draft.value.apiKey.trim() || allowKeylessCustom.value)
+)
 const readSig = ref('')
 const readNow = () => {
   pause.cancel()
+  normalizeDraftBase()
   if (!canRead.value) return
   readSig.value = signature.value
   void probe.fetchModels(target.value)
 }
 const pause = debounce(readNow, 600)
-// A known channel's key is checked as it is typed, 600ms after the last change; a read
-// for an older value is dropped. Any other channel is read on its models step.
+// Auto-probe 600ms after the last change on step 1; step 2 reads immediately on entry.
+// Applying auto-detected formats updates readSig in sync to avoid a duplicate probe loop.
 watch([signature, canRead], () => {
+  if (canRead.value && readSig.value && signature.value === readSig.value) return
   probe.clear()
   readSig.value = ''
   pause.cancel()
   if (!canRead.value) return
   if (preset.value) pause()
   else if (step.value === 1) readNow()
+  else if (canAutoRead.value) pause()
 })
 watch(step, (s) => {
   if (s === 1 && !preset.value && readSig.value !== signature.value) readNow()
+})
+watch(probe.result, (res) => {
+  if (preset.value || formatsTouched.value || !res?.detectedFormats?.length) return
+  draft.value.formats = [...res.detectedFormats]
+  draft.value.endpoints = Object.fromEntries(
+    Object.entries(res.detectedEndpoints ?? {}).map(([f, ep]) => [f, ep && { ...ep }])
+  )
+  readSig.value = signature.value
 })
 // A key brought along, or the page reopened with one, is checked at once.
 if (preset.value && draft.value.apiKey) readNow()
@@ -340,7 +412,10 @@ onScopeDispose(() => pause.cancel())
 
 // The list step's read: still waiting for the key's pause counts as reading.
 const listState = computed(() => {
-  const waiting = canRead.value && readSig.value !== signature.value && !!preset.value
+  const waiting =
+    canRead.value &&
+    readSig.value !== signature.value &&
+    (!!preset.value || (step.value === 0 && canAutoRead.value))
   let error = probe.error.value
   if (machineOffline.value) error = '你的电脑不在线，连上后会自动读取'
   else if (preset.value && !draft.value.apiKey) error = '填写 API Key 后可读取此渠道的模型'
@@ -374,11 +449,12 @@ watch(probe.remoteModels, (models) => {
 
 // --- What step 1 says of the check, and of step 2 ---
 const line = computed(() => {
-  if (!preset.value) return null
+  if (!preset.value && !hostName(draft.value.baseUrl)) return null
   return probeLine({
     preset: preset.value,
     host: urlHost(draft.value.baseUrl),
-    hasKey: !!draft.value.apiKey,
+    hasKey: !!draft.value.apiKey.trim(),
+    allowKeyless: allowKeylessCustom.value,
     executionMode: draft.value.executionMode,
     machineOffline: machineOffline.value,
     canUseMachine: machineStore.machines.length > 0,
@@ -407,8 +483,8 @@ const customBalanceLine = computed(() => {
 
 // Said once the list is read; not for a rejected key, which the check line already says.
 const summary = computed(() => {
-  if (!preset.value || !draft.value.apiKey || listState.value.loading || keyRejected.value)
-    return null
+  const ready = preset.value ? !!draft.value.apiKey : canAutoRead.value
+  if (!ready || listState.value.loading || keyRejected.value) return null
   const picked = bindings.value
   if (picked.length) {
     const names = picked.map((b) => (b.modelId ? catalog.modelName(b.modelId) : bindingKey(b)))

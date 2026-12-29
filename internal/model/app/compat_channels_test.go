@@ -247,7 +247,7 @@ func TestRoutingPolicySettingsAndChannels(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UpdateRoutingPolicy: %v", err)
 		}
-		if updated.StickyTTL != 30*time.Minute || !updated.SlowTTFTAuto || updated.SlowTTFT != 20*time.Second || updated.FirstFrameTimeout != 120*time.Second {
+		if updated.StickyTTL != 30*time.Minute || !updated.SlowTTFTAuto || updated.SlowTTFT != 60*time.Second || updated.FirstFrameTimeout != 300*time.Second {
 			t.Fatalf("updated policy = %+v", updated)
 		}
 		if other, err := e.settings.RoutingPolicy(ctx, newOwner()); err != nil || other != domain.DefaultRoutingPolicy() {

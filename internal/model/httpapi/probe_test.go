@@ -120,6 +120,10 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 				UsedTotal: &used,
 				Adapter:   "newapi_token",
 			},
+			DetectedFormats: []domain.Format{domain.FormatOpenAI, domain.FormatOpenAIResponses, domain.FormatAnthropic},
+			DetectedEndpoints: domain.Endpoints{
+				domain.FormatAnthropic: {Mode: domain.EndpointBase, URL: "https://relay.example.com"},
+			},
 		},
 		balance: &domain.ChannelBalance{
 			Kind:      domain.BalanceTotalUsed,
@@ -174,6 +178,10 @@ func TestBalanceAdapterAndUsedTotalHTTP(t *testing.T) {
 		pr.Balance.UsedTotal == nil || *pr.Balance.UsedTotal != 12.5 ||
 		pr.Balance.BalanceAdapter != "newapi_token" {
 		t.Fatalf("draft probe result = %+v", pr)
+	}
+	if len(pr.DetectedFormats) != 3 || pr.DetectedFormats[1] != domain.FormatOpenAIResponses ||
+		pr.DetectedEndpoints[domain.FormatAnthropic] != (endpointSpecJSON{Mode: domain.EndpointBase, URL: "https://relay.example.com"}) {
+		t.Fatalf("draft probe detected formats/endpoints = %+v %+v", pr.DetectedFormats, pr.DetectedEndpoints)
 	}
 
 	// Saved channel probe persists detected adapter when empty.

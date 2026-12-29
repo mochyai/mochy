@@ -39,7 +39,8 @@ func NewReader(s egress.Sender, clock kernel.Clock) *Reader {
 	return &Reader{sender: s, clock: clock}
 }
 
-// Probe reads c's model list, the key check and the balance at once.
+// Probe reads c's model list, the key check, the balance and (for custom
+// drafts) supported request protocols.
 func (r *Reader) Probe(ctx context.Context, c app.ProbeChannel) domain.ProbeResult {
 	var (
 		wg              sync.WaitGroup
@@ -49,10 +50,12 @@ func (r *Reader) Probe(ctx context.Context, c app.ProbeChannel) domain.ProbeResu
 		hasList, hasBal bool
 		keyed           = c.Key.Reveal() != ""
 		hasChk          = keyed && c.HasPreset && c.Preset.Check != ""
+		initKind        = listKind(c)
+		initBase        = listBase(c, initKind)
 	)
-	if kind := listKind(c); kind != domain.ListNone {
+	if initKind != domain.ListNone {
 		hasList = true
-		wg.Go(func() { models, list = r.models(ctx, c, kind) })
+		wg.Go(func() { models, list = r.models(ctx, c, initKind) })
 	}
 	if hasChk {
 		base := c.Channel.BaseURL()
@@ -66,26 +69,81 @@ func (r *Reader) Probe(ctx context.Context, c app.ProbeChannel) domain.ProbeResu
 	}
 	wg.Wait()
 
-	out := domain.ProbeResult{Auth: domain.AuthUnknown, Models: []domain.ChannelModel{}, Balance: balance}
-	var all []domain.ProbeOutcome
-	if hasList {
-		all = append(all, list.ProbeOutcome)
-		out.ModelsError = list.Err
-		if models != nil {
-			out.Models = models
+	buildOut := func() domain.ProbeResult {
+		out := domain.ProbeResult{Auth: domain.AuthUnknown, Models: []domain.ChannelModel{}, Balance: balance}
+		var all []domain.ProbeOutcome
+		if hasList {
+			all = append(all, list.ProbeOutcome)
+			out.ModelsError = list.Err
+			if models != nil {
+				out.Models = models
+			}
+		}
+		if hasChk {
+			all = append(all, chk.ProbeOutcome)
+		}
+		if hasBal {
+			all = append(all, bal.ProbeOutcome)
+		}
+		out.Auth, out.Error = domain.JudgeProbe(all)
+		return out
+	}
+
+	out := buildOut()
+	probeBal := keyed && !c.HasPreset && mayProbeRelayBalance(out.Auth, hasList, list)
+	probeFmt := c.DetectFormats && mayProbeRelayFormats(out.Auth, hasList, list)
+	if probeBal || probeFmt {
+		var (
+			postWG            sync.WaitGroup
+			detectedFormats   []domain.Format
+			detectedEndpoints domain.Endpoints
+		)
+		if probeBal {
+			postWG.Go(func() {
+				out.Balance, out.BalanceAdapter = r.probeRelayBalance(ctx, c, list.header, out.Auth == domain.AuthOK)
+			})
+		}
+		if probeFmt {
+			postWG.Go(func() {
+				detectedFormats, detectedEndpoints = r.probeRelayFormats(ctx, c)
+			})
+		}
+		postWG.Wait()
+
+		// If initial model-list read did not succeed and protocol detection found a
+		// different native list kind or sub-base URL, fetch that native list once
+		// inside this Probe call instead of making the client issue a second probe.
+		if len(detectedFormats) > 0 && (!hasList || !list.OK) {
+			if updated, ok := channelWithDetected(c, detectedFormats, detectedEndpoints); ok {
+				nextKind := listKind(updated)
+				nextBase := listBase(updated, nextKind)
+				if nextKind != domain.ListNone && (nextKind != initKind || nextBase != initBase) {
+					hasList = true
+					models, list = r.models(ctx, updated, nextKind)
+					balOut, adapterOut := out.Balance, out.BalanceAdapter
+					out = buildOut()
+					out.Balance, out.BalanceAdapter = balOut, adapterOut
+				}
+			}
+		}
+		if out.Auth != domain.AuthInvalid && len(detectedFormats) > 0 {
+			out.DetectedFormats = detectedFormats
+			out.DetectedEndpoints = detectedEndpoints
 		}
 	}
-	if hasChk {
-		all = append(all, chk.ProbeOutcome)
-	}
-	if hasBal {
-		all = append(all, bal.ProbeOutcome)
-	}
-	out.Auth, out.Error = domain.JudgeProbe(all)
-	if keyed && !c.HasPreset && mayProbeRelayBalance(out.Auth, hasList, list) {
-		out.Balance, out.BalanceAdapter = r.probeRelayBalance(ctx, c, list.header, out.Auth == domain.AuthOK)
-	}
 	return out
+}
+
+// listBase is the resolved base URL that r.models uses for kind.
+func listBase(c app.ProbeChannel, kind string) string {
+	switch kind {
+	case domain.ListAnthropic:
+		return baseFor(c.Channel, domain.FormatAnthropic)
+	case domain.ListGemini:
+		return baseFor(c.Channel, domain.FormatGoogle)
+	default:
+		return baseFor(c.Channel, openAIFormats...)
+	}
 }
 
 // listJudgesKey reports whether c's model list tells whether its key

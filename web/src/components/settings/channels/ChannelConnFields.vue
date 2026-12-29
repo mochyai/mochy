@@ -61,6 +61,7 @@
     :base-url="draft.baseUrl"
     :sample-model="sampleModel"
     @close="pickingFormats = false"
+    @user-change="$emit('formatsChange')"
   />
 </template>
 
@@ -79,7 +80,7 @@ import {
 
 const draft = defineModel<ChannelDraft>({ required: true })
 defineProps<{ sampleModel: string }>()
-defineEmits<{ (e: 'baseBlur'): void }>()
+defineEmits<{ (e: 'baseBlur'): void; (e: 'formatsChange'): void }>()
 
 const baseId = useId()
 const formatId = useId()

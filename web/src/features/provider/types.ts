@@ -123,9 +123,9 @@ export interface RoutingPolicyOverride {
 
 export const DEFAULT_ROUTING_POLICY: RoutingPolicy = {
   stickyTtlSec: 300,
-  slowTtftSec: 20,
+  slowTtftSec: 60,
   slowTtftAuto: false,
-  firstFrameTimeoutSec: 120,
+  firstFrameTimeoutSec: 300,
 }
 
 export interface Provider {
@@ -300,7 +300,7 @@ export interface ChannelBalance {
   balanceAdapter?: string
 }
 
-/** One read of a channel: whether its key works, its models, and its balance. */
+/** One read of a channel: whether its key works, its models, its balance, and any detected protocols. */
 export interface ProbeResult {
   auth: 'ok' | 'invalid' | 'unknown'
   error?: ProbeError
@@ -308,6 +308,8 @@ export interface ProbeResult {
   modelsError?: ProbeError
   balance?: ChannelBalance
   balanceAdapter?: string
+  detectedFormats?: string[]
+  detectedEndpoints?: ProviderEndpoints
 }
 
 /** What is read: a saved channel (with its stored key unless one is given), or a draft. */

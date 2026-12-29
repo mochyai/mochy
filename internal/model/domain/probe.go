@@ -159,12 +159,15 @@ type ChannelBalance struct {
 }
 
 // ProbeResult is one read of a channel: whether its key works, its models
-// (never nil), its balance and any detected custom-relay balance adapter.
+// (never nil), its balance, any detected custom-relay balance adapter, and
+// for custom drafts any auto-detected request protocols and sub-base endpoints.
 type ProbeResult struct {
-	Auth           ProbeAuthResult
-	Error          *ProbeError
-	Models         []ChannelModel
-	ModelsError    *ProbeError
-	Balance        *ChannelBalance
-	BalanceAdapter string
+	Auth              ProbeAuthResult
+	Error             *ProbeError
+	Models            []ChannelModel
+	ModelsError       *ProbeError
+	Balance           *ChannelBalance
+	BalanceAdapter    string
+	DetectedFormats   []Format
+	DetectedEndpoints Endpoints
 }

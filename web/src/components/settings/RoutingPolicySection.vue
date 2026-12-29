@@ -29,7 +29,7 @@
       description="等待模型输出首个实质字超过该时间后触发慢首字处理；不会打入失败观察期。"
       :presets="SLOW_TTFT_PRESETS"
       :bounds="ROUTING_POLICY_BOUNDS.slowTtftSec"
-      :custom-fallback="20"
+      :custom-fallback="60"
       apply-mode
       :busy="saving"
       group-label="慢首字响应阈值"
@@ -73,7 +73,7 @@
       description="超过该时间仍未收到实质首字将终止当前尝试并切换渠道；非关闭时须大于慢首字阈值。"
       :presets="FIRST_FRAME_TIMEOUT_PRESETS"
       :bounds="ROUTING_POLICY_BOUNDS.firstFrameTimeoutSec"
-      :custom-fallback="120"
+      :custom-fallback="300"
       apply-mode
       :busy="saving"
       group-label="首字超时红线"

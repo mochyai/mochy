@@ -17,14 +17,17 @@ const ProbeTimeout = 15 * time.Second
 
 // ProbeChannel is a channel as it is read (main #161): its addresses, its
 // key (zero for none), the known channel it is, where its requests leave
-// from, and the headers every request to it carries.
+// from, and the headers every request to it carries. DetectFormats is set
+// only for custom drafts so saved channels and presets never incur extra
+// protocol probes.
 type ProbeChannel struct {
-	Channel   *domain.Channel
-	Key       kernel.Secret
-	Preset    domain.Preset
-	HasPreset bool
-	Target    egress.Target
-	Header    http.Header
+	Channel       *domain.Channel
+	Key           kernel.Secret
+	Preset        domain.Preset
+	HasPreset     bool
+	DetectFormats bool
+	Target        egress.Target
+	Header        http.Header
 }
 
 // ChannelReader reads channels' model lists, keys and balances through
@@ -143,8 +146,8 @@ func (p *Probe) channel(ctx context.Context, owner kernel.OwnerID, t ProbeTarget
 		return ProbeChannel{}, ErrKeyRelease
 	}
 	preset, ok := domain.MatchPreset(c.BaseURL())
-	return ProbeChannel{Channel: c, Key: key, Preset: preset, HasPreset: ok, Target: tg,
-		Header: ChannelHeader(c.BaseURL(), p.opts.Site)}, nil
+	return ProbeChannel{Channel: c, Key: key, Preset: preset, HasPreset: ok, DetectFormats: t.Draft != nil && !ok,
+		Target: tg, Header: ChannelHeader(c.BaseURL(), p.opts.Site)}, nil
 }
 
 func (p *Probe) target(ctx context.Context, t ProbeTarget) (*domain.Channel, kernel.Secret, error) {

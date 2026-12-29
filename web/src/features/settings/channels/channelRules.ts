@@ -3,11 +3,9 @@
 // now. Who a binding is and which format it starts on are the provider's (bindings.ts).
 import {
   executionModeLabel,
-  officialChannelExhausted,
   type ChannelBalance,
   type ChannelModel,
   type ChannelPreset,
-  type OfficialChannel,
   type ProbeResult,
   type Provider,
   type ProviderEndpoint,
@@ -23,8 +21,8 @@ import {
 import type { BindingRef } from '@/features/provider/bindings'
 import type { UserMachine } from '@/features/machines/types'
 import { modelRequestState } from '@/features/machines/utils/modelRequests'
-import { tokensLabel } from '@/features/settings/models/modelRules'
 import type { Named } from './modelMatch'
+import { agoText, balanceLow, balanceSegment, money } from './channelBalance'
 
 /** Every format the server speaks today, as GET /request-formats lists them. */
 export const KNOWN_FORMATS = [
@@ -46,15 +44,17 @@ const FORMAT_LABELS: Record<string, string> = {
   newapi: 'New API',
   openrouter: 'OpenRouter',
 }
+
 const FORMAT_HINTS: Record<string, string> = {
-  openai: 'Chat Completions，适用于多数中转站与官方 API',
-  openairesponses: 'OpenAI 的 Responses 接口',
-  anthropic: 'Claude 的 Messages 接口',
-  google: 'Gemini 的 generateContent 接口',
+  openai: 'Chat Completions，兼容多数中转站与国产模型接口',
+  openairesponses: 'OpenAI 新一代 Responses 接口，支持 GPT 系列原生推理与工具调用',
+  anthropic: 'Claude 的原生 Messages 接口',
+  google: 'Gemini 的原生 generateContent 接口',
   ollama: '本地 Ollama 服务',
   newapi: 'New API / One API 网关',
   openrouter: 'OpenRouter',
 }
+
 /** A format's name; one the server adds later shows as it is sent. */
 export const formatLabel = (f: string) => FORMAT_LABELS[f] ?? f
 export const formatHint = (f: string) => FORMAT_HINTS[f] ?? ''
@@ -311,6 +311,7 @@ const LATIN = /[A-Za-z0-9]/
 const TIGHT = /[\s，。、：；？！…（）·“”]/
 const gap = (a = '', b = '') =>
   a && b && !TIGHT.test(a) && !TIGHT.test(b) && LATIN.test(a) !== LATIN.test(b) ? ' ' : ''
+
 /**
  * Words with a channel's name put in at {name}: a space where Latin meets Chinese
  * ("连接 DeepSeek"), none between Chinese ("连接智谱").
@@ -321,6 +322,7 @@ export const named = (text: string, name: string) =>
     .reduce(
       (out, part) => `${out}${gap(out.at(-1), name[0])}${name}${gap(name.at(-1), part[0])}${part}`
     )
+
 // The server says which known channel a saved one is (presetId); a draft is matched
 // here, by the same rule: its address's host, whole.
 
@@ -423,90 +425,6 @@ export const presetLinks = (p: ChannelPreset) => {
   ].filter((l): l is { label: string; url: string } => !!l.url)
 }
 
-// --- What a channel's balance and models say ---------------------------------------
-
-const SYMBOLS: Record<string, string> = { CNY: '¥', USD: '$' }
-const isSpendKind = (k: ChannelBalance['kind']) => k === 'month_used' || k === 'total_used'
-const KEY_SCOPED_ADAPTERS = new Set([
-  'openrouter_key',
-  'newapi_token',
-  'litellm_key',
-  'crs_stats',
-  'billing_compat',
-])
-
-const currencySymbol = (currency: string) => SYMBOLS[currency] ?? `${currency} `
-
-/** An amount in its currency: ¥79.37, $7.60; one the channel gave as text is kept as it is. */
-export const money = (amount: number | string, currency: string, whole = false) => {
-  const symbol = currencySymbol(currency)
-  if (typeof amount === 'string') return `${symbol}${amount}`
-  return `${symbol}${whole && Number.isInteger(amount) ? amount : amount.toFixed(2)}`
-}
-
-/** Whether a balance is spent: as the channel says, or nothing left. */
-export const balanceLow = (b: ChannelBalance) =>
-  !!b.low || (!isSpendKind(b.kind) && Number(b.amount) <= 0)
-
-/** A balance in a few words: 余额 ¥79.37, Key 剩余 $7.60, 本月已用 $2.40, 累计已用 $12.40. */
-export const balanceSegment = (b: ChannelBalance) => {
-  const amount = money(b.amount, b.currency)
-  if (b.kind === 'account') return `余额 ${amount}`
-  if (b.kind === 'key_remaining') return `Key 剩余 ${amount}`
-  if (b.kind === 'total_used') return `累计已用 ${amount}`
-  return `本月已用 ${amount}`
-}
-
-/** The server's own channel's balance as any channel's: an account in CNY, spent when used up. */
-export const officialBalance = (ch: OfficialChannel): ChannelBalance | null =>
-  ch.balance === null
-    ? null
-    : {
-        kind: 'account',
-        amount: ch.balance.toFixed(2),
-        currency: 'CNY',
-        low: officialChannelExhausted(ch),
-      }
-
-/** What a channel row shows beside its switch, and what its hover and screen reader say. */
-export interface RowBalance {
-  text: string
-  low: boolean
-  label: string
-}
-/**
- * What is left to spend, as a bare amount, the same for every channel. Spending (a key
- * without a limit) is no balance and is not shown there; the channel's card says it.
- */
-export const rowBalance = (b: ChannelBalance): RowBalance | undefined => {
-  if (isSpendKind(b.kind)) return undefined
-  const text = money(b.amount, b.currency)
-  const low = balanceLow(b)
-  return { text, low, label: low ? `余额不足 ${text}` : balanceSegment(b) }
-}
-
-/**
- * What a balance card is titled, known before it is read from the channel's kind of
- * balance: a key's limit or an account's; a key read to have none says what it spent.
- */
-export const balanceTitle = (adapter: string | undefined, b: ChannelBalance | null) => {
-  if (b) {
-    if (b.kind === 'month_used') return '本月已用'
-    if (b.kind === 'total_used') return '累计已用'
-    if (b.kind === 'key_remaining') return 'Key 剩余额度'
-    return '账户余额'
-  }
-  return adapter && KEY_SCOPED_ADAPTERS.has(adapter) ? 'Key 剩余额度' : '账户余额'
-}
-
-/** How long ago a read was, in a few words. */
-export const agoText = (ms: number) => {
-  const minutes = Math.floor(ms / 60000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  return `${Math.floor(minutes / 60)} 小时前`
-}
-
 /** The line under a balance: where it is from and when, or what it is out of. */
 export const balanceNote = (b: ChannelBalance, channel: string, agoMs: number) => {
   const updated = `${named('来自{name}', channel)} · ${agoText(agoMs)}更新`
@@ -521,20 +439,6 @@ export const balanceNote = (b: ChannelBalance, channel: string, agoMs: number) =
   return '这把 Key 没设额度上限'
 }
 
-const price = (n: number, currency = 'USD') => `${currencySymbol(currency)}${+n.toPrecision(3)}`
-
-/** What a listed model says of itself, in one line: its window and its price; '' for nothing. */
-export const modelMeta = (m: ChannelModel) => {
-  const parts: string[] = []
-  if (m.contextWindow) parts.push(`${tokensLabel(m.contextWindow)} 上下文`)
-  if (m.free || (m.priceIn === 0 && m.priceOut === 0)) parts.push('免费')
-  else if (m.priceIn !== undefined && m.priceOut !== undefined) {
-    const currency = m.priceCurrency || 'USD'
-    parts.push(`${price(m.priceIn, currency)} / ${price(m.priceOut, currency)} 每百万 tokens`)
-  }
-  return parts.join(' · ')
-}
-
 // --- The key check on 添加渠道 ------------------------------------------------------
 
 /** What the check line under the key does when tapped. */
@@ -546,15 +450,18 @@ export interface ProbeLine {
   action?: ProbeAction
 }
 
+const detectedSummary = (formats: readonly string[]) =>
+  `已识别 ${formats.map(formatLabel).join(' / ')}`
+
 /**
- * The line under a new channel's key: what checking it found. machine: whether a
- * computer is paired (it can send instead); machineOffline: the draft sends from one
- * that is not online now. null: nothing to say (no key yet).
+ * The line under a new channel's key: what checking it found. Works for both known
+ * presets and custom channels (with allowKeyless for local loopback services).
  */
 export const probeLine = (s: {
-  preset: ChannelPreset
+  preset?: ChannelPreset
   host: string
   hasKey: boolean
+  allowKeyless?: boolean
   executionMode: ProviderExecutionMode
   machineOffline: boolean
   canUseMachine: boolean
@@ -563,18 +470,27 @@ export const probeLine = (s: {
   failed: boolean
 }): ProbeLine | null => {
   const { preset, result } = s
-  if (!s.hasKey) return null
+  if (!s.hasKey && !s.allowKeyless) return null
+  const label = preset?.name ?? (s.host || '渠道')
   if (s.executionMode === 'machine' && s.machineOffline)
     return { tone: 'warn', text: '你的电脑不在线，连上后会自动检测。' }
-  if (s.loading) return { tone: 'busy', text: named('正在连接{name}…', preset.name) }
-  if (s.failed || !result) return { tone: 'warn', text: '未能检测这个 Key。', action: 'retry' }
+  if (s.loading) return { tone: 'busy', text: named('正在连接{name}…', label) }
+  if (s.failed || !result)
+    return {
+      tone: 'warn',
+      text: s.hasKey ? '未能检测这个 Key。' : '未能连接此渠道。',
+      action: 'retry',
+    }
   const toMachine: ProbeAction | undefined =
     s.canUseMachine && s.executionMode !== 'machine' ? 'machine' : undefined
+  const detected = !preset && result.detectedFormats?.length ? result.detectedFormats : null
   switch (result.error?.kind) {
     case 'auth':
       return {
         tone: 'warn',
-        text: named('{name}拒绝了这个 Key，检查是否复制完整，或去控制台重新创建。', preset.name),
+        text: preset
+          ? named('{name}拒绝了这个 Key，检查是否复制完整，或去控制台重新创建。', preset.name)
+          : named('{name}拒绝了这个 Key，请检查是否复制完整。', label),
       }
     case 'quota':
       return { tone: 'warn', text: 'Key 有效，但余额不足。' }
@@ -594,13 +510,14 @@ export const probeLine = (s: {
     case 'region':
       return {
         tone: 'warn',
-        text: named('{name}不接受来自服务器所在地区的请求。', preset.name),
+        text: named('{name}不接受来自服务器所在地区的请求。', label),
         action: toMachine,
       }
     case 'http':
+      if (detected) break
       return {
         tone: 'warn',
-        text: `${named('{name}返回了错误', preset.name)}${result.error.status ? `（HTTP ${result.error.status}）` : ''}。`,
+        text: `${named('{name}返回了错误', label)}${result.error.status ? `（HTTP ${result.error.status}）` : ''}。`,
         action: 'retry',
       }
   }
@@ -608,13 +525,61 @@ export const probeLine = (s: {
     if (result.balance)
       return balanceLow(result.balance)
         ? { tone: 'warn', text: 'Key 有效，但余额不足。' }
-        : { tone: 'ok', text: `Key 可用 · ${balanceSegment(result.balance)}` }
+        : {
+            tone: 'ok',
+            text: detected
+              ? `Key 可用 · ${balanceSegment(result.balance)} · ${detectedSummary(detected)}`
+              : `Key 可用 · ${balanceSegment(result.balance)}`,
+          }
+    if (detected) {
+      return {
+        tone: 'ok',
+        text: result.models.length
+          ? `Key 可用 · ${detectedSummary(detected)} · ${result.models.length} 个模型`
+          : `Key 可用 · ${detectedSummary(detected)}`,
+      }
+    }
     return { tone: 'ok', text: `Key 可用 · 渠道有 ${result.models.length} 个模型` }
   }
-  if (preset.modelList === 'none')
+  if (detected) {
+    if (result.models.length) {
+      return {
+        tone: 'ok',
+        text: `${detectedSummary(detected)} · 渠道有 ${result.models.length} 个模型`,
+      }
+    }
+    return {
+      tone: 'ok',
+      text: s.hasKey
+        ? `${detectedSummary(detected)}，Key 会在第一次对话时验证。`
+        : detectedSummary(detected),
+    }
+  }
+  if (preset?.modelList === 'none')
     return {
       tone: 'ok',
       text: named('{name}不提供可读的模型列表，Key 会在第一次对话时验证。', preset.name),
     }
+  if (!s.hasKey) {
+    return { tone: 'ok', text: `已连接 · 渠道有 ${result.models.length} 个模型` }
+  }
   return { tone: 'ok', text: `渠道有 ${result.models.length} 个模型，Key 会在第一次对话时验证。` }
 }
+
+export {
+  agoText,
+  balanceLow,
+  balanceSegment,
+  balanceTitle,
+  modelMeta,
+  money,
+  officialBalance,
+  rowBalance,
+  type RowBalance,
+} from './channelBalance'
+export {
+  inferKeyFormat,
+  isLoopbackUrl,
+  normalizeCustomBaseUrl,
+  type NormalizedCustomUrl,
+} from './channelFormatDetect'

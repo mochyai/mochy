@@ -13,9 +13,9 @@ func TestDefaultRoutingPolicy(t *testing.T) {
 	got := DefaultRoutingPolicy()
 	want := RoutingPolicy{
 		StickyTTL:         5 * time.Minute,
-		SlowTTFT:          20 * time.Second,
+		SlowTTFT:          60 * time.Second,
 		SlowTTFTAuto:      false,
-		FirstFrameTimeout: 120 * time.Second,
+		FirstFrameTimeout: 300 * time.Second,
 	}
 	if got != want {
 		t.Fatalf("DefaultRoutingPolicy = %+v, want %+v", got, want)
@@ -87,15 +87,15 @@ func TestApplyRoutingOverrides(t *testing.T) {
 	})
 
 	t.Run("cross-layer conflict disables slow TTFT in favor of hard timeout", func(t *testing.T) {
-		// Channel raises slow_ttft_sec to >= inherited first_frame_timeout_sec (120s).
-		got := ApplyRoutingOverrides(base, RoutingOverrides{SlowTTFTSec: intPtr(120)})
-		if got.SlowTTFT != 0 || got.FirstFrameTimeout != 120*time.Second {
-			t.Fatalf("slow >= hard: got %+v, want SlowTTFT=0 and FirstFrameTimeout=120s", got)
+		// Channel raises slow_ttft_sec to >= inherited first_frame_timeout_sec (300s).
+		got := ApplyRoutingOverrides(base, RoutingOverrides{SlowTTFTSec: intPtr(300)})
+		if got.SlowTTFT != 0 || got.FirstFrameTimeout != 300*time.Second {
+			t.Fatalf("slow >= hard: got %+v, want SlowTTFT=0 and FirstFrameTimeout=300s", got)
 		}
-		// Channel lowers first_frame_timeout_sec to <= inherited slow_ttft_sec (20s).
-		got = ApplyRoutingOverrides(base, RoutingOverrides{FirstFrameTimeoutSec: intPtr(15)})
-		if got.SlowTTFT != 0 || got.FirstFrameTimeout != 15*time.Second {
-			t.Fatalf("hard <= slow: got %+v, want SlowTTFT=0 and FirstFrameTimeout=15s", got)
+		// Channel lowers first_frame_timeout_sec to <= inherited slow_ttft_sec (60s).
+		got = ApplyRoutingOverrides(base, RoutingOverrides{FirstFrameTimeoutSec: intPtr(45)})
+		if got.SlowTTFT != 0 || got.FirstFrameTimeout != 45*time.Second {
+			t.Fatalf("hard <= slow: got %+v, want SlowTTFT=0 and FirstFrameTimeout=45s", got)
 		}
 	})
 
@@ -112,13 +112,13 @@ func TestMergeUserRoutingOverrides(t *testing.T) {
 		t.Fatalf("empty patch: err = %v, want ErrInvalidRoutingPolicy", err)
 	}
 
-	// Patch lowering hard timeout below default slow_ttft (20s) is rejected.
-	if _, err := MergeUserRoutingOverrides(RoutingOverrides{}, RoutingOverrides{FirstFrameTimeoutSec: intPtr(15)}); !errors.Is(err, ErrInvalidRoutingPolicy) {
+	// Patch lowering hard timeout below default slow_ttft (60s) is rejected.
+	if _, err := MergeUserRoutingOverrides(RoutingOverrides{}, RoutingOverrides{FirstFrameTimeoutSec: intPtr(45)}); !errors.Is(err, ErrInvalidRoutingPolicy) {
 		t.Fatalf("hard below default slow: err = %v, want ErrInvalidRoutingPolicy", err)
 	}
 
-	// Patch raising slow_ttft to default hard timeout (120s) is rejected.
-	if _, err := MergeUserRoutingOverrides(RoutingOverrides{}, RoutingOverrides{SlowTTFTSec: intPtr(120)}); !errors.Is(err, ErrInvalidRoutingPolicy) {
+	// Patch raising slow_ttft to default hard timeout (300s) is rejected.
+	if _, err := MergeUserRoutingOverrides(RoutingOverrides{}, RoutingOverrides{SlowTTFTSec: intPtr(300)}); !errors.Is(err, ErrInvalidRoutingPolicy) {
 		t.Fatalf("slow >= default hard: err = %v, want ErrInvalidRoutingPolicy", err)
 	}
 
@@ -128,7 +128,7 @@ func TestMergeUserRoutingOverrides(t *testing.T) {
 		t.Fatalf("first merge: %v", err)
 	}
 	eff := ApplyRoutingOverrides(DefaultRoutingPolicy(), cur)
-	if eff.StickyTTL != 30*time.Minute || !eff.SlowTTFTAuto || eff.SlowTTFT != 20*time.Second || eff.FirstFrameTimeout != 120*time.Second {
+	if eff.StickyTTL != 30*time.Minute || !eff.SlowTTFTAuto || eff.SlowTTFT != 60*time.Second || eff.FirstFrameTimeout != 300*time.Second {
 		t.Fatalf("first eff = %+v", eff)
 	}
 	cur, err = MergeUserRoutingOverrides(cur, RoutingOverrides{SlowTTFTSec: intPtr(10), FirstFrameTimeoutSec: intPtr(15)})
@@ -149,6 +149,17 @@ func TestMergeUserRoutingOverrides(t *testing.T) {
 	}
 	if _, err := MergeUserRoutingOverrides(RoutingOverrides{}, RoutingOverrides{SlowTTFTSec: intPtr(600), FirstFrameTimeoutSec: intPtr(0)}); err != nil {
 		t.Fatalf("hard disabled slow high: %v", err)
+	}
+	// Legacy stored override with only first_frame_timeout_sec <= new defaultSlowTTFTSec (60s):
+	// updating unrelated fields preserves runtime disabled SlowTTFT instead of failing.
+	legacyCur := RoutingOverrides{FirstFrameTimeoutSec: intPtr(60)}
+	mergedLegacy, err := MergeUserRoutingOverrides(legacyCur, RoutingOverrides{StickyTTLSec: intPtr(900)})
+	if err != nil {
+		t.Fatalf("legacy 60s override + sticky patch: %v", err)
+	}
+	effLegacy := ApplyRoutingOverrides(DefaultRoutingPolicy(), mergedLegacy)
+	if effLegacy.StickyTTL != 15*time.Minute || effLegacy.SlowTTFT != 0 || effLegacy.FirstFrameTimeout != 60*time.Second {
+		t.Fatalf("legacy effective = %+v", effLegacy)
 	}
 }
 

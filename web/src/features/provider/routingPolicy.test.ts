@@ -62,9 +62,9 @@ describe('routingPolicy helpers', () => {
       })
     ).toEqual({
       stickyTtlSec: 0,
-      slowTtftSec: 20,
+      slowTtftSec: 60,
       slowTtftAuto: true,
-      firstFrameTimeoutSec: 120,
+      firstFrameTimeoutSec: 300,
     })
   })
 
@@ -105,7 +105,7 @@ describe('routingPolicy helpers', () => {
     expect(channelRoutingWarnings({}, DEFAULT_ROUTING_POLICY, false)).toEqual([])
 
     const slowVsInheritedHard = channelRoutingWarnings(
-      { slowTtftSec: 120 },
+      { slowTtftSec: 300 },
       DEFAULT_ROUTING_POLICY,
       false
     )
@@ -113,7 +113,7 @@ describe('routingPolicy helpers', () => {
     expect(slowVsInheritedHard[0]).toContain('建议同时调大红线')
 
     const hardVsInheritedSlow = channelRoutingWarnings(
-      { firstFrameTimeoutSec: 20 },
+      { firstFrameTimeoutSec: 60 },
       DEFAULT_ROUTING_POLICY,
       false
     )
@@ -200,7 +200,7 @@ describe('routingPolicy helpers', () => {
     expect(formatTimeoutSec(0)).toBe('关闭')
     expect(formatTimeoutSec(120)).toBe('120 秒')
     expect(summarizeRoutingPolicy(DEFAULT_ROUTING_POLICY)).toBe(
-      '粘性 5 分钟 · 慢首字 20 秒（提示手动切换） · 超时红线 120 秒'
+      '粘性 5 分钟 · 慢首字 60 秒（提示手动切换） · 超时红线 300 秒'
     )
   })
 })

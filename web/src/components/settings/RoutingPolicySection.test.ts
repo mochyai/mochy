@@ -33,9 +33,9 @@ let wrapper: VueWrapper | undefined
 beforeEach(() => {
   currentPolicy = {
     stickyTtlSec: 300,
-    slowTtftSec: 20,
+    slowTtftSec: 60,
     slowTtftAuto: false,
-    firstFrameTimeoutSec: 120,
+    firstFrameTimeoutSec: 300,
   }
   mockGetRoutingPolicy.mockReset()
   mockUpdateRoutingPolicy.mockReset()
@@ -92,7 +92,7 @@ describe('RoutingPolicySection', () => {
 
     await radioByText(w, '首字超时红线', '自定义').trigger('click')
     const hardInput = w.get('input[aria-label="自定义首字超时红线"]')
-    await hardInput.setValue('20')
+    await hardInput.setValue('60')
     await hardInput.trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
@@ -137,7 +137,7 @@ describe('RoutingPolicySection', () => {
     expect(w.get('[role="alert"]').text()).toBe('请输入有效的整数秒数')
     expect(mockUpdateRoutingPolicy).not.toHaveBeenCalled()
 
-    await radioByText(w, '慢首字响应阈值', '20 秒（默认）').trigger('click')
+    await radioByText(w, '慢首字响应阈值', '60 秒（默认）').trigger('click')
     await flushPromises()
     expect(w.find('[role="alert"]').exists()).toBe(false)
     expect(w.find('input[aria-label="自定义慢首字响应阈值"]').exists()).toBe(false)
@@ -162,7 +162,7 @@ describe('RoutingPolicySection', () => {
     expect(mockUpdateRoutingPolicy).not.toHaveBeenCalled()
 
     // Re-enabling slow_ttft but turning on global manual channel switching veils with manual reason.
-    await radioByText(w, '慢首字响应阈值', '20 秒（默认）').trigger('click')
+    await radioByText(w, '慢首字响应阈值', '60 秒（默认）').trigger('click')
     await flushPromises()
     expect(slowGroup.attributes('aria-disabled')).toBeUndefined()
 
@@ -207,9 +207,9 @@ describe('RoutingPolicySection', () => {
 
     currentPolicy = {
       stickyTtlSec: 300,
-      slowTtftSec: 20,
+      slowTtftSec: 60,
       slowTtftAuto: false,
-      firstFrameTimeoutSec: 120,
+      firstFrameTimeoutSec: 300,
     }
     await providerStore.fetchRoutingPolicy(true)
     await flushPromises()
@@ -219,11 +219,11 @@ describe('RoutingPolicySection', () => {
     expect(w.find('input[aria-label="自定义首字超时红线"]').exists()).toBe(false)
     expect(radioByText(w, '缓存粘性窗口', '5 分钟（默认）').attributes('aria-checked')).toBe('true')
     expect(radioByText(w, '缓存粘性窗口', '自定义').attributes('aria-checked')).toBe('false')
-    expect(radioByText(w, '慢首字响应阈值', '20 秒（默认）').attributes('aria-checked')).toBe(
+    expect(radioByText(w, '慢首字响应阈值', '60 秒（默认）').attributes('aria-checked')).toBe(
       'true'
     )
     expect(radioByText(w, '慢首字响应阈值', '自定义').attributes('aria-checked')).toBe('false')
-    expect(radioByText(w, '首字超时红线', '120 秒（默认）').attributes('aria-checked')).toBe('true')
+    expect(radioByText(w, '首字超时红线', '300 秒（默认）').attributes('aria-checked')).toBe('true')
     expect(radioByText(w, '首字超时红线', '自定义').attributes('aria-checked')).toBe('false')
   })
 })

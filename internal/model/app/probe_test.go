@@ -77,21 +77,27 @@ func TestProviderProbeTarget(t *testing.T) {
 	alice := domain.OwnerScope(owner)
 
 	if _, err := p.Probe(ctx, owner, ProbeTarget{Scope: alice, Channel: "ds"}); err != nil ||
-		got.Key.Reveal() != "sk-stored" || !got.HasPreset || got.Preset.ID != "deepseek" {
-		t.Fatalf("saved: %v key %q preset %+v", err, got.Key.Reveal(), got.Preset)
+		got.Key.Reveal() != "sk-stored" || !got.HasPreset || got.Preset.ID != "deepseek" || got.DetectFormats {
+		t.Fatalf("saved: %v key %q preset %+v detect %v", err, got.Key.Reveal(), got.Preset, got.DetectFormats)
 	}
 	if left := time.Until(deadline); left > ProbeTimeout || left < ProbeTimeout-time.Second {
 		t.Fatalf("read bounded by %v", left)
 	}
 	if _, err := p.Probe(ctx, owner, ProbeTarget{Scope: alice, Channel: "ds", Key: kernel.NewSecret("sk-new")}); err != nil ||
-		got.Key.Reveal() != "sk-new" {
-		t.Fatalf("saved, new key: %v %q", err, got.Key.Reveal())
+		got.Key.Reveal() != "sk-new" || got.DetectFormats {
+		t.Fatalf("saved, new key: %v %q detect %v", err, got.Key.Reveal(), got.DetectFormats)
 	}
 	draft := &ProbeDraft{BaseURL: "https://relay.example.com/v1", Formats: []domain.Format{domain.FormatOpenAI},
 		Location: serverLoc, Key: kernel.NewSecret("sk-draft")}
 	if _, err := p.Probe(ctx, owner, ProbeTarget{Scope: alice, Draft: draft}); err != nil ||
-		got.Channel.BaseURL() != "https://relay.example.com/v1" || got.HasPreset || got.Key.Reveal() != "sk-draft" {
+		got.Channel.BaseURL() != "https://relay.example.com/v1" || got.HasPreset || !got.DetectFormats || got.Key.Reveal() != "sk-draft" {
 		t.Fatalf("draft: %v %+v", err, got)
+	}
+	presetDraft := &ProbeDraft{BaseURL: "https://api.deepseek.com", Formats: []domain.Format{domain.FormatOpenAI},
+		Location: serverLoc, Key: kernel.NewSecret("sk-ds")}
+	if _, err := p.Probe(ctx, owner, ProbeTarget{Scope: alice, Draft: presetDraft}); err != nil ||
+		!got.HasPreset || got.DetectFormats {
+		t.Fatalf("preset draft must not enable DetectFormats: %v %+v", err, got)
 	}
 	if _, err := p.Probe(ctx, owner, ProbeTarget{Scope: alice, Channel: "gone"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)

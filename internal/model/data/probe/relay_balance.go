@@ -105,6 +105,18 @@ func findRelayProbe(id string) (relayProbe, bool) {
 	return relayProbe{}, false
 }
 
+// trimTrailingSegment strips seg (case-insensitively) from a slash-trimmed URL
+// path when it matches the whole path or a clean path-segment suffix.
+func trimTrailingSegment(p, seg string) (string, bool) {
+	if strings.EqualFold(p, seg) {
+		return "", true
+	}
+	if len(p) > len(seg) && strings.EqualFold(p[len(p)-len(seg):], seg) {
+		return p[:len(p)-len(seg)], true
+	}
+	return p, false
+}
+
 // relayRoot strips at most one known trailing API protocol suffix while
 // preserving any shared-host deployment prefix (e.g. /tenant-a/v1 -> /tenant-a)
 // so balance requests stay within the channel's path boundary.
@@ -115,12 +127,8 @@ func relayRoot(raw string) string {
 	}
 	p := strings.TrimRight(u.Path, "/")
 	for _, suf := range relayProtocolSuffixes {
-		if strings.EqualFold(p, suf) {
-			p = ""
-			break
-		}
-		if len(p) > len(suf) && strings.EqualFold(p[len(p)-len(suf):], suf) {
-			p = p[:len(p)-len(suf)]
+		if trimmed, ok := trimTrailingSegment(p, suf); ok {
+			p = trimmed
 			break
 		}
 	}
