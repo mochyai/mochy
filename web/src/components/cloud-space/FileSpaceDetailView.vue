@@ -107,6 +107,11 @@ const handleCloseInspector = () => {
   clearReferences()
 }
 
+const forceCloseInspector = () => {
+  filePreview.close()
+  handleCloseInspector()
+}
+
 const {
   newFolderOpen,
   creatingFolder,
@@ -130,9 +135,8 @@ const {
   downloadEntry: handleDownloadEntry,
 } = useFileSpaceActions({
   activeFileId,
-  currentFile,
   menuEntryId,
-  closeInspector: handleCloseInspector,
+  closeInspector: forceCloseInspector,
 })
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -197,6 +201,7 @@ const openEntry = (entry: CloudFile) => {
   const previewPayload: PreviewFile = {
     source: 'cloud-space',
     id: key,
+    ...(entry.file_id ? { fileId: entry.file_id } : {}),
     ...(entry.entry_token ? { entryToken: entry.entry_token } : {}),
     ...(entry.version !== undefined ? { version: entry.version } : {}),
     name: entry.name,
@@ -206,15 +211,24 @@ const openEntry = (entry: CloudFile) => {
     previewKind,
     previewable: entry.previewable ?? previewKind !== 'unsupported',
   }
-  activeFileId.value = entry.id
-  previewOpen.value = true
-  selection.value = {
-    directory: normalizedPath.value,
-    entryId: entry.id,
-    file: previewPayload,
+  if (
+    previewOpen.value &&
+    (activeFileId.value === entry.id || filePreview.isSamePreviewTarget(previewPayload)) &&
+    !filePreview.errorCode
+  ) {
+    return
   }
-  void filePreview.open(previewPayload)
-  void getReferences(key)
+  filePreview.guardUnsaved(() => {
+    activeFileId.value = entry.id
+    previewOpen.value = true
+    selection.value = {
+      directory: normalizedPath.value,
+      entryId: entry.id,
+      file: previewPayload,
+    }
+    void filePreview.open(previewPayload)
+    void getReferences(key)
+  })
 }
 
 const openReferenceConversation = (branchId: string) => {
@@ -289,7 +303,29 @@ let unmounting = false
 
 const applySelection = (saved: typeof selection.value) => {
   if (!saved || saved.directory !== normalizedPath.value) return
-  if (activeFileId.value === saved.entryId && previewOpen.value) return
+  if (
+    previewOpen.value &&
+    (activeFileId.value === saved.entryId || filePreview.isSamePreviewTarget(saved.file)) &&
+    !filePreview.errorCode
+  ) {
+    return
+  }
+  if (filePreview.hasUnsavedChanges) {
+    const current = currentFile.value
+    if (previewOpen.value && activeFileId.value && current) {
+      const clean = normalizeSpacePath(current.path)
+      const currentDir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : ''
+      selection.value = { directory: currentDir, entryId: activeFileId.value, file: current }
+    }
+    filePreview.guardUnsaved(() => {
+      activeFileId.value = saved.entryId
+      previewOpen.value = true
+      selection.value = saved
+      void filePreview.open(saved.file)
+      void getReferences(saved.file.id)
+    })
+    return
+  }
   activeFileId.value = saved.entryId
   previewOpen.value = true
   void filePreview.open(saved.file)
@@ -306,10 +342,14 @@ watch(currentFile, (file) => {
     if (previewOpen.value) handleCloseInspector()
     return
   }
-  if (previewOpen.value && activeFileId.value && selection.value?.entryId === activeFileId.value) {
+  if (previewOpen.value && activeFileId.value) {
     const clean = normalizeSpacePath(file.path)
     const dir = clean.includes('/') ? clean.slice(0, clean.lastIndexOf('/')) : ''
-    if (selection.value.file !== file || selection.value.directory !== dir) {
+    if (
+      selection.value?.file !== file ||
+      selection.value?.directory !== dir ||
+      selection.value?.entryId !== activeFileId.value
+    ) {
       selection.value = { directory: dir, entryId: activeFileId.value, file }
     }
   }

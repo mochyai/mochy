@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap } from '@/shared/icons'
 import { FileInspectorSheet, useInspectorPreviewStore } from '@/features/file-preview'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import FilePreviewEditActions from './FilePreviewEditActions.vue'
 import FilePreviewBody from './FilePreviewBody.vue'
 
@@ -36,6 +37,7 @@ const {
   isEditing,
   isSaving,
   markdownEditTab,
+  discardConfirmOpen,
 } = storeToRefs(filePreview)
 
 const handleSaveEdit = async () => {
@@ -107,7 +109,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     :is-overlay="isOverlay"
     :mobile="mobile"
     :scrollable="false"
-    @close="emit('close')"
+    @close="filePreview.guardUnsaved(() => emit('close'))"
     @closed="emit('closed')"
     @copy-path="(p: string) => copyText(p)"
     @grow="emit('grow')"
@@ -167,4 +169,34 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
       <slot name="below-body" />
     </div>
   </FileInspectorSheet>
+
+  <BaseDialog
+    :is-open="discardConfirmOpen"
+    max-width="md:max-w-sm"
+    role="alertdialog"
+    @close="filePreview.cancelDiscard()"
+  >
+    <div class="space-y-4 px-5 pt-4 pb-5" data-testid="preview-discard-dialog">
+      <h3 class="text-base font-medium text-ink">放弃未保存的修改？</h3>
+      <p class="text-sm leading-6 text-ink-2">当前文件有未保存的编辑内容，切换或关闭后将丢失。</p>
+      <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+        <button
+          type="button"
+          data-testid="preview-discard-cancel"
+          class="ms-btn ms-btn-quiet"
+          @click="filePreview.cancelDiscard()"
+        >
+          继续编辑
+        </button>
+        <button
+          type="button"
+          data-testid="preview-discard-confirm"
+          class="ms-btn ms-btn-danger-solid"
+          @click="filePreview.confirmDiscard()"
+        >
+          放弃修改
+        </button>
+      </div>
+    </div>
+  </BaseDialog>
 </template>

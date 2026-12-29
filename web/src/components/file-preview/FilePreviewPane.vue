@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap, X } from '@/shared/icons'
 import { formatSpaceUri } from '@/shared/uri/resourceUri'
 import { useFilePreviewStore } from '@/features/file-preview'
+import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import FilePreviewBody from '@/components/cloud-space/FilePreviewBody.vue'
 import FilePreviewEditActions from '@/components/cloud-space/FilePreviewEditActions.vue'
 
@@ -25,8 +26,17 @@ const emit = defineEmits<{
 }>()
 
 const store = useFilePreviewStore()
-const { currentFile, text, encoding, wrapText, canEdit, isEditing, isSaving, markdownEditTab } =
-  storeToRefs(store)
+const {
+  currentFile,
+  text,
+  encoding,
+  wrapText,
+  canEdit,
+  isEditing,
+  isSaving,
+  markdownEditTab,
+  discardConfirmOpen,
+} = storeToRefs(store)
 
 const handleSaveEdit = async () => {
   const ok = await store.saveEdit()
@@ -150,10 +160,13 @@ const handleCopyPath = async () => {
 const handleOpenIn = () => {
   const file = currentFile.value
   if (!file || file.source === 'attachment') return
-  emit('openIn', {
+  const target = {
     source: file.source,
     path: file.path,
     containerId: file.containerId,
+  }
+  store.guardUnsaved(() => {
+    emit('openIn', target)
   })
 }
 
@@ -240,7 +253,7 @@ onScopeDispose(() => {
           type="button"
           title="关闭预览"
           aria-label="关闭预览"
-          @click="emit('close')"
+          @click="store.guardUnsaved(() => emit('close'))"
         >
           <X class="h-4 w-4" />
         </button>
@@ -280,6 +293,36 @@ onScopeDispose(() => {
         </button>
       </div>
     </footer>
+
+    <BaseDialog
+      :is-open="discardConfirmOpen"
+      max-width="md:max-w-sm"
+      role="alertdialog"
+      @close="store.cancelDiscard()"
+    >
+      <div class="space-y-4 px-5 pt-4 pb-5" data-testid="preview-discard-dialog">
+        <h3 class="text-base font-medium text-ink">放弃未保存的修改？</h3>
+        <p class="text-sm leading-6 text-ink-2">当前文件有未保存的编辑内容，切换或关闭后将丢失。</p>
+        <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
+          <button
+            type="button"
+            data-testid="preview-discard-cancel"
+            class="ms-btn ms-btn-quiet"
+            @click="store.cancelDiscard()"
+          >
+            继续编辑
+          </button>
+          <button
+            type="button"
+            data-testid="preview-discard-confirm"
+            class="ms-btn ms-btn-danger-solid"
+            @click="store.confirmDiscard()"
+          >
+            放弃修改
+          </button>
+        </div>
+      </div>
+    </BaseDialog>
   </aside>
 </template>
 

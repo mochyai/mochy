@@ -290,12 +290,6 @@ const menuEntryId = ref<string | null>(null)
 const chatFilePreview = useFilePreviewStore()
 const inspectorFilePreview = useInspectorPreviewStore()
 const activePreviewStore = computed(() => (props.inChat ? chatFilePreview : inspectorFilePreview))
-const previewCurrentFile = computed<PreviewFile | null>({
-  get: () => activePreviewStore.value.currentFile,
-  set: (next) => {
-    activePreviewStore.value.currentFile = next
-  },
-})
 const activePreviewId = computed(
   () => props.activeFileId ?? activePreviewStore.value.currentFile?.id ?? null
 )
@@ -309,22 +303,6 @@ const matchesEntryPreview = (file: PreviewFile | null, entry: CloudFile): file i
   }
   const key = cloudEntryKey(entry)
   return file.id === entry.id || file.id === key || filePath === entryPath
-}
-
-const syncMovedPreviewStores = (entry: CloudFile, destPath: string) => {
-  const oldPath = normalizeSpacePath(entry.path)
-  const nextBase = normalizeSpacePath(destPath)
-  for (const store of [chatFilePreview, inspectorFilePreview]) {
-    const current = store.currentFile
-    if (!matchesEntryPreview(current, entry)) continue
-    if (entry.is_dir) {
-      const suffix = normalizeSpacePath(current.path).slice(oldPath.length)
-      store.currentFile = { ...current, path: `${nextBase}${suffix}` }
-    } else {
-      const nextName = destPath.split('/').pop() || entry.name
-      store.currentFile = { ...current, name: nextName, path: nextBase || destPath }
-    }
-  }
 }
 
 const syncDeletedPreviewStores = (entry: CloudFile) => {
@@ -354,7 +332,6 @@ const {
   downloadEntry,
 } = useFileSpaceActions({
   activeFileId: activePreviewId,
-  currentFile: previewCurrentFile,
   menuEntryId,
   closeInspector: () => {
     if (activePreviewStore.value.currentFile?.source === 'cloud-space') {
@@ -362,13 +339,6 @@ const {
     }
   },
 })
-
-const handleConfirmMove = async (payload: { entry: CloudFile; destPath: string }) => {
-  await confirmMove(payload)
-  if (!moveError.value && !moveTarget.value) {
-    syncMovedPreviewStores(payload.entry, payload.destPath)
-  }
-}
 
 const handleConfirmDelete = async (target: CloudFile) => {
   await confirmDelete(target)
@@ -714,7 +684,7 @@ const contextMenuFolderExpanded = computed(() => {
       @close-new-folder="() => {}"
       @confirm-new-folder="() => {}"
       @close-move="moveTarget = null"
-      @confirm-move="handleConfirmMove"
+      @confirm-move="confirmMove"
       @close-delete="closeDeleteModal"
       @confirm-delete="handleConfirmDelete"
     />

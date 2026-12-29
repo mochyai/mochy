@@ -10,6 +10,19 @@ import {
   loadPdfPreview,
   saveCloudPreviewContent,
 } from '../api/filePreviewApi'
+import {
+  applyCloudEntryMetaRefresh,
+  applyMovedCloudEntry,
+  applyResolvedCloudMetaRefresh,
+  isSameCloudPreviewTarget,
+  matchesMovedCloudEntry,
+  normalizeCloudPath,
+  resolveMovedFolderFilePath,
+  type CloudPathMetaResolver,
+  type MovedCloudEntryMeta,
+  type MovedCloudEntryResult,
+  type MovedCloudEntryTarget,
+} from '../lib/cloudEntrySync'
 import { decodePreviewText } from '../lib/decodeText'
 import { hostUi } from '@/shared/services/hostUi'
 import { saveOnHost } from '@/shared/api/hostUiApi'
@@ -21,6 +34,13 @@ import type { PreviewFile } from '../types'
 export const TEXT_CHUNK_BYTES = 256 * 1024
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024
 export const MAX_BINARY_PREVIEW_BYTES = 50 * 1024 * 1024
+
+export type {
+  CloudPathMetaResolver,
+  MovedCloudEntryMeta,
+  MovedCloudEntryResult,
+  MovedCloudEntryTarget,
+}
 
 const appendBytes = (
   current: Uint8Array<ArrayBuffer>,
@@ -75,16 +95,22 @@ function createFilePreview() {
   const contentUrl = ref('')
   const wrapText = ref(false)
   const entryToken = ref('')
+  const entryFileId = ref('')
   const isEditing = ref(false)
   const draftText = ref('')
   const isSaving = ref(false)
   const saveError = ref('')
   const conflictDetected = ref(false)
   const markdownEditTab = ref<'edit' | 'preview'>('edit')
+  const discardConfirmOpen = ref(false)
+  let pendingDiscardAction: (() => void) | null = null
   let controller: AbortController | null = null
   let requestVersion = 0
 
   const isProtectedCloudPath = computed(() => isAgentsSpacePath(currentFile.value?.path ?? ''))
+  const hasUnsavedChanges = computed(
+    () => isEditing.value && (draftText.value !== text.value || conflictDetected.value)
+  )
 
   const hasMore = computed(
     () =>
@@ -107,7 +133,13 @@ function createFilePreview() {
     return Boolean(entryToken.value || file.entryToken)
   })
 
+  const clearPendingDiscard = () => {
+    discardConfirmOpen.value = false
+    pendingDiscardAction = null
+  }
+
   const resetEditState = () => {
+    clearPendingDiscard()
     isEditing.value = false
     draftText.value = ''
     isSaving.value = false
@@ -136,6 +168,30 @@ function createFilePreview() {
     loadedBytes.value = 0
     totalBytes.value = 0
     entryToken.value = ''
+    entryFileId.value = ''
+  }
+
+  const isSamePreviewTarget = (file: PreviewFile): boolean =>
+    isSameCloudPreviewTarget(currentFile.value, file, entryFileId.value)
+
+  const guardUnsaved = (action: () => void) => {
+    if (!hasUnsavedChanges.value) {
+      action()
+      return
+    }
+    pendingDiscardAction = action
+    discardConfirmOpen.value = true
+  }
+
+  const confirmDiscard = () => {
+    const action = pendingDiscardAction
+    clearPendingDiscard()
+    resetEditState()
+    action?.()
+  }
+
+  const cancelDiscard = () => {
+    clearPendingDiscard()
   }
 
   const fail = (code: string, message: string) => {
@@ -163,9 +219,8 @@ function createFilePreview() {
       if (version !== requestVersion || currentFile.value !== file) return
       if (
         start > 0 &&
-        entryToken.value &&
-        chunk.entryToken &&
-        chunk.entryToken !== entryToken.value
+        ((entryToken.value && chunk.entryToken && chunk.entryToken !== entryToken.value) ||
+          (entryFileId.value && chunk.fileId && chunk.fileId !== entryFileId.value))
       ) {
         fail('file_changed_during_load', '文件在加载期间已更新，请重新加载后再查看或编辑。')
         return
@@ -187,6 +242,10 @@ function createFilePreview() {
       if (chunk.entryToken && (start === 0 || !entryToken.value)) {
         entryToken.value = chunk.entryToken
         file.entryToken = chunk.entryToken
+      }
+      if (chunk.fileId && (start === 0 || !entryFileId.value)) {
+        entryFileId.value = chunk.fileId
+        file.fileId = chunk.fileId
       }
     } catch (error) {
       if (version !== requestVersion || controller?.signal.aborted) return
@@ -210,6 +269,10 @@ function createFilePreview() {
               if (meta.entryToken) {
                 entryToken.value = meta.entryToken
                 file.entryToken = meta.entryToken
+              }
+              if (meta.fileId) {
+                entryFileId.value = meta.fileId
+                file.fileId = meta.fileId
               }
               return
             }
@@ -283,8 +346,15 @@ function createFilePreview() {
 
   const loadCurrent = async (forceFetch = false) => {
     const file = currentFile.value
-    if (!file || file.previewKind === 'unsupported' || !file.previewable) return
-    if (!forceFetch && file.entryToken) entryToken.value = file.entryToken
+    if (!file) return
+    if (!forceFetch) {
+      if (file.entryToken) entryToken.value = file.entryToken
+      if (file.fileId) entryFileId.value = file.fileId
+      else if (file.id.startsWith('f_')) entryFileId.value = file.id
+    } else if (file.id.startsWith('f_')) {
+      entryFileId.value = file.id
+    }
+    if (file.previewKind === 'unsupported' || !file.previewable) return
     if (file.previewKind === 'text' || file.previewKind === 'markdown') {
       const hasKnownSize = Number.isFinite(file.size) && file.size >= 0
       if (!forceFetch && hasKnownSize && file.size === 0) {
@@ -303,6 +373,10 @@ function createFilePreview() {
             if (meta?.entryToken) {
               entryToken.value = meta.entryToken
               file.entryToken = meta.entryToken
+            }
+            if (meta?.fileId) {
+              entryFileId.value = meta.fileId
+              file.fileId = meta.fileId
             }
           } catch {
             // Leave read-only if metadata probe fails on an empty file.
@@ -334,13 +408,17 @@ function createFilePreview() {
     const file = currentFile.value
     const token = entryToken.value || file?.entryToken || ''
     if (!file || file.source !== 'cloud-space' || !token || isSaving.value) return false
+    const expectedFileId =
+      entryFileId.value || file.fileId || (file.id.startsWith('f_') ? file.id : '')
     const version = requestVersion
     const submittedText = draftText.value
     isSaving.value = true
     saveError.value = ''
     conflictDetected.value = false
     try {
-      const saved = await saveCloudPreviewContent(file.id, submittedText, token)
+      const saved = expectedFileId
+        ? await saveCloudPreviewContent(file.id, submittedText, token, expectedFileId)
+        : await saveCloudPreviewContent(file.id, submittedText, token)
       if (version !== requestVersion || currentFile.value !== file) return false
       const encoded = new TextEncoder().encode(submittedText)
       bytes.value = encoded
@@ -352,6 +430,10 @@ function createFilePreview() {
       if (saved.entry_token) {
         entryToken.value = saved.entry_token
         file.entryToken = saved.entry_token
+      }
+      if (saved.file_id) {
+        entryFileId.value = saved.file_id
+        file.fileId = saved.file_id
       }
       if (saved.version !== undefined) {
         file.version = saved.version
@@ -374,7 +456,71 @@ function createFilePreview() {
     }
   }
 
+  const syncMovedCloudEntry = (oldEntry: MovedCloudEntryTarget, moved: MovedCloudEntryResult) => {
+    const current = currentFile.value
+    if (!matchesMovedCloudEntry(current, oldEntry, entryFileId.value)) return
+    invalidateCloudPreviewUrl(current.id)
+    if (entryFileId.value && entryFileId.value !== current.id) {
+      invalidateCloudPreviewUrl(entryFileId.value)
+    }
+    currentFile.value = applyMovedCloudEntry(current, moved)
+    entryToken.value = moved.entry_token || entryToken.value
+    if (moved.file_id) {
+      entryFileId.value = moved.file_id
+    }
+  }
+
+  const syncMovedCloudFolder = async (
+    oldDirPath: string,
+    newDirPath: string,
+    resolvePathMeta?: CloudPathMetaResolver
+  ): Promise<void> => {
+    const current = currentFile.value
+    if (!current || current.source !== 'cloud-space') return
+    const nextPath = resolveMovedFolderFilePath(current.path, oldDirPath, newDirPath)
+    if (!nextPath) return
+
+    invalidateCloudPreviewUrl(current.id)
+    if (entryFileId.value && entryFileId.value !== current.id) {
+      invalidateCloudPreviewUrl(entryFileId.value)
+    }
+
+    const version = requestVersion
+    const updated: PreviewFile = {
+      ...current,
+      path: nextPath,
+      entryToken: undefined,
+    }
+    currentFile.value = updated
+    entryToken.value = ''
+
+    const isStillCurrent = () =>
+      version === requestVersion &&
+      !!currentFile.value &&
+      normalizeCloudPath(currentFile.value.path) === nextPath
+
+    try {
+      if (updated.id.startsWith('f_')) {
+        const meta = await fetchCloudEntryMeta(updated.id)
+        if (!isStillCurrent() || !meta || !currentFile.value) return
+        currentFile.value = applyCloudEntryMetaRefresh(currentFile.value, meta)
+        if (meta.entryToken) entryToken.value = meta.entryToken
+        if (meta.fileId) entryFileId.value = meta.fileId
+        return
+      }
+      if (!resolvePathMeta) return
+      const resolved = await resolvePathMeta(nextPath)
+      if (!isStillCurrent() || !resolved || !currentFile.value) return
+      currentFile.value = applyResolvedCloudMetaRefresh(currentFile.value, resolved)
+      if (resolved.entry_token) entryToken.value = resolved.entry_token
+      if (resolved.file_id) entryFileId.value = resolved.file_id
+    } catch {
+      // Keep the moved path and active edit state intact; user can reload or retry save later.
+    }
+  }
+
   const open = async (file: PreviewFile) => {
+    if (isEditing.value && isSamePreviewTarget(file)) return
     requestVersion += 1
     resetContent()
     if (file.source === 'cloud-space') {
@@ -382,6 +528,13 @@ function createFilePreview() {
     }
     currentFile.value = file
     await loadCurrent()
+  }
+
+  const requestOpen = (file: PreviewFile) => {
+    if (currentFile.value && isSamePreviewTarget(file) && !errorCode.value) return
+    guardUnsaved(() => {
+      void open(file)
+    })
   }
 
   const close = () => {
@@ -398,6 +551,7 @@ function createFilePreview() {
     resetContent()
     file.entryToken = undefined
     if (file.source === 'cloud-space') {
+      file.fileId = file.id.startsWith('f_') ? file.id : undefined
       invalidateCloudPreviewUrl(file.id)
     }
     await loadCurrent(true)
@@ -422,8 +576,11 @@ function createFilePreview() {
     contentUrl,
     wrapText,
     entryToken,
+    entryFileId,
     canEdit,
     isEditing,
+    hasUnsavedChanges,
+    discardConfirmOpen,
     draftText,
     isSaving,
     saveError,
@@ -431,6 +588,13 @@ function createFilePreview() {
     markdownEditTab,
     hasMore,
     isTruncated,
+    isSamePreviewTarget,
+    guardUnsaved,
+    confirmDiscard,
+    cancelDiscard,
+    requestOpen,
+    syncMovedCloudEntry,
+    syncMovedCloudFolder,
     open,
     close,
     reload,

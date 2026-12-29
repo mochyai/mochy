@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import type { CloudFile, DeleteImpact } from '@/features/cloud-space'
-import type { PreviewFile } from '@/features/file-preview'
+import { chatApiClient } from '@/shared/api/base'
+import {
+  invalidateCloudPreviewUrl,
+  useFilePreviewStore,
+  useInspectorPreviewStore,
+  type PreviewFile,
+} from '@/features/file-preview'
 import { fileSpaceTreeRevision } from './fileSpaceState'
 import { useFileSpaceActions } from './useFileSpaceActions'
 
@@ -14,17 +20,20 @@ const spaceApi = {
   download: vi.fn(),
 }
 
+const resolveCloudSpacePathsMock = vi.fn()
+
 vi.mock('@/features/cloud-space', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/cloud-space')>()
   return {
     ...actual,
     useCloudSpace: () => spaceApi,
+    resolveCloudSpacePaths: (...args: unknown[]) => resolveCloudSpacePathsMock(...args),
   }
 })
 
 const makeFile = (overrides: Partial<CloudFile> = {}): CloudFile => ({
   id: 'entry-1',
-  file_id: 'file-1',
+  file_id: 'f_file_1',
   name: 'notes.md',
   path: 'Documents/notes.md',
   is_dir: false,
@@ -47,7 +56,8 @@ const makeFolder = (overrides: Partial<CloudFile> = {}): CloudFile => ({
 
 const makePreviewFile = (overrides: Partial<PreviewFile> = {}): PreviewFile => ({
   source: 'cloud-space',
-  id: 'file-1',
+  id: 'f_file_1',
+  fileId: 'f_file_1',
   name: 'notes.md',
   path: 'Documents/notes.md',
   size: 256,
@@ -68,25 +78,37 @@ const makeImpact = (overrides: Partial<DeleteImpact> = {}): DeleteImpact => ({
 
 const createHarness = (opts?: {
   activeFileId?: string | null
-  currentFile?: PreviewFile | null
+  inspectorFile?: PreviewFile | null
+  chatFile?: PreviewFile | null
   menuEntryId?: string | null
 }) => {
   const activeFileId = ref<string | null>(opts?.activeFileId ?? null)
-  const currentFile = ref<PreviewFile | null>(opts?.currentFile ?? null)
   const menuEntryId = ref<string | null>(opts?.menuEntryId ?? 'menu-entry')
   const closeInspector = vi.fn()
+  const inspectorPreview = useInspectorPreviewStore()
+  const chatPreview = useFilePreviewStore()
+  if (opts?.inspectorFile !== undefined) inspectorPreview.currentFile = opts.inspectorFile
+  if (opts?.chatFile !== undefined) chatPreview.currentFile = opts.chatFile
   const actions = useFileSpaceActions({
     activeFileId,
-    currentFile,
     menuEntryId,
     closeInspector,
   })
-  return { activeFileId, currentFile, menuEntryId, closeInspector, actions }
+  return {
+    activeFileId,
+    menuEntryId,
+    closeInspector,
+    inspectorPreview,
+    chatPreview,
+    actions,
+  }
 }
 
 describe('useFileSpaceActions', () => {
   afterEach(() => {
     fileSpaceTreeRevision.value = 0
+    invalidateCloudPreviewUrl()
+    vi.restoreAllMocks()
   })
 
   it('creates a new folder, bumps tree revision, closes modal, and surfaces errors', async () => {
@@ -125,15 +147,19 @@ describe('useFileSpaceActions', () => {
     expect(actions.actionError.value).toBe('新建文件夹失败')
   })
 
-  it('opens the move modal and moves folders and files while keeping active preview synced', async () => {
+  it('opens the move modal and moves folders and files while keeping both preview stores synced', async () => {
     const file = makeFile()
     const folder = makeFolder()
-    const preview = makePreviewFile()
-    const { actions, menuEntryId, currentFile, activeFileId } = createHarness({
-      activeFileId: 'file-1',
-      currentFile: preview,
+    const inspectorFile = makePreviewFile()
+    const chatFile = makePreviewFile({ id: 'entry-1', fileId: 'f_file_1' })
+    const { actions, menuEntryId, inspectorPreview, chatPreview, activeFileId } = createHarness({
+      activeFileId: 'entry-1',
+      inspectorFile,
+      chatFile,
       menuEntryId: 'entry-1',
     })
+    inspectorPreview.isEditing = true
+    inspectorPreview.draftText = 'live edit'
 
     actions.moveError.value = 'previous error'
     actions.openMoveModal(file, 'rename')
@@ -142,38 +168,99 @@ describe('useFileSpaceActions', () => {
     expect(actions.moveMode.value).toBe('rename')
     expect(actions.moveTarget.value).toEqual(file)
 
-    spaceApi.moveEntry.mockResolvedValueOnce(file)
-    await actions.confirmMove({ entry: file, destPath: 'Documents/renamed.md' })
-    expect(spaceApi.moveEntry).toHaveBeenCalledWith('file-1', 'Documents/renamed.md')
-    expect(currentFile.value).toEqual({
-      ...preview,
+    const movedFile = makeFile({
+      id: 'entry-2',
+      file_id: 'f_file_1',
       name: 'renamed.md',
       path: 'Documents/renamed.md',
+      entry_token: 'tok-moved-2',
+      version: 2,
+    })
+    spaceApi.moveEntry.mockResolvedValueOnce(movedFile)
+    await actions.confirmMove({ entry: file, destPath: 'Documents/renamed.md' })
+    expect(spaceApi.moveEntry).toHaveBeenCalledWith('f_file_1', 'Documents/renamed.md')
+    expect(activeFileId.value).toBe('entry-2')
+    expect(inspectorPreview.currentFile).toMatchObject({
+      id: 'f_file_1',
+      fileId: 'f_file_1',
+      name: 'renamed.md',
+      path: 'Documents/renamed.md',
+      entryToken: 'tok-moved-2',
+      version: 2,
+    })
+    expect(inspectorPreview.entryToken).toBe('tok-moved-2')
+    expect(inspectorPreview.isEditing).toBe(true)
+    expect(inspectorPreview.draftText).toBe('live edit')
+    expect(chatPreview.currentFile).toMatchObject({
+      id: 'entry-2',
+      fileId: 'f_file_1',
+      name: 'renamed.md',
+      path: 'Documents/renamed.md',
+      entryToken: 'tok-moved-2',
+      version: 2,
     })
     expect(actions.moveTarget.value).toBeNull()
     expect(actions.moving.value).toBe(false)
     expect(fileSpaceTreeRevision.value).toBe(1)
 
-    // Matching by entry.id and fallback to entry.name when destPath ends with slash
-    activeFileId.value = 'entry-1'
-    spaceApi.moveEntry.mockResolvedValueOnce(file)
-    await actions.confirmMove({ entry: file, destPath: 'Documents/' })
-    expect(currentFile.value?.name).toBe('notes.md')
-    expect(currentFile.value?.path).toBe('Documents/')
-
     // Non-cloud-space preview stays untouched
-    currentFile.value = makePreviewFile({ source: 'container', name: 'remote.txt', path: '/a.txt' })
-    spaceApi.moveEntry.mockResolvedValueOnce(file)
+    inspectorPreview.currentFile = makePreviewFile({
+      source: 'container',
+      name: 'remote.txt',
+      path: '/a.txt',
+    })
+    spaceApi.moveEntry.mockResolvedValueOnce(movedFile)
     await actions.confirmMove({ entry: file, destPath: 'Projects/notes.md' })
-    expect(currentFile.value.name).toBe('remote.txt')
+    expect(inspectorPreview.currentFile.name).toBe('remote.txt')
 
-    // Moving a folder invokes moveFolder with folder.id
+    // Moving a folder invokes moveFolder and syncs open previews in both stores
+    inspectorPreview.currentFile = makePreviewFile({
+      id: 'f_nested_1',
+      fileId: 'f_nested_1',
+      name: 'nested.md',
+      path: 'Documents/Drafts/nested.md',
+    })
+    chatPreview.currentFile = makePreviewFile({
+      id: 'b64_nested',
+      fileId: undefined,
+      name: 'nested.md',
+      path: 'Documents/Drafts/nested.md',
+    })
+    const getSpy = vi.spyOn(chatApiClient, 'get').mockResolvedValueOnce({
+      data: {
+        url: '/api/cloud-space/files/f_nested_1/content',
+        expires_in: 300,
+        mode: 'proxy',
+        file_id: 'f_nested_1',
+        entry_token: 'tok-folder-refreshed',
+        version: 3,
+      },
+    } as never)
+    resolveCloudSpacePathsMock.mockResolvedValueOnce({
+      'Projects/Drafts/nested.md': makeFile({
+        id: 'b64_nested_new',
+        file_id: 'f_nested_1',
+        name: 'nested.md',
+        path: 'Projects/Drafts/nested.md',
+        entry_token: 'tok-folder-resolved',
+        version: 3,
+      }),
+    })
+
     actions.openMoveModal(folder, 'move')
     expect(actions.moveMode.value).toBe('move')
     spaceApi.moveFolder.mockResolvedValueOnce({ path: 'Projects/Drafts', moved_count: 1, folder })
     await actions.confirmMove({ entry: folder, destPath: 'Projects/Drafts' })
     expect(spaceApi.moveFolder).toHaveBeenCalledWith('dir-1', 'Projects/Drafts')
     expect(actions.moveTarget.value).toBeNull()
+
+    await vi.waitFor(() => {
+      expect(inspectorPreview.currentFile?.path).toBe('Projects/Drafts/nested.md')
+      expect(inspectorPreview.entryToken).toBe('tok-folder-refreshed')
+      expect(chatPreview.currentFile?.id).toBe('b64_nested_new')
+      expect(chatPreview.entryToken).toBe('tok-folder-resolved')
+    })
+    getSpy.mockRestore()
 
     // Error handling keeps moveTarget open and surfaces error message
     actions.openMoveModal(file, 'move')

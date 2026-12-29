@@ -1,22 +1,29 @@
-import { ref, type Ref } from 'vue'
+import { isReadonly, ref, type Ref } from 'vue'
 import { normalizeApiError } from '@/shared/api/errors'
 import {
   cloudEntryKey,
+  resolveCloudSpacePaths,
   useCloudSpace,
   type CloudFile,
   type DeleteImpact,
 } from '@/features/cloud-space'
-import type { PreviewFile } from '@/features/file-preview'
+import { useFilePreviewStore, useInspectorPreviewStore } from '@/features/file-preview'
 import { bumpFileSpaceTree } from './fileSpaceState'
+
+const resolveMovedPathMeta = async (path: string) => {
+  const files = await resolveCloudSpacePaths([path])
+  return files[path] ?? files[`/${path}`] ?? null
+}
 
 export function useFileSpaceActions(options: {
   activeFileId: Ref<string | null>
-  currentFile: Ref<PreviewFile | null>
   menuEntryId: Ref<string | null>
   closeInspector: () => void
 }) {
   const { moveEntry, moveFolder, getDeleteImpact, deleteWithImpact, createFolder, download } =
     useCloudSpace()
+  const inspectorPreview = useInspectorPreviewStore()
+  const chatPreview = useFilePreviewStore()
 
   const newFolderOpen = ref(false)
   const creatingFolder = ref(false)
@@ -59,19 +66,41 @@ export function useFileSpaceActions(options: {
     try {
       const key = cloudEntryKey(payload.entry)
       if (payload.entry.is_dir) {
-        await moveFolder(payload.entry.id, payload.destPath)
+        const movedFolder = await moveFolder(payload.entry.id, payload.destPath)
+        const nextDirPath = movedFolder?.path || payload.destPath
+        for (const previewStore of [inspectorPreview, chatPreview]) {
+          void previewStore.syncMovedCloudFolder(
+            payload.entry.path,
+            nextDirPath,
+            resolveMovedPathMeta
+          )
+        }
       } else {
-        await moveEntry(key, payload.destPath)
+        const moved = await moveEntry(key, payload.destPath)
+        const fallbackName = payload.destPath.split('/').pop() || payload.entry.name
+        const movedTarget = {
+          id: moved?.id || payload.entry.id,
+          ...(moved?.file_id
+            ? { file_id: moved.file_id }
+            : payload.entry.file_id
+              ? { file_id: payload.entry.file_id }
+              : {}),
+          ...(moved?.entry_token ? { entry_token: moved.entry_token } : {}),
+          ...(moved?.version !== undefined ? { version: moved.version } : {}),
+          name: moved?.name || fallbackName,
+          path: moved?.path || payload.destPath,
+        }
+        for (const previewStore of [inspectorPreview, chatPreview]) {
+          previewStore.syncMovedCloudEntry(
+            { id: payload.entry.id, file_id: payload.entry.file_id, path: payload.entry.path },
+            movedTarget
+          )
+        }
         if (
-          (options.activeFileId.value === payload.entry.id || options.activeFileId.value === key) &&
-          options.currentFile.value?.source === 'cloud-space'
+          !isReadonly(options.activeFileId) &&
+          (options.activeFileId.value === payload.entry.id || options.activeFileId.value === key)
         ) {
-          const nextName = payload.destPath.split('/').pop() || payload.entry.name
-          options.currentFile.value = {
-            ...options.currentFile.value,
-            name: nextName,
-            path: payload.destPath,
-          }
+          options.activeFileId.value = movedTarget.id
         }
       }
       bumpFileSpaceTree()

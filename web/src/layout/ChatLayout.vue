@@ -253,6 +253,7 @@ const handleTreePreviewFile = (entry: CloudFile) => {
   const previewPayload: PreviewFile = {
     source: 'cloud-space',
     id: key,
+    ...(entry.file_id ? { fileId: entry.file_id } : {}),
     ...(entry.entry_token ? { entryToken: entry.entry_token } : {}),
     ...(entry.version !== undefined ? { version: entry.version } : {}),
     name: entry.name,
@@ -269,7 +270,7 @@ const handleTreePreviewFile = (entry: CloudFile) => {
     void goToFiles(dir, { openMobile: isMobile.value })
     return
   }
-  void chatFilePreview.open(previewPayload)
+  chatFilePreview.requestOpen(previewPayload)
 }
 
 type QuotedSpaceFileInput = {

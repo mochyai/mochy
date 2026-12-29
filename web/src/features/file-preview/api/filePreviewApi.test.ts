@@ -329,6 +329,95 @@ describe('filePreviewApi', () => {
     expect(apiGet).toHaveBeenCalledTimes(2)
   })
 
+  it('captures fileId from X-File-Id and download-url metadata and sends expected_file_id on save', async () => {
+    const apiGet = vi.spyOn(chatApiClient, 'get').mockImplementation(async (url) => {
+      if (String(url).includes('/download-url')) {
+        return {
+          data: {
+            url: '/api/cloud-space/files/opaque%2Fid/content',
+            expires_in: 300,
+            mode: 'proxy',
+            size: 5,
+            content_type: 'text/plain',
+            file_id: 'f_meta_1',
+            entry_token: 'tok-meta-1',
+            version: 2,
+          },
+        } as never
+      }
+      return {
+        status: 206,
+        data: new TextEncoder().encode('hello').buffer,
+        headers: {
+          'content-range': 'bytes 0-4/5',
+          'content-type': 'text/plain',
+          'x-entry-token': 'tok-hdr-1',
+          'x-file-id': 'f_hdr_1',
+        },
+      } as never
+    })
+
+    const chunk = await fetchPreviewRange(cloudFile, 0, 4)
+    expect(chunk.entryToken).toBe('tok-hdr-1')
+    expect(chunk.fileId).toBe('f_hdr_1')
+
+    await expect(fetchCloudEntryMeta('opaque/id')).resolves.toEqual({
+      fileId: 'f_meta_1',
+      entryToken: 'tok-meta-1',
+      version: 2,
+      size: 5,
+      contentType: 'text/plain',
+    })
+
+    const apiPut = vi.spyOn(chatApiClient, 'put').mockResolvedValueOnce({
+      data: {
+        id: 'opaque/id',
+        file_id: 'f_hdr_1',
+        entry_token: 'tok-saved-2',
+        version: 3,
+        size: 7,
+        content_type: 'text/plain',
+      },
+    } as never)
+    await expect(
+      saveCloudPreviewContent('opaque/id', 'updated', 'tok-hdr-1', 'f_hdr_1')
+    ).resolves.toMatchObject({
+      file_id: 'f_hdr_1',
+      entry_token: 'tok-saved-2',
+      version: 3,
+    })
+    expect(apiPut).toHaveBeenCalledWith(
+      '/api/cloud-space/entries/opaque%2Fid/content',
+      { content: 'updated', expected_token: 'tok-hdr-1', expected_file_id: 'f_hdr_1' },
+      expect.any(Object)
+    )
+
+    // Saving invalidates cache for the saved id so subsequent metadata fetches hit the backend.
+    apiGet.mockClear()
+    apiGet.mockResolvedValueOnce({
+      data: {
+        url: 'https://storage.example.test/bucket/obj?sig=2',
+        expires_in: 300,
+        mode: 'direct',
+        size: 7,
+        content_type: 'text/plain',
+        file_id: 'f_hdr_1',
+        entry_token: 'tok-saved-2',
+        version: 3,
+      },
+    } as never)
+    vi.spyOn(axios, 'get').mockResolvedValueOnce({
+      status: 206,
+      data: new TextEncoder().encode('updated').buffer,
+      headers: { 'content-range': 'bytes 0-6/7', 'content-type': 'text/plain' },
+    } as never)
+
+    const directChunk = await fetchPreviewRange(cloudFile, 0, 6)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(directChunk.fileId).toBe('f_hdr_1')
+    expect(directChunk.entryToken).toBe('tok-saved-2')
+  })
+
   it('builds environment file URLs and probes environment file sizes across 206, 200, 416 empty, and errors', async () => {
     expect(envFileContentUrl('env/1', '/workspace/a b.png')).toContain(
       '/api/environments/env%2F1/files/content?path=%2Fworkspace%2Fa+b.png'

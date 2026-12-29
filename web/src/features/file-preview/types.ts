@@ -5,6 +5,7 @@ export type PreviewKind = 'text' | 'markdown' | 'image' | 'pdf' | 'unsupported'
 export interface PreviewFile {
   source: PreviewSource
   id: string
+  fileId?: string
   entryToken?: string
   version?: number
   containerId?: string
@@ -25,6 +26,15 @@ export interface PreviewChunk {
   end: number
   total: number
   entryToken?: string
+  fileId?: string
+}
+
+export interface CloudEntryMeta {
+  fileId?: string
+  entryToken?: string
+  version?: number
+  size?: number
+  contentType?: string
 }
 
 export type PdfPreviewResult =
