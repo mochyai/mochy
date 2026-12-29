@@ -224,8 +224,8 @@ func TestCreateModelClaimsHiddenOfficialSeedAndPreservesHiddenOrder(t *testing.T
 			Models: []app.SystemListing{{Model: "hidden-1"}, {Model: "hidden-2"}},
 		}},
 	)
-	allowed := false
 	runCompat(t, deployCfg{defaults: dep.Defaults, system: dep.Channels}, func(t *testing.T, e *compatEnv) {
+		allowed := false
 		e.system.SetOfficialOnly(dep.OfficialModels)
 		e.system.SetGate(func(context.Context, kernel.OwnerID) (app.ChannelAccess, error) {
 			return app.ChannelAccess{Allow: func(string) bool { return allowed }}, nil
