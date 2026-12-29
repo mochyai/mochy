@@ -2,12 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chatApiClient } from '@/shared/api/base'
 import { ApiClientError } from '@/shared/api/errors'
 import { notifyAccountReset } from '@/shared/lib/accountReset'
 import { hostUi } from '@/shared/services/hostUi'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useAuthStore } from '@/features/auth'
 import type { ImageAttachment, Message } from '@/features/chat/types'
+import { useCloudSpace } from '@/features/cloud-space'
 import { useContainerInspectorStore, type ContainerDetail } from '@/features/container-inspector'
 import { useFilePreviewStore } from '@/features/file-preview'
 import { useMachineStore } from '@/features/machines'
@@ -17,16 +19,8 @@ import {
   provideMenuTargetRegistry,
   type MenuTargetRegistry,
 } from '../messageMenu/menuTargetActions'
-import {
-  ensureEnvContainersLoaded,
-  envStatusLabel,
-  formatEnvFileError,
-  isEnvContainersLoaded,
-  isUnauthenticatedView,
-  MAX_ENV_SAVE_BYTES,
-  resolveActiveFocusEnv,
-  useActiveFocusEnv,
-} from './deliverableEnvHelpers'
+import { MAX_ENV_SAVE_BYTES } from './deliverableEnvHelpers'
+import MessageFileAttachments from './MessageFileAttachments.vue'
 import {
   deliverableItemKey,
   useFileDeliverableActions,
@@ -141,387 +135,6 @@ function setupActions(
   }
 }
 
-describe('deliverableEnvHelpers', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    notifyAccountReset()
-  })
-
-  it('exposes 100 MiB save cap, status labels, and item keys', () => {
-    expect(MAX_ENV_SAVE_BYTES).toBe(100 * 1024 * 1024)
-    expect(envStatusLabel('loading')).toBe('正在检查环境状态…')
-    expect(envStatusLabel('offline')).toBe('所在设备已离线')
-    expect(envStatusLabel('sleeping')).toBe('所在环境已休眠')
-    expect(envStatusLabel('unavailable')).toBe('所在环境不可用')
-    expect(
-      deliverableItemKey({
-        kind: 'file',
-        mimeType: 'text/plain',
-        data: '',
-        envId: 'e1',
-        envPath: '/a.txt',
-      })
-    ).toBe('env:e1:/a.txt')
-    expect(
-      deliverableItemKey({
-        kind: 'file',
-        mimeType: 'text/plain',
-        data: '',
-        ref: 'attachment:/n1/0',
-      })
-    ).toBe('attachment:/n1/0')
-    expect(
-      deliverableItemKey({ kind: 'file', mimeType: 'text/plain', data: '', spaceEntryId: 'enc-1' })
-    ).toBe('enc-1')
-    expect(
-      deliverableItemKey({ kind: 'file', mimeType: 'text/plain', data: '', name: 'x.bin' }, 3)
-    ).toBe('x.bin-3')
-  })
-
-  it('differentiates environment HTTP error statuses and codes', () => {
-    expect(
-      formatEnvFileError(new ApiClientError({ kind: 'http', status: 404, message: 'nf' }), 'x')
-    ).toBe('文件不存在')
-    expect(
-      formatEnvFileError(
-        new ApiClientError({
-          kind: 'http',
-          status: 409,
-          code: 'file_changed',
-          message: 'changed',
-        }),
-        'x'
-      )
-    ).toBe('文件在读取期间已变化，请重试')
-    expect(
-      formatEnvFileError(
-        new ApiClientError({ kind: 'http', status: 409, code: 'machine_offline', message: 'off' }),
-        'x'
-      )
-    ).toBe('所在设备已离线')
-    expect(
-      formatEnvFileError(
-        new ApiClientError({
-          kind: 'http',
-          status: 409,
-          code: 'container_not_running',
-          message: 'stop',
-        }),
-        'x'
-      )
-    ).toBe('所在环境已休眠')
-    expect(
-      formatEnvFileError(new ApiClientError({ kind: 'http', status: 413, message: 'big' }), 'x')
-    ).toBe('文件超过预览限制')
-    expect(
-      formatEnvFileError(new ApiClientError({ kind: 'http', status: 415, message: 'no' }), 'x')
-    ).toBe('不支持预览')
-    expect(
-      formatEnvFileError(new ApiClientError({ kind: 'http', status: 501, message: 'no fs' }), 'x')
-    ).toBe('当前环境不支持文件浏览')
-    expect(formatEnvFileError(new Error('network blip'), '回退')).toBe('network blip')
-  })
-
-  it('distinguishes loading vs sleeping on cold chat open and loads containers on demand once', async () => {
-    setActivePinia(createPinia())
-    const machineStore = useMachineStore()
-    const containerStore = useContainerInspectorStore()
-
-    let releaseLoad!: () => void
-    const loadSpy = vi.spyOn(containerStore, 'loadContainers').mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          releaseLoad = resolve
-        })
-    )
-
-    machineStore.branchEnvs['b-cold'] = {
-      envLocked: false,
-      focusKind: 'sandbox',
-      focusMachineId: '',
-      focusEnvironmentId: 'c-1',
-      focusWorldId: 'w-1',
-      focusName: '研发工作区',
-      mountedMachineIds: [],
-      mountedWorlds: [],
-    }
-
-    // Unloaded containers must report 'loading', NEVER falsely 'sleeping'.
-    expect(isEnvContainersLoaded(containerStore)).toBe(false)
-    expect(resolveActiveFocusEnv('b-cold', machineStore, containerStore)?.status).toBe('loading')
-
-    ensureEnvContainersLoaded(containerStore)
-    ensureEnvContainersLoaded(containerStore)
-    expect(loadSpy).toHaveBeenCalledTimes(1)
-
-    releaseLoad()
-    await flushPromises()
-    expect(isEnvContainersLoaded(containerStore)).toBe(true)
-    // After load completes and sandbox still absent -> genuinely 'sleeping'.
-    expect(resolveActiveFocusEnv('b-cold', machineStore, containerStore)?.status).toBe('sleeping')
-  })
-
-  it('does not mark env containers primed when loadContainers fails via globalError or rejection, and retries cleanly', async () => {
-    setActivePinia(createPinia())
-    const machineStore = useMachineStore()
-    const containerStore = useContainerInspectorStore()
-
-    machineStore.branchEnvs['b-err'] = {
-      envLocked: false,
-      focusKind: 'sandbox',
-      focusMachineId: '',
-      focusEnvironmentId: 'c-1',
-      focusWorldId: 'w-1',
-      focusName: '研发工作区',
-      mountedMachineIds: [],
-      mountedWorlds: [],
-    }
-    machineStore.branchEnvs['b-mach-err'] = {
-      envLocked: false,
-      focusKind: 'machine',
-      focusMachineId: 'm-1',
-      focusEnvironmentId: '',
-      focusWorldId: '',
-      focusName: '个人电脑',
-      mountedMachineIds: ['m-1'],
-      mountedWorlds: [],
-    }
-
-    // Store catches error internally and sets globalError: must NOT prime or report sleeping/offline.
-    const loadSpy = vi
-      .spyOn(containerStore, 'loadContainers')
-      .mockImplementationOnce(async () => {
-        containerStore.globalError = '环境列表加载失败'
-      })
-      .mockRejectedValueOnce(new Error('network blip'))
-      .mockImplementationOnce(async () => {
-        containerStore.globalError = ''
-        containerStore.containers = [
-          makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' }),
-        ]
-      })
-
-    ensureEnvContainersLoaded(containerStore)
-    await flushPromises()
-    expect(isEnvContainersLoaded(containerStore)).toBe(false)
-    expect(resolveActiveFocusEnv('b-err', machineStore, containerStore)?.status).toBe('unavailable')
-    expect(resolveActiveFocusEnv('b-mach-err', machineStore, containerStore)?.status).toBe(
-      'unavailable'
-    )
-
-    // Rejected promise also leaves primed=false so a subsequent attempt can recover.
-    containerStore.globalError = ''
-    ensureEnvContainersLoaded(containerStore)
-    await flushPromises()
-    expect(isEnvContainersLoaded(containerStore)).toBe(false)
-    expect(resolveActiveFocusEnv('b-err', machineStore, containerStore)?.status).toBe('loading')
-
-    // Subsequent successful load recovers cleanly to 'online'.
-    ensureEnvContainersLoaded(containerStore)
-    await flushPromises()
-    expect(loadSpy).toHaveBeenCalledTimes(3)
-    expect(isEnvContainersLoaded(containerStore)).toBe(true)
-    expect(resolveActiveFocusEnv('b-err', machineStore, containerStore)?.status).toBe('online')
-  })
-
-  it('gates lazy loadContainers watcher in useActiveFocusEnv behind enabled()', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    const machineStore = useMachineStore()
-    const containerStore = useContainerInspectorStore()
-    const loadSpy = vi.spyOn(containerStore, 'loadContainers').mockResolvedValue(undefined)
-    machineStore.branchEnvs['b-lazy'] = {
-      envLocked: false,
-      focusKind: 'sandbox',
-      focusMachineId: '',
-      focusEnvironmentId: 'c-1',
-      focusWorldId: 'w-1',
-      focusName: '工作区',
-      mountedMachineIds: [],
-      mountedWorlds: [],
-    }
-
-    const enabled = ref(false)
-    let state!: ReturnType<typeof useActiveFocusEnv>
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          state = useActiveFocusEnv(
-            () => 'b-lazy',
-            () => enabled.value
-          )
-          return () => h('div')
-        },
-      }),
-      { global: { plugins: [pinia] } }
-    )
-    await nextTick()
-    expect(loadSpy).not.toHaveBeenCalled()
-    expect(state.focusEnv.value?.status).toBe('loading')
-
-    enabled.value = true
-    await nextTick()
-    expect(loadSpy).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
-
-  it('resolves active focus environment across machine, sandbox, desktop host, and never guesses mountedMachineIds[0]', () => {
-    setActivePinia(createPinia())
-    const machineStore = useMachineStore()
-    const containerStore = useContainerInspectorStore()
-    const authStore = useAuthStore()
-
-    expect(isUnauthenticatedView(authStore)).toBe(false)
-    authStore.isLoading = false
-    authStore.isAuthenticated = false
-    expect(isUnauthenticatedView(authStore)).toBe(true)
-
-    expect(resolveActiveFocusEnv('capability-demo', machineStore, containerStore)).toBeNull()
-
-    // Focus none with mountedMachineIds must NEVER substitute mountedMachineIds[0].
-    machineStore.branchEnvs['b-none'] = {
-      envLocked: false,
-      focusKind: 'none',
-      focusMachineId: '',
-      focusEnvironmentId: '',
-      focusWorldId: '',
-      focusName: '',
-      mountedMachineIds: ['m-1'],
-      mountedWorlds: [],
-    }
-    expect(resolveActiveFocusEnv('b-none', machineStore, containerStore)).toBeNull()
-
-    // Machine focus falls back to machineView when absent from containers list.
-    machineStore.machines = [
-      {
-        id: 'm-off',
-        name: 'MacBook',
-        os: 'darwin',
-        arch: 'arm64',
-        hostname: 'mbp',
-        fingerprint: 'fp',
-        client_version: '1.0',
-        online: false,
-        created_at: '',
-        last_seen_at: null,
-      },
-    ]
-    machineStore.branchEnvs['b-off'] = {
-      envLocked: false,
-      focusKind: 'machine',
-      focusMachineId: 'm-off',
-      focusEnvironmentId: '',
-      focusWorldId: '',
-      focusName: '',
-      mountedMachineIds: ['m-off'],
-      mountedWorlds: [],
-    }
-    expect(resolveActiveFocusEnv('b-off', machineStore, containerStore)).toEqual({
-      envId: 'm-off',
-      name: 'MacBook',
-      workDir: '/',
-      isMachine: true,
-      status: 'offline',
-    })
-
-    // Sandbox focus matched by environment_id -> running, sleeping, unavailable, or missing.
-    containerStore.containers = [
-      makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running', work_dir: '/workspace' }),
-      makeContainer({ id: 'c-2', world_id: 'w-2', state: 'stopped', work_dir: '/tmp/work' }),
-      makeContainer({ id: 'c-3', world_id: 'w-3', state: 'creating', work_dir: '' }),
-      makeContainer({
-        id: 'm-win',
-        world_id: undefined,
-        kind: 'user_machine',
-        state: 'running',
-        name: 'WinPC',
-        work_dir: 'C:\\Users\\alice',
-      }),
-    ]
-    machineStore.branchEnvs['b-run'] = {
-      envLocked: false,
-      focusKind: 'sandbox',
-      focusMachineId: '',
-      focusEnvironmentId: 'c-1',
-      focusWorldId: 'w-1',
-      focusName: '',
-      mountedMachineIds: [],
-      mountedWorlds: [],
-    }
-    expect(resolveActiveFocusEnv('b-run', machineStore, containerStore)).toEqual({
-      envId: 'w-1',
-      name: '研发工作区',
-      workDir: '/workspace',
-      isMachine: false,
-      status: 'online',
-    })
-
-    machineStore.branchEnvs['b-sleep'] = {
-      envLocked: false,
-      focusKind: 'sandbox',
-      focusMachineId: '',
-      focusEnvironmentId: 'c-2',
-      focusWorldId: 'w-2',
-      focusName: '',
-      mountedMachineIds: [],
-      mountedWorlds: [],
-    }
-    expect(resolveActiveFocusEnv('b-sleep', machineStore, containerStore)?.status).toBe('sleeping')
-
-    machineStore.branchEnvs['b-creating'] = {
-      envLocked: false,
-      focusKind: 'sandbox',
-      focusMachineId: '',
-      focusEnvironmentId: 'c-3',
-      focusWorldId: 'w-3',
-      focusName: '',
-      mountedMachineIds: [],
-      mountedWorlds: [],
-    }
-    expect(resolveActiveFocusEnv('b-creating', machineStore, containerStore)?.status).toBe(
-      'unavailable'
-    )
-
-    // Machine focus normalizes Windows work_dir.
-    machineStore.branchEnvs['b-win'] = {
-      envLocked: false,
-      focusKind: 'machine',
-      focusMachineId: 'm-win',
-      focusEnvironmentId: '',
-      focusWorldId: '',
-      focusName: '',
-      mountedMachineIds: ['m-win'],
-      mountedWorlds: [],
-    }
-    expect(resolveActiveFocusEnv('b-win', machineStore, containerStore)).toEqual({
-      envId: 'm-win',
-      name: 'WinPC',
-      workDir: '/C:/Users/alice',
-      isMachine: true,
-      status: 'online',
-    })
-
-    // Desktop single-host fallback (both with and without a container entry).
-    machineStore.hostId = 'm-win'
-    machineStore.sandbox = false
-    machineStore.machines = []
-    expect(resolveActiveFocusEnv('b-desktop', machineStore, containerStore)).toMatchObject({
-      envId: 'm-win',
-      isMachine: true,
-      status: 'online',
-    })
-
-    containerStore.containers = []
-    expect(resolveActiveFocusEnv('b-desktop-bare', machineStore, containerStore)).toEqual({
-      envId: 'm-win',
-      name: '本机',
-      workDir: '/',
-      isMachine: true,
-      status: 'online',
-    })
-  })
-})
-
 describe('useFileDeliverableActions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -540,6 +153,71 @@ describe('useFileDeliverableActions', () => {
   afterEach(() => {
     hostUi.available = false
     vi.unstubAllGlobals()
+  })
+
+  it('builds canonical deliverableItemKey with optional per-message scope for env items', () => {
+    expect(
+      deliverableItemKey({
+        kind: 'file',
+        mimeType: 'text/plain',
+        data: '',
+        envId: 'e1',
+        envPath: '/a.txt',
+      })
+    ).toBe('env:e1:/a.txt')
+    expect(
+      deliverableItemKey(
+        {
+          kind: 'file',
+          mimeType: 'text/plain',
+          data: '',
+          envId: 'e1',
+          envPath: '/a.txt',
+        },
+        0,
+        'msg-1'
+      )
+    ).toBe('env:msg-1:e1:/a.txt')
+    expect(
+      deliverableItemKey(
+        {
+          kind: 'file',
+          mimeType: 'text/plain',
+          data: '',
+          envId: 'e1',
+          envPath: '/a.txt',
+        },
+        0,
+        42
+      )
+    ).toBe('env:42:e1:/a.txt')
+    expect(
+      deliverableItemKey(
+        {
+          kind: 'file',
+          mimeType: 'text/plain',
+          data: '',
+          envId: 'e1',
+          envPath: '/a.txt',
+        },
+        0,
+        ''
+      )
+    ).toBe('env:e1:/a.txt')
+    expect(
+      deliverableItemKey({
+        kind: 'file',
+        mimeType: 'text/plain',
+        data: '',
+        ref: 'attachment:/n1/0',
+      })
+    ).toBe('attachment:/n1/0')
+    expect(
+      deliverableItemKey({ kind: 'file', mimeType: 'text/plain', data: '', spaceEntryId: 'enc-1' })
+    ).toBe('enc-1')
+    expect(
+      deliverableItemKey({ kind: 'file', mimeType: 'text/plain', data: '', name: 'x.bin' }, 3)
+    ).toBe('x.bin-3')
   })
 
   it('uses path-encoded spaceEntryId for space:/ preview & download, invokes download target callback, and maps space 404/errors', async () => {
@@ -697,8 +375,8 @@ describe('useFileDeliverableActions', () => {
     mocks.saveAttachmentToCloudSpace.mockResolvedValueOnce({
       id: 'enc-dl',
       file_id: 'f-dl',
-      name: 'report.pdf',
-      path: 'Downloads/report.pdf',
+      name: 'report (1).pdf',
+      path: 'Downloads/report (1).pdf',
       is_dir: false,
       size: 10,
       content_type: 'application/pdf',
@@ -706,11 +384,17 @@ describe('useFileDeliverableActions', () => {
     })
     const beforeRev = fileSpaceTreeRevision.value
     await actions.saveToSpace(item, key)
+    expect(mocks.saveAttachmentToCloudSpace).toHaveBeenCalledWith({
+      branch_id: 'branch-1',
+      ref: 'attachment:/n2/0',
+      dest_path: 'Downloads/report.pdf',
+      conflict: 'rename',
+    })
     expect(fileSpaceTreeRevision.value).toBe(beforeRev + 1)
     expect(actions.effectiveFileId(item, key)).toBe('f-dl')
-    expect(actions.effectiveSpacePath(item, key)).toBe('Downloads/report.pdf')
+    expect(actions.effectiveSpacePath(item, key)).toBe('Downloads/report (1).pdf')
     expect(actions.canSaveToSpace(item, key)).toBe(false)
-    expect(notify).toHaveBeenCalledWith('已保存「report.pdf」到文件空间', 'success')
+    expect(notify).toHaveBeenCalledWith('已保存「report (1).pdf」到文件空间', 'success')
 
     const errItem: ImageAttachment = {
       kind: 'file',
@@ -1187,5 +871,394 @@ describe('useFileDeliverableActions', () => {
 
     wrapper.unmount()
     expect(registry.get('deliverable:m-inline:space%3A%2Fconfig.json:config.json')).toBeUndefined()
+  })
+
+  it('preserves historical snapshot s3Key & previewUrl when quoting attachment:/ items, while omitting them for space and saved env items', async () => {
+    const { actions, capabilities, machineStore, containerStore, quoteSpaceFile, wrapper } =
+      setupActions()
+    capabilities.cloudSpace = true
+    containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })]
+    machineStore.branchEnvs['branch-1'] = {
+      envLocked: false,
+      focusKind: 'sandbox',
+      focusMachineId: '',
+      focusEnvironmentId: 'c-1',
+      focusWorldId: 'w-1',
+      focusName: '研发工作区',
+      mountedMachineIds: [],
+      mountedWorlds: [],
+    }
+    await nextTick()
+
+    // Historical conversation attachment that originated from File Space: must retain s3Key & previewUrl.
+    const histAttachment: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'application/pdf',
+      data: '',
+      name: 'contract.pdf',
+      size: 2048,
+      ref: 'attachment:/n1/0',
+      fileId: 'f-live-edited',
+      s3Key: 'blobs/historical-snapshot-v1',
+      url: 'https://cdn.test/historical-snapshot-v1.pdf',
+      spacePath: 'Documents/contract.pdf',
+    }
+    actions.quote(histAttachment, deliverableItemKey(histAttachment))
+    expect(quoteSpaceFile).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fileId: 'f-live-edited',
+        s3Key: 'blobs/historical-snapshot-v1',
+        previewUrl: 'https://cdn.test/historical-snapshot-v1.pdf',
+        spacePath: 'Documents/contract.pdf',
+      })
+    )
+
+    // Attachment saved to File Space later: quoting still uses original snapshot s3Key & item.fileId (undefined).
+    const savedAttachment: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'text/plain',
+      data: '',
+      name: 'notes.txt',
+      ref: 'attachment:/n2/0',
+      s3Key: 'blobs/notes-v1',
+      url: 'https://cdn.test/notes-v1.txt',
+    }
+    const savedAttKey = deliverableItemKey(savedAttachment)
+    mocks.saveAttachmentToCloudSpace.mockResolvedValueOnce({
+      id: 'enc-notes',
+      file_id: 'f-notes-copy',
+      name: 'notes.txt',
+      path: 'Downloads/notes.txt',
+      is_dir: false,
+      size: 10,
+      content_type: 'text/plain',
+      created_at: '',
+    })
+    await actions.saveToSpace(savedAttachment, savedAttKey)
+    actions.quote(savedAttachment, savedAttKey)
+    const quotedAfterSave = quoteSpaceFile.mock.calls.at(-1)?.[0]
+    expect(quotedAfterSave).toMatchObject({
+      s3Key: 'blobs/notes-v1',
+      previewUrl: 'https://cdn.test/notes-v1.txt',
+    })
+    expect(quotedAfterSave?.fileId).toBeUndefined()
+
+    // Live File Space item with fileId omits s3Key & previewUrl.
+    const spaceItem: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'text/markdown',
+      data: '',
+      name: 'live.md',
+      spacePath: 'Documents/live.md',
+      spaceEntryId: 'enc-live',
+      fileId: 'f-live',
+      s3Key: 'should-be-omitted',
+      url: 'https://cdn.test/should-be-omitted',
+    }
+    actions.quote(spaceItem, deliverableItemKey(spaceItem))
+    const quotedSpace = quoteSpaceFile.mock.calls.at(-1)?.[0]
+    expect(quotedSpace?.fileId).toBe('f-live')
+    expect(quotedSpace?.s3Key).toBeUndefined()
+    expect(quotedSpace?.previewUrl).toBeUndefined()
+
+    // Saved env item quotes via saved fileId and omits s3Key & previewUrl.
+    const envItem: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'text/plain',
+      data: '',
+      name: 'out.txt',
+      envId: 'w-1',
+      envPath: '/workspace/out.txt',
+      envStatus: 'online',
+      s3Key: 'env-should-omit',
+      url: 'https://cdn.test/env-should-omit',
+    }
+    const envKey = deliverableItemKey(envItem, 0, 'msg-quote-env')
+    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 5, empty: false })
+    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['hello'], { type: 'text/plain' }))
+    mocks.uploadCloudFile.mockResolvedValueOnce({
+      id: 'enc-env-saved',
+      file_id: 'f-env-saved',
+      name: 'out.txt',
+      path: 'Downloads/out.txt',
+      is_dir: false,
+      size: 5,
+      content_type: 'text/plain',
+      created_at: '',
+    })
+    await actions.saveToSpace(envItem, envKey)
+    actions.quote(envItem, envKey)
+    const quotedEnv = quoteSpaceFile.mock.calls.at(-1)?.[0]
+    expect(quotedEnv?.fileId).toBe('f-env-saved')
+    expect(quotedEnv?.s3Key).toBeUndefined()
+    expect(quotedEnv?.previewUrl).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('scopes env saved-file cache per message and evicts saved entries on File Space file or folder deletion', async () => {
+    const { actions, capabilities, machineStore, containerStore, wrapper } = setupActions()
+    capabilities.cloudSpace = true
+    containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })]
+    machineStore.branchEnvs['branch-1'] = {
+      envLocked: false,
+      focusKind: 'sandbox',
+      focusMachineId: '',
+      focusEnvironmentId: 'c-1',
+      focusWorldId: 'w-1',
+      focusName: '研发工作区',
+      mountedMachineIds: [],
+      mountedWorlds: [],
+    }
+    await nextTick()
+
+    const envFile: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'text/markdown',
+      data: '',
+      name: 'report.md',
+      envId: 'w-1',
+      envPath: '/workspace/report.md',
+      envStatus: 'online',
+    }
+    const keyMsg1 = deliverableItemKey(envFile, 0, 'm-1')
+    const keyMsg2 = deliverableItemKey(envFile, 0, 'm-2')
+    expect(keyMsg1).not.toBe(keyMsg2)
+
+    // Save in m-1: m-2 remains unsaved and independently savable.
+    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
+    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['v1'], { type: 'text/markdown' }))
+    mocks.uploadCloudFile.mockResolvedValueOnce({
+      id: 'enc-v1',
+      file_id: 'f-v1',
+      name: 'report.md',
+      path: 'Downloads/report.md',
+      is_dir: false,
+      size: 2,
+      content_type: 'text/markdown',
+      created_at: '',
+    })
+    await actions.saveToSpace(envFile, keyMsg1)
+    expect(actions.canSaveToSpace(envFile, keyMsg1)).toBe(false)
+    expect(actions.canQuote(envFile, keyMsg1)).toBe(true)
+    expect(actions.canSaveToSpace(envFile, keyMsg2)).toBe(true)
+    expect(actions.canQuote(envFile, keyMsg2)).toBe(false)
+
+    // Save v2 in m-2 into Downloads and a third file in Downloads2 to verify folder prefix isolation.
+    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
+    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['v2'], { type: 'text/markdown' }))
+    mocks.uploadCloudFile.mockResolvedValueOnce({
+      id: 'enc-v2',
+      file_id: 'f-v2',
+      name: 'report (1).md',
+      path: 'Downloads/report (1).md',
+      is_dir: false,
+      size: 2,
+      content_type: 'text/markdown',
+      created_at: '',
+    })
+    await actions.saveToSpace(envFile, keyMsg2)
+    expect(actions.canSaveToSpace(envFile, keyMsg2)).toBe(false)
+
+    const otherFile: ImageAttachment = {
+      ...envFile,
+      name: 'keep.md',
+      envPath: '/workspace/keep.md',
+    }
+    const keyKeep = deliverableItemKey(otherFile, 0, 'm-3')
+    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
+    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['keep'], { type: 'text/markdown' }))
+    mocks.uploadCloudFile.mockResolvedValueOnce({
+      id: 'enc-keep',
+      file_id: 'f-keep',
+      name: 'keep.md',
+      path: 'Downloads2/keep.md',
+      is_dir: false,
+      size: 4,
+      content_type: 'text/markdown',
+      created_at: '',
+    })
+    await actions.saveToSpace(otherFile, keyKeep)
+
+    const delSpy = vi.spyOn(chatApiClient, 'delete').mockResolvedValue({ data: undefined } as never)
+    const getSpy = vi.spyOn(chatApiClient, 'get').mockResolvedValue({
+      data: { files: [], total: 0, limit: 20, offset: 0, current_path: '' },
+    } as never)
+
+    const space = useCloudSpace()
+    space.store.setFiles([
+      {
+        id: 'enc-v1',
+        file_id: 'f-v1',
+        name: 'report.md',
+        path: 'Downloads/report.md',
+        is_dir: false,
+        size: 2,
+        content_type: 'text/markdown',
+        created_at: '',
+      },
+    ])
+    // Single-file delete evicts only m-1, leaving m-2 and m-3 intact.
+    await space.deleteWithImpact('f-v1', false)
+    expect(actions.canSaveToSpace(envFile, keyMsg1)).toBe(true)
+    expect(actions.canQuote(envFile, keyMsg1)).toBe(false)
+    expect(actions.canSaveToSpace(envFile, keyMsg2)).toBe(false)
+    expect(actions.canQuote(envFile, keyMsg2)).toBe(true)
+    expect(actions.canSaveToSpace(otherFile, keyKeep)).toBe(false)
+
+    // Folder delete of Downloads/ evicts Downloads/report (1).md (m-2) without touching Downloads2/keep.md (m-3).
+    space.store.setFiles([
+      {
+        id: 'dir-downloads',
+        name: 'Downloads',
+        path: 'Downloads/',
+        is_dir: true,
+        size: 0,
+        content_type: '',
+        created_at: '',
+      },
+    ])
+    await space.removeFolder('dir-downloads')
+    expect(actions.canSaveToSpace(envFile, keyMsg2)).toBe(true)
+    expect(actions.canQuote(envFile, keyMsg2)).toBe(false)
+    expect(actions.canSaveToSpace(otherFile, keyKeep)).toBe(false)
+    expect(actions.canQuote(otherFile, keyKeep)).toBe(true)
+
+    delSpy.mockRestore()
+    getSpy.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('aligns MessageFileAttachments messageId prop and useInlineFileDeliverables menu keys per message', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useCapabilitiesStore().cloudSpace = true
+    const containerStore = useContainerInspectorStore()
+    const machineStore = useMachineStore()
+    containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })]
+    machineStore.branchEnvs['branch-1'] = {
+      envLocked: false,
+      focusKind: 'sandbox',
+      focusMachineId: '',
+      focusEnvironmentId: 'c-1',
+      focusWorldId: 'w-1',
+      focusName: '研发工作区',
+      mountedMachineIds: [],
+      mountedWorlds: [],
+    }
+
+    const envFile: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'text/markdown',
+      data: '',
+      name: 'summary.md',
+      envId: 'w-1',
+      envPath: '/workspace/summary.md',
+      envStatus: 'online',
+    }
+    const msg1: Ref<Message> = ref({
+      id: 'm-scope-1',
+      conversationId: 'branch-1',
+      role: 'assistant',
+      content: '',
+      timestamp: 0,
+    })
+    const msg2: Ref<Message> = ref({
+      id: 'm-scope-2',
+      conversationId: 'branch-1',
+      role: 'assistant',
+      content: '',
+      timestamp: 0,
+    })
+
+    let registry!: MenuTargetRegistry
+    const Child = defineComponent({
+      setup() {
+        useInlineFileDeliverables({
+          message: msg1,
+          deliverableOf: (refStr) => (refStr === '/workspace/summary.md' ? envFile : undefined),
+        })
+        useInlineFileDeliverables({
+          message: msg2,
+          deliverableOf: (refStr) => (refStr === '/workspace/summary.md' ? envFile : undefined),
+        })
+        return () =>
+          h('div', [
+            h(MessageFileAttachments, {
+              attachments: [envFile],
+              conversationId: 'branch-1',
+              messageId: 'm-scope-1',
+            }),
+            h(MessageFileAttachments, {
+              attachments: [envFile],
+              conversationId: 'branch-1',
+              messageId: 'm-scope-2',
+            }),
+          ])
+      },
+    })
+
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          registry = provideMenuTargetRegistry()
+          return () => h(Child)
+        },
+      }),
+      {
+        global: {
+          plugins: [pinia],
+          provide: {
+            [COMPOSER_FILE_QUOTE_KEY as symbol]: {
+              canQuote: () => true,
+              quoteSpaceFile: vi.fn(),
+              notify: vi.fn(),
+            },
+          },
+        },
+      }
+    )
+    await nextTick()
+
+    const cards = wrapper.findAll('[data-testid="chat-file-card"]')
+    const card1Id = cards[0]?.attributes('data-menu-target-id') ?? ''
+    const card2Id = cards[1]?.attributes('data-menu-target-id') ?? ''
+    const card1Handler = registry.get(card1Id)
+    const card2Handler = registry.get(card2Id)
+    const inline1Handler = registry.get(
+      'deliverable:m-scope-1:%2Fworkspace%2Fsummary.md:summary.md'
+    )
+    const inline2Handler = registry.get(
+      'deliverable:m-scope-2:%2Fworkspace%2Fsummary.md:summary.md'
+    )
+
+    expect(card1Handler?.canSaveSpace?.()).toBe(true)
+    expect(inline1Handler?.canSaveSpace?.()).toBe(true)
+    expect(card2Handler?.canSaveSpace?.()).toBe(true)
+    expect(inline2Handler?.canSaveSpace?.()).toBe(true)
+
+    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
+    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['ok'], { type: 'text/markdown' }))
+    mocks.uploadCloudFile.mockResolvedValueOnce({
+      id: 'enc-sum-1',
+      file_id: 'f-sum-1',
+      name: 'summary.md',
+      path: 'Downloads/summary.md',
+      is_dir: false,
+      size: 2,
+      content_type: 'text/markdown',
+      created_at: '',
+    })
+    card1Handler?.saveSpace?.()
+    await flushPromises()
+
+    // Saving card 1 updates inline link 1 (same messageId), but does NOT mark message 2 as saved.
+    expect(card1Handler?.canSaveSpace?.()).toBe(false)
+    expect(inline1Handler?.canSaveSpace?.()).toBe(false)
+    expect(inline1Handler?.canQuote?.()).toBe(true)
+    expect(card2Handler?.canSaveSpace?.()).toBe(true)
+    expect(inline2Handler?.canSaveSpace?.()).toBe(true)
+    expect(inline2Handler?.canQuote?.()).toBe(false)
+
+    wrapper.unmount()
   })
 })

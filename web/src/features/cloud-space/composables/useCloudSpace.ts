@@ -29,6 +29,34 @@ export type DeleteWithImpactResult =
   | { ok: true }
   | { ok: false; impact: DeleteImpact; drifted: boolean }
 
+export interface CloudEntryDeletedEvent {
+  id: string
+  isDir: boolean
+  path?: string
+  fileId?: string
+}
+
+type CloudEntryDeletedListener = (ev: CloudEntryDeletedEvent) => void
+
+const deleteListeners = new Set<CloudEntryDeletedListener>()
+
+export function onCloudEntryDeleted(listener: CloudEntryDeletedListener): () => void {
+  deleteListeners.add(listener)
+  return () => {
+    deleteListeners.delete(listener)
+  }
+}
+
+function notifyCloudEntryDeleted(ev: CloudEntryDeletedEvent) {
+  for (const listener of [...deleteListeners]) {
+    try {
+      listener(ev)
+    } catch (error) {
+      console.warn('[cloud-space] delete listener error', error)
+    }
+  }
+}
+
 export function useCloudSpace() {
   const store = useCloudSpaceStore()
 
@@ -115,8 +143,22 @@ export function useCloudSpace() {
     await reload()
   }
 
+  const resolveDeletedEvent = (id: string, isDir: boolean): CloudEntryDeletedEvent => {
+    const match = store.files.find(
+      (f) => f.is_dir === isDir && (f.id === id || (!isDir && f.file_id === id))
+    )
+    return {
+      id,
+      isDir,
+      ...(match?.path ? { path: match.path } : {}),
+      ...(match?.file_id ? { fileId: match.file_id } : {}),
+    }
+  }
+
   const remove = async (id: string) => {
+    const deleted = resolveDeletedEvent(id, false)
     await deleteCloudFile(id)
+    notifyCloudEntryDeleted(deleted)
     if (store.files.length === 1 && store.page > 1) {
       store.page--
     }
@@ -124,7 +166,9 @@ export function useCloudSpace() {
   }
 
   const removeFolder = async (id: string) => {
+    const deleted = resolveDeletedEvent(id, true)
     await deleteCloudFolder(id)
+    notifyCloudEntryDeleted(deleted)
     if (store.files.length === 1 && store.page > 1) {
       store.page--
     }
@@ -151,8 +195,10 @@ export function useCloudSpace() {
     isDir: boolean,
     options: DeleteWithImpactOptions = {}
   ): Promise<DeleteWithImpactResult> => {
+    const deleted = resolveDeletedEvent(id, isDir)
     try {
       await deleteCloudWithImpact(id, isDir, options)
+      notifyCloudEntryDeleted(deleted)
       if (store.files.length === 1 && store.page > 1) {
         store.page--
       }

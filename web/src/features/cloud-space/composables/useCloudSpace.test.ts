@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chatApiClient } from '@/shared/api/base'
 import { createHttpStatusError } from '@/shared/api/errors'
 import { sha256Hex } from '@/shared/lib/sha256'
-import { useCloudSpace } from './useCloudSpace'
+import { onCloudEntryDeleted, useCloudSpace, type CloudEntryDeletedEvent } from './useCloudSpace'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -183,5 +183,99 @@ describe('useCloudSpace', () => {
       message: 'access denied',
     })
     expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies onCloudEntryDeleted with resolved path/fileId before reload for remove, removeFolder, and deleteWithImpact', async () => {
+    setActivePinia(createPinia())
+    const del = vi.spyOn(chatApiClient, 'delete').mockResolvedValue({ data: undefined } as never)
+    vi.spyOn(chatApiClient, 'get').mockResolvedValue({
+      data: { files: [], total: 0, limit: 20, offset: 0, current_path: '' },
+    } as never)
+
+    const events: CloudEntryDeletedEvent[] = []
+    const unsubscribe = onCloudEntryDeleted((ev) => events.push(ev))
+    try {
+      const { store, remove, removeFolder, deleteWithImpact } = useCloudSpace()
+
+      store.setFiles([
+        {
+          id: 'enc-1',
+          file_id: 'f-1',
+          name: 'report.pdf',
+          path: 'Downloads/report.pdf',
+          is_dir: false,
+          size: 100,
+          content_type: 'application/pdf',
+          created_at: '',
+        },
+        {
+          id: 'dir-dl',
+          name: 'Downloads',
+          path: 'Downloads/',
+          is_dir: true,
+          size: 0,
+          content_type: '',
+          created_at: '',
+        },
+      ])
+
+      await remove('enc-1')
+      expect(events).toEqual([
+        { id: 'enc-1', isDir: false, path: 'Downloads/report.pdf', fileId: 'f-1' },
+      ])
+
+      store.setFiles([
+        {
+          id: 'dir-dl',
+          name: 'Downloads',
+          path: 'Downloads/',
+          is_dir: true,
+          size: 0,
+          content_type: '',
+          created_at: '',
+        },
+      ])
+      await removeFolder('dir-dl')
+      expect(events[1]).toEqual({ id: 'dir-dl', isDir: true, path: 'Downloads/' })
+
+      store.setFiles([
+        {
+          id: 'enc-2',
+          file_id: 'f-2',
+          name: 'notes.md',
+          path: 'Downloads/notes.md',
+          is_dir: false,
+          size: 50,
+          content_type: 'text/markdown',
+          created_at: '',
+        },
+      ])
+      del.mockRejectedValueOnce(
+        createHttpStatusError(409, 'Conflict', {
+          error: 'delete_impact_changed',
+          impact: {
+            affected_files: 1,
+            session_count: 1,
+            total_refs: 1,
+            sibling_copies: 0,
+            impact_token: 'tok-1',
+          },
+        })
+      )
+      const conflictRes = await deleteWithImpact('f-2', false)
+      expect(conflictRes.ok).toBe(false)
+      expect(events).toHaveLength(2)
+
+      const okRes = await deleteWithImpact('f-2', false, { force: true, impactToken: 'tok-1' })
+      expect(okRes).toEqual({ ok: true })
+      expect(events[2]).toEqual({
+        id: 'f-2',
+        isDir: false,
+        path: 'Downloads/notes.md',
+        fileId: 'f-2',
+      })
+    } finally {
+      unsubscribe()
+    }
   })
 })

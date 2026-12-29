@@ -42,6 +42,7 @@ export interface SaveAttachmentRequest {
   branch_id: string
   ref: string
   dest_path: string
+  conflict?: 'rename'
 }
 
 export interface CloudFileListResponse {

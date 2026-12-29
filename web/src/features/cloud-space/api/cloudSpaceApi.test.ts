@@ -230,10 +230,16 @@ describe('cloudSpaceApi', () => {
       branch_id: 'b-1',
       ref: 'attachment:/n-1/0',
       dest_path: 'Downloads/spec.pdf',
+      conflict: 'rename',
     })
     expect(post).toHaveBeenLastCalledWith(
       '/api/cloud-space/save-attachment',
-      { branch_id: 'b-1', ref: 'attachment:/n-1/0', dest_path: 'Downloads/spec.pdf' },
+      {
+        branch_id: 'b-1',
+        ref: 'attachment:/n-1/0',
+        dest_path: 'Downloads/spec.pdf',
+        conflict: 'rename',
+      },
       expect.any(Object)
     )
   })
