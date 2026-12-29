@@ -44,6 +44,15 @@ type PeerSource struct {
 	Run     kernel.RunID    `json:"from_run_id"`
 }
 
+// PartKind identifies whether an entry in Content.PartOrder refers to an
+// image in Content.Files or a non-image file in Content.Attachments.
+type PartKind string
+
+const (
+	PartImage PartKind = "image"
+	PartFile  PartKind = "file"
+)
+
 // Attachment is a non-image file part carried by a Turn: its stored blob key,
 // optional logical file ID, display name, MIME type, and byte size. Stored
 // separately from Files so older readers that treat every Files entry as an
@@ -67,11 +76,13 @@ type ImageMeta struct {
 
 // Content holds text, images, and file attachments: Files are stored images
 // "<mime>;<key>", and an image whose store failed is its bytes inline
-// (InlineImage). Attachments holds non-image stored files. A TaskNotice
-// carries the outcome of its execution as Text and which task ended how as
-// Notice. Model, ImageParams, and Isolated carry frozen turn metadata when a
-// queued turn targets an isolated single-turn model (such as pure image
-// generation).
+// (InlineImage). Attachments holds non-image stored files. PartOrder, when
+// set on mixed turns carrying both images and files, records their exact
+// interleaved order so older readers ignore it on rollback while current
+// readers preserve the submitted order. A TaskNotice carries the outcome of
+// its execution as Text and which task ended how as Notice. Model,
+// ImageParams, and Isolated carry frozen turn metadata when a queued turn
+// targets an isolated single-turn model (such as pure image generation).
 //
 // Quoted lines up with Files: Quoted[i], when set, is the attachment
 // Files[i] quotes, the image already in the conversation it names, and is
@@ -84,11 +95,32 @@ type Content struct {
 	Files       []string            `json:"files,omitempty"`
 	ImageMetas  []ImageMeta         `json:"image_metas,omitempty"`
 	Attachments []Attachment        `json:"attachments,omitempty"`
+	PartOrder   []PartKind          `json:"part_order,omitempty"`
 	Quoted      Quotes              `json:"quoted,omitempty"`
 	Notice      Notice              `json:"notice,omitzero"`
 	Model       string              `json:"model,omitempty"`
 	ImageParams *kernel.ImageParams `json:"image_params,omitempty"`
 	Isolated    bool                `json:"isolated,omitempty"`
+}
+
+// HasValidPartOrder reports whether PartOrder accounts for every entry in
+// Files and Attachments using known PartKind values.
+func (c Content) HasValidPartOrder() bool {
+	if len(c.PartOrder) == 0 || len(c.PartOrder) != len(c.Files)+len(c.Attachments) {
+		return false
+	}
+	var imgs, files int
+	for _, k := range c.PartOrder {
+		switch k {
+		case PartImage:
+			imgs++
+		case PartFile:
+			files++
+		default:
+			return false
+		}
+	}
+	return imgs == len(c.Files) && files == len(c.Attachments)
 }
 
 // ImageMetaAt returns the optional metadata for Files[i], or zero when absent.

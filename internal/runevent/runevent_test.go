@@ -350,3 +350,40 @@ func TestCompactionStartedAndContextNoticeJSON(t *testing.T) {
 		t.Fatalf("context_notice value = %+v", cn)
 	}
 }
+
+func TestInboxEntryAttachmentsAndPartOrderJSON(t *testing.T) {
+	in := InboxEntry{
+		Item:      "it_mix",
+		Seq:       3,
+		Kind:      InboxUserMessage,
+		Key:       "k-mix",
+		MessageID: "inbox_3",
+		Files:     []string{"image/png;u/o1/img1.png", "image/jpeg;u/o1/img2.jpg"},
+		Attachments: []InboxAttachment{
+			{Key: "u/o1/file1.pdf", FileID: "f_pdf", Name: "file1.pdf", MIMEType: "application/pdf", Size: 2048},
+			{Key: "u/o1/file2.md", FileID: "f_md", Name: "file2.md", MIMEType: "text/markdown", Size: 512},
+		},
+		PartOrder: []string{"file", "image", "file", "image"},
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got InboxEntry
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, in) {
+		t.Fatalf("round-trip = %+v, want %+v", got, in)
+	}
+
+	plain, err := json.Marshal(InboxEntry{Item: "it_1", Seq: 1, Kind: InboxUserMessage})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, omitted := range []string{"attachments", "part_order"} {
+		if bytes.Contains(plain, []byte(omitted)) {
+			t.Fatalf("empty field %q was not omitted: %s", omitted, plain)
+		}
+	}
+}

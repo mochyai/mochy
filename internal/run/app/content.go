@@ -13,8 +13,10 @@ import (
 // content of m as the inbox stores it: Text is m's Content, or else its
 // text parts joined (domain.JoinText); Files holds each stored image as
 // imageFile and each inline one (its store failed) as
-// inboxdomain.InlineImage; Attachments holds non-image stored files. Quoted
-// names, for each image at the same place in Files, the attachment it quotes
+// inboxdomain.InlineImage; Attachments holds non-image stored files;
+// PartOrder records the exact interleaved order of image and file parts when
+// both are present and is nil for single-kind messages. Quoted names, for
+// each image at the same place in Files, the attachment it quotes
 // (msg.InputQuotedRef), and is nil when no image quotes one. Any other part
 // is rejected.
 func content(m *msg.Message) (inboxdomain.Content, error) {
@@ -23,6 +25,7 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 	var imageMetas []inboxdomain.ImageMeta
 	anyImageMeta := false
 	var attachments []inboxdomain.Attachment
+	var order []inboxdomain.PartKind
 	var quoted []*resourceuri.AttachmentRef
 	anyQuoted := false
 	for _, p := range m.UserInputMultiContent {
@@ -46,6 +49,7 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 			}
 			imageMetas = append(imageMetas, im)
 			quoted = append(quoted, nil)
+			order = append(order, inboxdomain.PartImage)
 		case p.Type == "image_url" && p.Image != nil && p.Image.Base64Data == nil && p.Image.URL == nil:
 			key, ok := msg.InputBlobKey(p)
 			if !ok {
@@ -69,6 +73,7 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 				q, anyQuoted = &ref, true
 			}
 			quoted = append(quoted, q)
+			order = append(order, inboxdomain.PartImage)
 		case p.Type == "file_url" && p.File != nil && p.File.Base64Data == nil && p.File.URL == nil:
 			key, ok := msg.InputBlobKey(p)
 			key = strings.TrimSpace(key)
@@ -82,6 +87,7 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 				Mime:   p.File.MIMEType,
 				Size:   msg.InputFileSize(p),
 			})
+			order = append(order, inboxdomain.PartFile)
 		default:
 			return inboxdomain.Content{}, fmt.Errorf("run: %w: %q", ErrUnsupportedContent, p.Type)
 		}
@@ -92,7 +98,17 @@ func content(m *msg.Message) (inboxdomain.Content, error) {
 	if !anyQuoted {
 		quoted = nil
 	}
-	c := inboxdomain.Content{Text: m.Content, Files: files, ImageMetas: imageMetas, Attachments: attachments, Quoted: quoted}
+	if len(files) == 0 || len(attachments) == 0 {
+		order = nil
+	}
+	c := inboxdomain.Content{
+		Text:        m.Content,
+		Files:       files,
+		ImageMetas:  imageMetas,
+		Attachments: attachments,
+		PartOrder:   order,
+		Quoted:      quoted,
+	}
 	if c.Text == "" {
 		c.Text = domain.JoinText(texts)
 	}

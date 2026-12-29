@@ -37,8 +37,46 @@ func StreamEntryContinues(it domain.Item, continues bool) runevent.InboxEntry {
 		Content string         `json:"content"`
 		Extra   map[string]any `json:"extra,omitempty"`
 	}{id, "user", resolvedNoticeText(it), extra}) // strings and valid json.RawMessage only; always marshals
-	return runevent.InboxEntry{Item: string(it.ID()), Seq: int64(it.Seq()), Kind: kind, Key: string(it.Key()),
-		MessageID: id, Message: m, Files: slices.Clone(c.Files), Quoted: slices.Clone(c.Quoted)}
+	var attachments []runevent.InboxAttachment
+	var partOrder []string
+	if it.Kind() == domain.Turn {
+		attachments = streamAttachments(c.Attachments)
+		if len(c.Files) > 0 && len(attachments) > 0 && len(attachments) == len(c.Attachments) && c.HasValidPartOrder() {
+			partOrder = make([]string, len(c.PartOrder))
+			for i, k := range c.PartOrder {
+				partOrder[i] = string(k)
+			}
+		}
+	}
+	return runevent.InboxEntry{
+		Item:        string(it.ID()),
+		Seq:         int64(it.Seq()),
+		Kind:        kind,
+		Key:         string(it.Key()),
+		MessageID:   id,
+		Message:     m,
+		Files:       slices.Clone(c.Files),
+		Attachments: attachments,
+		PartOrder:   partOrder,
+		Quoted:      slices.Clone(c.Quoted),
+	}
+}
+
+func streamAttachments(atts []domain.Attachment) []runevent.InboxAttachment {
+	var out []runevent.InboxAttachment
+	for _, a := range atts {
+		if a.Internal {
+			continue
+		}
+		out = append(out, runevent.InboxAttachment{
+			Key:      a.Key,
+			FileID:   a.FileID,
+			Name:     a.Name,
+			MIMEType: a.Mime,
+			Size:     a.Size,
+		})
+	}
+	return out
 }
 
 // StreamMessageID is the client's id of a delivered item, the ClientID of

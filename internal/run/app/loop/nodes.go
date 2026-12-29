@@ -151,30 +151,68 @@ func textParts(text string) wire.Parts {
 	return wire.Parts{wire.Text{Text: text}}
 }
 
-// turnParts is the content of a turn: text, then the images of c in
-// order, each stored image ("<mime>;<key>") with the attachment it quotes
-// when it quotes one (Content.Quoted). A run's own message and a queued
-// turn delivered later both become their node here, so a quote is kept the
-// same either way.
+// turnParts is the content of a turn: text, then the images and file
+// attachments of c in Content.PartOrder when valid (mixed turns), or all
+// images followed by all file attachments otherwise (single-kind or legacy
+// rows). Each stored image ("<mime>;<key>") keeps its optional metadata
+// (Content.ImageMetas) and the attachment it quotes when it quotes one
+// (Content.Quoted). A run's own message and a queued turn delivered later
+// both become their node here, so order and quotes are kept the same either
+// way.
 func turnParts(text string, c inboxdomain.Content) (wire.Parts, error) {
 	parts := textParts(text)
-	for i, f := range c.Files {
-		mime, key, data, ok := inboxdomain.ParseFile(f)
-		if !ok {
-			return nil, fmt.Errorf("loop: inbox file %q is not an image", f)
+	if c.HasValidPartOrder() {
+		var imgIdx, fileIdx int
+		for _, kind := range c.PartOrder {
+			switch kind {
+			case inboxdomain.PartImage:
+				img, err := turnImagePart(c, imgIdx)
+				if err != nil {
+					return nil, err
+				}
+				parts = append(parts, img)
+				imgIdx++
+			case inboxdomain.PartFile:
+				a := c.Attachments[fileIdx]
+				parts = append(parts, wire.File{
+					Key:      a.Key,
+					FileID:   a.FileID,
+					Name:     a.Name,
+					Mime:     a.Mime,
+					Size:     a.Size,
+					Internal: a.Internal,
+				})
+				fileIdx++
+			}
 		}
-		meta := c.ImageMetaAt(i)
-		parts = append(parts, wire.Image{
-			Key:       key,
-			FileID:    meta.FileID,
-			Size:      meta.Size,
-			Mime:      mime,
-			Data:      data,
-			QuotedRef: c.Quoted.At(i),
-		})
+		return parts, nil
+	}
+	for i := range c.Files {
+		img, err := turnImagePart(c, i)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, img)
 	}
 	for _, a := range c.Attachments {
 		parts = append(parts, wire.File{Key: a.Key, FileID: a.FileID, Name: a.Name, Mime: a.Mime, Size: a.Size, Internal: a.Internal})
 	}
 	return parts, nil
+}
+
+func turnImagePart(c inboxdomain.Content, i int) (wire.Image, error) {
+	f := c.Files[i]
+	mime, key, data, ok := inboxdomain.ParseFile(f)
+	if !ok {
+		return wire.Image{}, fmt.Errorf("loop: inbox file %q is not an image", f)
+	}
+	meta := c.ImageMetaAt(i)
+	return wire.Image{
+		Key:       key,
+		FileID:    meta.FileID,
+		Size:      meta.Size,
+		Mime:      mime,
+		Data:      data,
+		QuotedRef: c.Quoted.At(i),
+	}, nil
 }

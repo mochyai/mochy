@@ -3,6 +3,7 @@ package sse
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -59,6 +60,64 @@ func TestInboxEntryQuotesLineUpWithFiles(t *testing.T) {
 			}
 			if strings.Contains(string(b), `"quoted":`) || (c.refs == nil) == strings.Contains(string(b), `"quoted_refs"`) {
 				t.Fatalf("client entry %s: want quoted_refs only when quoting and never the stored quotes", b)
+			}
+		})
+	}
+}
+
+func TestSignInboxEntryPreservesAttachmentsAndPartOrder(t *testing.T) {
+	t.Parallel()
+	q := resourceuri.AttachmentRef{Node: "n1", Index: 0}
+	atts := []runevent.InboxAttachment{
+		{Key: "u/o1/file1.pdf", FileID: "f_pdf", Name: "file1.pdf", MIMEType: "application/pdf", Size: 2048},
+		{Key: "u/o1/file2.md", FileID: "f_md", Name: "file2.md", MIMEType: "text/markdown", Size: 512},
+	}
+	order := []string{"file", "image", "file", "image"}
+	in := runevent.InboxEntry{
+		Item:        "it_mix",
+		Seq:         4,
+		Kind:        runevent.InboxUserMessage,
+		Key:         "k_mix",
+		MessageID:   "inbox_4",
+		Files:       []string{"image/png;u/o1/img1.png", "image/jpeg;u/o1/img2.jpg"},
+		Attachments: atts,
+		PartOrder:   order,
+		Quoted:      []*resourceuri.AttachmentRef{nil, &q},
+	}
+	sign := func(key string) (string, error) { return "/api/blob/" + key, nil }
+
+	for _, tc := range []struct {
+		name      string
+		enc       encoder
+		wantFiles []string
+	}{
+		{"live signed", encoder{sign: sign}, []string{"/api/blob/u/o1/img1.png", "/api/blob/u/o1/img2.jpg"}},
+		{"silent replay", encoder{sign: sign, silent: true}, []string{"image/png;u/o1/img1.png", "image/jpeg;u/o1/img2.jpg"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.enc.signInboxEntry(in)
+			if !slices.Equal(got.Files, tc.wantFiles) {
+				t.Fatalf("Files = %v, want %v", got.Files, tc.wantFiles)
+			}
+			if !reflect.DeepEqual(got.Attachments, atts) {
+				t.Fatalf("Attachments = %+v, want %+v", got.Attachments, atts)
+			}
+			if !slices.Equal(got.PartOrder, order) {
+				t.Fatalf("PartOrder = %v, want %v", got.PartOrder, order)
+			}
+			if !slices.Equal(got.QuotedRefs, []string{"", "attachment:/n1/0"}) {
+				t.Fatalf("QuotedRefs = %v", got.QuotedRefs)
+			}
+			b, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded runevent.InboxEntry
+			if err := json.Unmarshal(b, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(decoded.Attachments, atts) || !slices.Equal(decoded.PartOrder, order) {
+				t.Fatalf("JSON round-trip lost attachments/part_order: %s", b)
 			}
 		})
 	}
