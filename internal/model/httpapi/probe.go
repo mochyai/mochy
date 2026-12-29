@@ -55,12 +55,14 @@ type balanceJSON struct {
 }
 
 type probeResultJSON struct {
-	Auth           domain.ProbeAuthResult `json:"auth"`
-	Error          *probeErrJSON          `json:"error,omitempty"`
-	Models         []remoteModelJSON      `json:"models"`
-	ModelsError    *probeErrJSON          `json:"models_error,omitempty"`
-	Balance        *balanceJSON           `json:"balance,omitempty"`
-	BalanceAdapter string                 `json:"balance_adapter,omitempty"`
+	Auth              domain.ProbeAuthResult             `json:"auth"`
+	Error             *probeErrJSON                      `json:"error,omitempty"`
+	Models            []remoteModelJSON                  `json:"models"`
+	ModelsError       *probeErrJSON                      `json:"models_error,omitempty"`
+	Balance           *balanceJSON                       `json:"balance,omitempty"`
+	BalanceAdapter    string                             `json:"balance_adapter,omitempty"`
+	DetectedFormats   []domain.Format                    `json:"detected_formats,omitempty"`
+	DetectedEndpoints map[domain.Format]endpointSpecJSON `json:"detected_endpoints,omitempty"`
 }
 
 func probeErrOut(e *domain.ProbeError) *probeErrJSON {
@@ -92,6 +94,12 @@ func probeResultOut(r domain.ProbeResult) probeResultJSON {
 	if r.Balance != nil {
 		b := balanceOut(*r.Balance)
 		out.Balance = &b
+	}
+	if len(r.DetectedFormats) > 0 {
+		out.DetectedFormats = append([]domain.Format(nil), r.DetectedFormats...)
+	}
+	if len(r.DetectedEndpoints) > 0 {
+		out.DetectedEndpoints = endpointsOut(r.DetectedEndpoints)
 	}
 	return out
 }

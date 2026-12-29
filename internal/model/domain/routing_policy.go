@@ -7,8 +7,8 @@ import (
 
 const (
 	defaultStickyTTLSec         = 300
-	defaultSlowTTFTSec          = 20
-	defaultFirstFrameTimeoutSec = 120
+	defaultSlowTTFTSec          = 60
+	defaultFirstFrameTimeoutSec = 300
 
 	minStickyTTLSec         = 30
 	maxStickyTTLSec         = 86400
@@ -170,6 +170,12 @@ func MergeUserRoutingOverrides(cur, patch RoutingOverrides) (RoutingOverrides, e
 	if patch.FirstFrameTimeoutSec != nil {
 		v := *patch.FirstFrameTimeoutSec
 		next.FirstFrameTimeoutSec = &v
+	}
+	if patch.SlowTTFTSec == nil && patch.FirstFrameTimeoutSec == nil &&
+		next.SlowTTFTSec == nil && next.FirstFrameTimeoutSec != nil &&
+		*next.FirstFrameTimeoutSec > 0 && *next.FirstFrameTimeoutSec <= defaultSlowTTFTSec {
+		zero := 0
+		next.SlowTTFTSec = &zero
 	}
 	sticky := secOr(next.StickyTTLSec, defaultStickyTTLSec)
 	slow := secOr(next.SlowTTFTSec, defaultSlowTTFTSec)

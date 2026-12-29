@@ -36,13 +36,19 @@
       <span class="ms-link shrink-0">{{ connOpen ? '收起' : '查看或修改' }}</span>
     </button>
     <Collapse v-if="preset" :open="connOpen">
-      <ChannelConnFields v-model="draft" :sample-model="sampleModel" class="pt-2" />
+      <ChannelConnFields
+        v-model="draft"
+        :sample-model="sampleModel"
+        class="pt-2"
+        @formats-change="emit('formatsChange')"
+      />
     </Collapse>
     <ChannelConnFields
       v-else
       v-model="draft"
       :sample-model="sampleModel"
-      @base-blur="baseChecked = draft.baseUrl"
+      @base-blur="onBaseBlur"
+      @formats-change="emit('formatsChange')"
     >
       <template #base>
         <p v-if="baseMatch" class="ms-hint flex flex-wrap items-center gap-x-2">
@@ -53,7 +59,9 @@
         </p>
       </template>
       <template #key>
-        <ChannelKeyField v-model="draft.apiKey" :has-key="hasKey" :note="keyNote" />
+        <ChannelKeyField v-model="draft.apiKey" :has-key="hasKey" :note="keyNote">
+          <slot name="key" />
+        </ChannelKeyField>
       </template>
     </ChannelConnFields>
   </section>
@@ -97,7 +105,11 @@ const props = withDefaults(
   }>(),
   { sampleModel: SAMPLE_GEMINI_MODEL, preset: undefined, suggest: false }
 )
-const emit = defineEmits<{ (e: 'switchPreset', p: ChannelPreset): void }>()
+const emit = defineEmits<{
+  (e: 'switchPreset', p: ChannelPreset): void
+  (e: 'baseBlur'): void
+  (e: 'formatsChange'): void
+}>()
 
 const store = useProviderStore()
 
@@ -131,6 +143,10 @@ const keyNote = computed(() => {
 // An address typed that is a known channel's, once the field is left, while its formats
 // are not that channel's yet. The address itself stays as typed.
 const baseChecked = ref('')
+const onBaseBlur = () => {
+  emit('baseBlur')
+  baseChecked.value = draft.value.baseUrl
+}
 const baseMatch = computed(() => {
   if (!props.suggest || !baseChecked.value || baseChecked.value !== draft.value.baseUrl) return
   const p = matchPreset(draft.value.baseUrl, store.presets)
@@ -147,6 +163,7 @@ const usePreset = (p: ChannelPreset, withAddress: boolean) => {
   d.formats = known.formats
   d.endpoints = known.endpoints
   if (!d.name.trim() || d.name === filledName.value) d.name = filledName.value = p.name
+  emit('formatsChange')
 }
 
 // --- A known channel's folded settings ---

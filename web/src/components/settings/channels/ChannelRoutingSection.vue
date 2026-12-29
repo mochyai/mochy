@@ -72,7 +72,7 @@
               :model-value="override.slowTtftSec"
               :presets="SLOW_TTFT_PRESETS"
               :bounds="ROUTING_POLICY_BOUNDS.slowTtftSec"
-              :custom-fallback="defaults.slowTtftSec || 20"
+              :custom-fallback="defaults.slowTtftSec || 60"
               compact-labels
               group-label="单渠道慢首字响应阈值"
               input-label="单渠道自定义慢首字响应阈值"
@@ -134,7 +134,7 @@
               :model-value="override.firstFrameTimeoutSec"
               :presets="FIRST_FRAME_TIMEOUT_PRESETS"
               :bounds="ROUTING_POLICY_BOUNDS.firstFrameTimeoutSec"
-              :custom-fallback="defaults.firstFrameTimeoutSec || 120"
+              :custom-fallback="defaults.firstFrameTimeoutSec || 300"
               compact-labels
               group-label="单渠道首字超时红线"
               input-label="单渠道自定义首字超时红线"

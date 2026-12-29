@@ -530,6 +530,8 @@ interface ApiProbe {
   models_error?: ProbeResult['modelsError']
   balance?: ApiBalance
   balance_adapter?: string
+  detected_formats?: string[]
+  detected_endpoints?: ProviderEndpoints
 }
 
 // A draft's key goes in the body, never the URL.
@@ -569,6 +571,10 @@ export const probeChannel = async (t: ProbeTarget, signal?: AbortSignal): Promis
     modelsError: data.models_error,
     balance: data.balance ? balanceFromApi(data.balance) : undefined,
     balanceAdapter: data.balance_adapter,
+    ...(data.detected_formats?.length ? { detectedFormats: data.detected_formats } : {}),
+    ...(data.detected_endpoints && Object.keys(data.detected_endpoints).length
+      ? { detectedEndpoints: data.detected_endpoints }
+      : {}),
   }
 }
 

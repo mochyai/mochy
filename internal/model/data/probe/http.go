@@ -20,7 +20,8 @@ import (
 // maxBody bounds an upstream's answer.
 const maxBody = 16 << 20
 
-// result is one request's outcome; body is set when OK.
+// result is one request's outcome; body stays package-private and is never
+// returned outside probe.
 type result struct {
 	domain.ProbeOutcome
 	body   []byte
@@ -83,7 +84,7 @@ func (rd *Reader) get(ctx context.Context, c app.ProbeChannel, r request) result
 	case resp.Status >= 200 && resp.Status < 300:
 		return result{ProbeOutcome: domain.ProbeOutcome{Keyed: keyed, OK: true}, body: body, header: resp.Header}
 	}
-	return result{ProbeOutcome: domain.ProbeOutcome{Keyed: keyed, Err: domain.ClassifyProbe(resp.Status, body)}, header: resp.Header}
+	return result{ProbeOutcome: domain.ProbeOutcome{Keyed: keyed, Err: domain.ClassifyProbe(resp.Status, body)}, body: body, header: resp.Header}
 }
 
 // read is resp's body up to maxBody; over when it is longer.

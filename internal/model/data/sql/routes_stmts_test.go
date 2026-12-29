@@ -156,7 +156,7 @@ func routesLoadStatements(t *testing.T, db store.DB) {
 	if n := c.n.Load(); n > 3 {
 		t.Errorf("Load ran %d statements, want at most 3", n)
 	}
-	if in.RoutingPolicy.StickyTTL != 15*time.Minute || in.RoutingPolicy.SlowTTFT != 20*time.Second || in.RoutingPolicy.FirstFrameTimeout != 120*time.Second {
+	if in.RoutingPolicy.StickyTTL != 15*time.Minute || in.RoutingPolicy.SlowTTFT != 60*time.Second || in.RoutingPolicy.FirstFrameTimeout != 300*time.Second {
 		t.Errorf("routing policy %+v", in.RoutingPolicy)
 	}
 	bs := in.Model.Bindings()

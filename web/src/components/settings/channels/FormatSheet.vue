@@ -7,8 +7,7 @@
       <div class="px-5 pt-3 pb-2">
         <h3 class="text-base font-medium text-ink">接口格式</h3>
         <p class="mt-1 text-xs leading-5 text-ink-3">
-          选择渠道支持的请求格式。多数中转站与官方 API 选择 OpenAI
-          兼容即可；选择多个时，各模型可分别指定。若中转站某格式的路径与官方不同，点击其地址单独设置。
+          选择渠道支持的请求格式。新增自定义渠道会自动探测并勾选可用格式；多格式并存时，各模型会优先按原生协议匹配，也可按模型单独指定。若中转站某格式的路径与官方不同，点击其地址单独设置。
         </p>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-2" role="group" aria-label="接口格式">
@@ -107,7 +106,7 @@ const props = defineProps<{
   baseUrl: string
   sampleModel: string
 }>()
-defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'close'): void; (e: 'userChange'): void }>()
 const model = defineModel<string[]>({ required: true })
 const endpoints = defineModel<ProviderEndpoints>('endpoints', { required: true })
 
@@ -122,7 +121,11 @@ watch(
 // At least one stays chosen: the last one cannot be cleared. A format left drops its address.
 const toggle = (f: string) => {
   const at = model.value.indexOf(f)
-  if (at < 0) return model.value.push(f)
+  if (at < 0) {
+    model.value.push(f)
+    emit('userChange')
+    return
+  }
   if (model.value.length <= 1) return
   model.value.splice(at, 1)
   setEndpoint(f, undefined)
@@ -131,12 +134,14 @@ const toggle = (f: string) => {
 const makeDefault = (f: string) => {
   model.value.splice(model.value.indexOf(f), 1)
   model.value.unshift(f)
+  emit('userChange')
 }
 const setEndpoint = (f: string, ep: ProviderEndpoint | undefined) => {
   const next = { ...endpoints.value }
   if (ep) next[f] = ep
   else delete next[f]
   endpoints.value = next
+  emit('userChange')
 }
 
 /** The address a chat request takes: Gemini's streaming one. */

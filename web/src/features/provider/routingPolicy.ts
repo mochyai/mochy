@@ -95,18 +95,18 @@ export const STICKY_TTL_PRESETS = [
 
 export const SLOW_TTFT_PRESETS = [
   { value: 0, label: '关闭' },
-  { value: 10, label: '10 秒', shortLabel: '10 秒' },
-  { value: 20, label: '20 秒（默认）', shortLabel: '20 秒' },
+  { value: 15, label: '15 秒', shortLabel: '15 秒' },
   { value: 30, label: '30 秒', shortLabel: '30 秒' },
-  { value: 60, label: '60 秒', shortLabel: '60 秒' },
+  { value: 60, label: '60 秒（默认）', shortLabel: '60 秒' },
+  { value: 120, label: '120 秒', shortLabel: '120 秒' },
 ] as const
 
 export const FIRST_FRAME_TIMEOUT_PRESETS = [
   { value: 0, label: '关闭' },
-  { value: 60, label: '60 秒', shortLabel: '60 秒' },
-  { value: 120, label: '120 秒（默认）', shortLabel: '120 秒' },
+  { value: 120, label: '120 秒', shortLabel: '120 秒' },
   { value: 180, label: '180 秒', shortLabel: '180 秒' },
-  { value: 300, label: '300 秒', shortLabel: '300 秒' },
+  { value: 300, label: '300 秒（默认）', shortLabel: '300 秒' },
+  { value: 600, label: '600 秒', shortLabel: '600 秒' },
 ] as const
 
 const cloneDurationDraft = (v: DurationDraftValue): DurationDraftValue =>

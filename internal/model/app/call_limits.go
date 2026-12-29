@@ -67,10 +67,15 @@ func (a *attempt) watchResponse(ctx context.Context) {
 	a.end = func() bool { skip := end(); a.cancel(nil); return skip }
 }
 
-// idleTimer bounds one outstanding stream receive after the first frame. Stop
+// idleTimer bounds one outstanding stream receive after the first frame:
+// the deployment's per-request IdleTimeout when configured, else the
+// channel's effective FirstFrameTimeout (zero disables both). Stop
 // synchronizes with a firing callback so it cannot cancel the next receive.
 func (a *attempt) idleTimer() func() {
 	d := a.c.requestLimits().IdleTimeout
+	if d == 0 {
+		d = a.c.routingTiming(a.public.Policy).FirstFrameTimeout
+	}
 	if d == 0 {
 		return func() {}
 	}

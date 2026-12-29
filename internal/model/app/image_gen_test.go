@@ -296,12 +296,14 @@ func TestRouterImageLimitsCoverStalledReply(t *testing.T) {
 }
 
 // Under the default policies a call has no per-request limit, so a
-// non-streamed image call is bounded by the channel's first-frame timeout,
-// floored, until its result is in hand, as a streamed one is: an upstream
-// that never answers and one that stalls the body after 2xx headers both
-// end at the floor. A non-streamed text call keeps no limit.
+// non-streamed image call is bounded by the channel's default first-frame
+// timeout (which is above imageTimeFloor) until its result is in hand, as a
+// streamed one is: an upstream that never answers and one that stalls the
+// body after 2xx headers both end at that timeout. A non-streamed text call
+// keeps no limit.
 func TestRouterGenerateUnderDefaultPolicies(t *testing.T) {
 	t.Parallel()
+	defaultLimit := domain.DefaultRoutingPolicy().FirstFrameTimeout
 	for _, tc := range []struct {
 		name     string
 		image    bool
@@ -309,15 +311,15 @@ func TestRouterGenerateUnderDefaultPolicies(t *testing.T) {
 		want     error
 		at       time.Duration
 	}{
-		{name: "image upstream that never answers ends at the floor", image: true,
+		{name: "image upstream that never answers ends at the default timeout", image: true,
 			upstream: func(e *bindEnv) egress.Sender { e.sender.script["a"] = []reply{{hang: true}}; return e.sender },
-			want:     errFirstFrameTimeout, at: imageTimeFloor},
-		{name: "image body stalled after 2xx headers ends at the floor", image: true,
+			want:     errFirstFrameTimeout, at: defaultLimit},
+		{name: "image body stalled after 2xx headers ends at the default timeout", image: true,
 			upstream: func(e *bindEnv) egress.Sender { return imageUpstream(e, 0, 0) },
-			want:     errFirstFrameTimeout, at: imageTimeFloor},
-		{name: "text reply slower than the floor is not cut",
-			upstream: func(e *bindEnv) egress.Sender { return imageUpstream(e, 300*time.Second, 0) },
-			at:       300 * time.Second},
+			want:     errFirstFrameTimeout, at: defaultLimit},
+		{name: "text reply slower than the default timeout is not cut",
+			upstream: func(e *bindEnv) egress.Sender { return imageUpstream(e, defaultLimit+time.Minute, 0) },
+			at:       defaultLimit + time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

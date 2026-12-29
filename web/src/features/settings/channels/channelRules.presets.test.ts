@@ -707,6 +707,56 @@ describe('probeLine: the line under a new channel’s key', () => {
       action: 'retry',
     })
   })
+
+  it('reports detected formats cleanly for custom channels, including keyless local services and 404 /models relays', () => {
+    expect(
+      probeLine(
+        state({
+          preset: undefined,
+          host: 'relay.example.com',
+          result: ok({ detectedFormats: ['openai', 'openairesponses'] }),
+        })
+      )
+    ).toEqual({
+      tone: 'ok',
+      text: 'Key 可用 · 已识别 OpenAI 兼容 / OpenAI Responses · 2 个模型',
+    })
+    expect(
+      probeLine(
+        state({
+          preset: undefined,
+          host: 'relay.example.com',
+          result: ok({
+            auth: 'unknown',
+            models: [],
+            error: { kind: 'http', status: 404 },
+            detectedFormats: ['openairesponses'],
+          }),
+        })
+      )
+    ).toEqual({
+      tone: 'ok',
+      text: '已识别 OpenAI Responses，Key 会在第一次对话时验证。',
+    })
+    expect(
+      probeLine(
+        state({
+          preset: undefined,
+          host: 'localhost',
+          hasKey: false,
+          allowKeyless: true,
+          result: ok({
+            auth: 'unknown',
+            models: [{ id: 'llama3' }],
+            detectedFormats: ['openai'],
+          }),
+        })
+      )
+    ).toEqual({
+      tone: 'ok',
+      text: '已识别 OpenAI 兼容 · 渠道有 1 个模型',
+    })
+  })
 })
 
 describe('named: a channel’s name in Chinese words', () => {

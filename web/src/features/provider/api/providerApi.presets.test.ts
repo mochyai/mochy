@@ -188,6 +188,10 @@ describe('probeChannel', () => {
         free_requests_left: 37,
       },
       balance_adapter: 'newapi_token',
+      detected_formats: ['openai', 'openairesponses', 'anthropic'],
+      detected_endpoints: {
+        anthropic: { mode: 'base', url: 'https://relay.example.com' },
+      },
     })
     const r = await probeChannel({ providerId: 'p1' })
     expect(r.models[0]).toEqual({
@@ -212,6 +216,10 @@ describe('probeChannel', () => {
       low: undefined,
     })
     expect(r.balanceAdapter).toBe('newapi_token')
+    expect(r.detectedFormats).toEqual(['openai', 'openairesponses', 'anthropic'])
+    expect(r.detectedEndpoints).toEqual({
+      anthropic: { mode: 'base', url: 'https://relay.example.com' },
+    })
   })
 
   it('reads a missing model list as an empty one', async () => {

@@ -25,7 +25,7 @@ func TestRoutingPolicyRoutes(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET default = %d %s", w.Code, w.Body.String())
 	}
-	if got := strings.TrimSpace(w.Body.String()); got != `{"sticky_ttl_sec":300,"slow_ttft_sec":20,"slow_ttft_auto":false,"first_frame_timeout_sec":120}` {
+	if got := strings.TrimSpace(w.Body.String()); got != `{"sticky_ttl_sec":300,"slow_ttft_sec":60,"slow_ttft_auto":false,"first_frame_timeout_sec":300}` {
 		t.Fatalf("default body = %s", got)
 	}
 
@@ -34,7 +34,7 @@ func TestRoutingPolicyRoutes(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT patch = %d %s", w.Code, w.Body.String())
 	}
-	if got := strings.TrimSpace(w.Body.String()); got != `{"sticky_ttl_sec":1800,"slow_ttft_sec":20,"slow_ttft_auto":true,"first_frame_timeout_sec":120}` {
+	if got := strings.TrimSpace(w.Body.String()); got != `{"sticky_ttl_sec":1800,"slow_ttft_sec":60,"slow_ttft_auto":true,"first_frame_timeout_sec":300}` {
 		t.Fatalf("patched body = %s", got)
 	}
 

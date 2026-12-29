@@ -30,9 +30,9 @@ vi.mock('@/features/provider/api/providerApi', () => ({
 
 const defaults: RoutingPolicy = {
   stickyTtlSec: 300,
-  slowTtftSec: 20,
+  slowTtftSec: 60,
   slowTtftAuto: false,
-  firstFrameTimeoutSec: 120,
+  firstFrameTimeoutSec: 300,
 }
 
 let wrapper: VueWrapper | undefined
@@ -98,7 +98,7 @@ describe('ChannelRoutingSection', () => {
   })
 
   it('shows cross-layer warning when slow_ttft override meets or exceeds inherited redline', async () => {
-    const { wrapper: w } = await mountHost({ slowTtftSec: 120 })
+    const { wrapper: w } = await mountHost({ slowTtftSec: 300 })
     await w.get('button[aria-expanded]').trigger('click')
 
     expect(w.find('[role="alert"]').exists()).toBe(false)

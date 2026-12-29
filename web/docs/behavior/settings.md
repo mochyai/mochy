@@ -68,12 +68,12 @@
 
 ## 3. 渠道
 
-### 新建渠道：两步随时可切换；自动勾选跟着每次读取，直到用户动过
+### 新建渠道：两步随时可切换；自动探测协议并跟着读取勾选，直到用户动过
 
-第一步填连接，第二步选模型；没填完第一步也能先看第二步（列表会说缺什么并给"回到第 1 步"）。知名渠道在输入 Key 后 600ms 由后端检查 Key 并读模型，旧值的结果丢弃；其他渠道进入第二步时读；发送位置是不在线的电脑时不读。读到列表后，用户自己的模型里能确定对上的自动勾选，换 Key 重读时重新勾；用户手动勾或取消过一次，之后勾选全归用户。Key 被拒（`auth === 'invalid'`）时什么都不勾，哪怕仍返回了公开列表。几个 ID 对上同一模型时，模型自己的 ID 优先，再是带厂商前缀的，其余平局留给用户。
+第一步填连接，第二步选模型；没填完第一步也能先看第二步（列表会说缺什么并给"回到第 1 步"）。知名渠道在输入 Key 后 600ms 由后端检查 Key 并读模型，旧值的结果丢弃；自定义渠道在未手动改过接口格式时，失焦或探测前会自动规整带明确协议尾路径（`/responses`、`/chat/completions`、`/anthropic`、`/v1/messages`、`/gemini`、`/v1beta`）的 Base URL 并切换对应格式，输入 `sk-ant-` / `AIza` 排他前缀 Key 时也会本地推断格式；更换 Base URL 时会清除上次自动识别的格式与端点，避免跨站点残留；填好地址与 Key（或本地回环地址）后同样 600ms 防抖探测，后端并发用零 Token 请求探测实际可用的协议与 Anthropic/Gemini 子路径并自动回填勾选，未填 Key 的非本地地址仍在进入第二步时读；发送位置是不在线的电脑时不读。读到列表后，用户自己的模型里能确定对上的自动勾选，换 Key 重读时重新勾；用户手动勾或取消过一次，之后勾选全归用户。Key 被拒（`auth === 'invalid'`）时什么都不勾，哪怕仍返回了公开列表。几个 ID 对上同一模型时，模型自己的 ID 优先，再是带厂商前缀的，其余平局留给用户。
 
-- 代码：`src/components/settings/channels/ChannelNewPage.vue`（`readNow`、`touched`、`keyRejected`）；`src/features/settings/channels/channelRules.ts` 的 `autoSelect`
-- 测试：`src/features/settings/channels/channelRules.presets.test.ts` describe「autoSelect: the models a new channel starts with checked」；`src/features/provider/api/providerApi.presets.test.ts` describe「probeChannel」；新建页本身（两步、防抖、"动过就不再勾""Key 被拒不勾"）无测试
+- 代码：`src/components/settings/channels/ChannelNewPage.vue`（`readNow`、`touched`、`formatsTouched`、`keyRejected`）；`src/features/settings/channels/channelRules.ts` 的 `autoSelect`；`src/features/settings/channels/channelFormatDetect.ts` 的 `normalizeCustomBaseUrl`、`inferKeyFormat`、`isLoopbackUrl`
+- 测试：`src/features/settings/channels/channelRules.presets.test.ts` describe「autoSelect: the models a new channel starts with checked」；`src/features/settings/channels/channelFormatDetect.test.ts` 全部用例；`src/components/settings/channels/ChannelNewPage.test.ts` 全部用例；`src/features/provider/api/providerApi.presets.test.ts` describe「probeChannel」
 
 ### 读不到远端列表时，不用我们的模型列表凑数
 

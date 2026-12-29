@@ -201,8 +201,9 @@ func TestRealGraceTimingAndQueuedCancel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ffSec := 60
+			slowSec, ffSec := 20, 60
 			if _, err := mds.Settings.UpdateRoutingPolicy(t.Context(), owner, modeldomain.RoutingOverrides{
+				SlowTTFTSec:          &slowSec,
 				FirstFrameTimeoutSec: &ffSec,
 			}); err != nil {
 				t.Fatal(err)

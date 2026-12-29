@@ -892,3 +892,121 @@ func TestBeginLeadingMetadataStallTriggersIdleTimeout(t *testing.T) {
 		})
 	})
 }
+
+func TestIdleTimeoutInheritsFirstFrameTimeout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("mid-stream stall aborts after FirstFrameTimeout when IdleTimeout is zero", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := newBindEnv(t, "a")
+			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 30 * time.Second})
+			chats := newScriptedStreamChats()
+			chats.scripts["a"] = []streamStep{
+				{after: 5 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "part1"}},
+				{after: 5 * time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "too-late"}},
+			}
+			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
+
+			start := time.Now()
+			b, err := e.router.Bind(t.Context(), e.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Release()
+			sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("hi")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sr.Close()
+
+			msg, err := sr.Recv()
+			if err != nil || msg.Content != "part1" {
+				t.Fatalf("first recv = %+v, %v", msg, err)
+			}
+			_, err = sr.Recv()
+			elapsed := time.Since(start)
+			if !errors.Is(err, errResponseTimeout) || elapsed != 35*time.Second {
+				t.Fatalf("second recv err=%v elapsed=%v, want errResponseTimeout at 35s", err, elapsed)
+			}
+		})
+	})
+
+	t.Run("active stream resets inherited idle timer on every chunk", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := newBindEnv(t, "a")
+			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 30 * time.Second})
+			chats := newScriptedStreamChats()
+			steps := make([]streamStep, 5)
+			for i := range steps {
+				steps[i] = streamStep{after: 20 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "x"}}
+			}
+			chats.scripts["a"] = steps
+			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
+
+			got, err := runFailover(t, e, new(noticeLog), true)
+			if err != nil || got != "xxxxx" {
+				t.Fatalf("reply=%q err=%v, want xxxxx", got, err)
+			}
+		})
+	})
+
+	t.Run("disabling FirstFrameTimeout also disables inherited idle timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := newBindEnv(t, "a")
+			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 0})
+			chats := newScriptedStreamChats()
+			chats.scripts["a"] = []streamStep{
+				{after: time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "part1"}},
+				{after: 10 * time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "part2"}},
+			}
+			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
+
+			got, err := runFailover(t, e, new(noticeLog), true)
+			if err != nil || got != "part1part2" {
+				t.Fatalf("reply=%q err=%v, want part1part2", got, err)
+			}
+		})
+	})
+
+	t.Run("image output enforces imageTimeFloor on inherited mid-stream idle timer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := newBindEnv(t, "a")
+			e.routes.model.ClientKey = "gpt-image-2.6-sunburst"
+			e.routes.model.Caps = domain.EmbeddedModelBundle().EffectiveCapabilities("gpt-image-2.6-sunburst", domain.Capabilities{
+				Limits: domain.Limits{ContextWindow: 65536, MaxOutput: 8192},
+			})
+			e.setPolicy(domain.RoutingPolicy{FirstFrameTimeout: 30 * time.Second})
+			chats := newScriptedStreamChats()
+			chats.scripts["a"] = []streamStep{
+				{after: time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "start"}},
+				{after: 120 * time.Second, msg: &llm.Message{Role: llm.Assistant, Content: "mid"}},
+				{after: 5 * time.Minute, msg: &llm.Message{Role: llm.Assistant, Content: "late"}},
+			}
+			e.router = NewRouter(e.routes, e.states, e.sender, chats, e.creds, e.images, e.usage.log(), true, noBackoff)
+
+			start := time.Now()
+			b, err := e.router.Bind(t.Context(), e.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Release()
+			sr, err := b.Model.Stream(t.Context(), []*llm.Message{llm.UserMessage("render")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sr.Close()
+
+			if m, err := sr.Recv(); err != nil || m.Content != "start" {
+				t.Fatalf("first = %+v, %v", m, err)
+			}
+			if m, err := sr.Recv(); err != nil || m.Content != "mid" {
+				t.Fatalf("second = %+v, %v", m, err)
+			}
+			_, err = sr.Recv()
+			elapsed := time.Since(start)
+			if !errors.Is(err, errResponseTimeout) || elapsed != 121*time.Second+imageTimeFloor {
+				t.Fatalf("third recv err=%v elapsed=%v, want errResponseTimeout at %v", err, elapsed, 121*time.Second+imageTimeFloor)
+			}
+		})
+	})
+}
