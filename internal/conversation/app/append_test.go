@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/conversation/domain"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/msg/wire"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
@@ -169,5 +170,70 @@ func TestForkBranch(t *testing.T) {
 	}
 	if _, _, err := fork(f, ForkInput{Owner: "o", Parent: "a", At: "zz", Kind: wire.BranchUser, Child: "c"}); !errors.Is(err, domain.ErrForkPointInvalid) {
 		t.Errorf("unknown node: %v", err)
+	}
+}
+
+type fakeBinderRepos struct {
+	Repos
+	fn func(ctx context.Context, req filesapp.BindUploadsRequest) ([]filesapp.BoundUpload, error)
+}
+
+func (r fakeBinderRepos) bindUploads(ctx context.Context, req filesapp.BindUploadsRequest) ([]filesapp.BoundUpload, error) {
+	return r.fn(ctx, req)
+}
+
+func TestBindCommittedUploadsReplacesStaleFileID(t *testing.T) {
+	t.Parallel()
+	f := newFake()
+	openRoot(t, f, "t", "a")
+	l := acquire(t, f, "a")
+
+	node := wire.Node{
+		ID:   "n1",
+		Role: wire.RoleUser,
+		Parts: wire.Parts{
+			wire.Image{Key: "u/o/obj-snap-1", FileID: "f_stale_img", Mime: "image/png"},
+			wire.File{Key: "u/o/obj-snap-2", FileID: "f_stale_file", Name: "doc.pdf", Mime: "application/pdf"},
+			wire.File{Key: "u/o/obj-spoof", FileID: "f_spoof", Name: "raw.txt", Mime: "text/plain"},
+		},
+	}
+
+	err := f.Do(context.Background(), func(r Repos) error {
+		br := fakeBinderRepos{
+			Repos: r,
+			fn: func(_ context.Context, req filesapp.BindUploadsRequest) ([]filesapp.BoundUpload, error) {
+				if len(req.Items) != 3 {
+					t.Fatalf("bind items = %d, want 3", len(req.Items))
+				}
+				return []filesapp.BoundUpload{
+					{PartIndex: 0, FileID: "f_rebound_img", Size: 128},
+					{PartIndex: 1, FileID: "f_rebound_file", Size: 256},
+					{PartIndex: 2, FileID: "", Size: 64},
+				}, nil
+			},
+		}
+		_, _, err := NewAppendEntries().Do(context.Background(), br, "a", 1, &l, []wire.Entry{node})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("append with bindUploads: %v", err)
+	}
+
+	pv, err := NewFoldBranch(f.read().Branches()).Do(context.Background(), "a")
+	if err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+	got := pv.Entries[0].Entry.(wire.Node)
+	img := got.Parts[0].(wire.Image)
+	if img.FileID != "f_rebound_img" || img.Size != 128 {
+		t.Errorf("image part = %+v, want FileID=f_rebound_img Size=128", img)
+	}
+	file1 := got.Parts[1].(wire.File)
+	if file1.FileID != "f_rebound_file" || file1.Size != 256 {
+		t.Errorf("file1 part = %+v, want FileID=f_rebound_file Size=256", file1)
+	}
+	file2 := got.Parts[2].(wire.File)
+	if file2.FileID != "" || file2.Size != 64 {
+		t.Errorf("file2 part = %+v, want cleared FileID='' Size=64", file2)
 	}
 }

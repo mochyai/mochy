@@ -37,17 +37,18 @@ func TestCloudSpaceOnlineCASEditHTTP(t *testing.T) {
 			t.Fatalf("created = %+v, want entry_token and version=1", created)
 		}
 
-		// GET download-url and content both expose the current entry token.
+		// GET download-url and content both expose the current entry token and file_id.
 		dlRec := f.do("u1", http.MethodGet, "/cloud-space/files/"+created.FileID+"/download-url", nil, "")
 		if dlRec.Code != http.StatusOK {
 			t.Fatalf("download-url = %d %s", dlRec.Code, dlRec.Body.String())
 		}
 		dl := decodeJSON[struct {
+			FileID     string `json:"file_id"`
 			EntryToken string `json:"entry_token"`
 			Version    int64  `json:"version"`
 		}](t, dlRec)
-		if dl.EntryToken != created.EntryToken || dl.Version != 1 {
-			t.Fatalf("download-url = %+v, want token=%q version=1", dl, created.EntryToken)
+		if dl.FileID != created.FileID || dl.EntryToken != created.EntryToken || dl.Version != 1 {
+			t.Fatalf("download-url = %+v, want file_id=%q token=%q version=1", dl, created.FileID, created.EntryToken)
 		}
 
 		contentRec := f.do("u1", http.MethodGet, "/cloud-space/files/"+created.FileID+"/content", nil, "")
@@ -56,6 +57,9 @@ func TestCloudSpaceOnlineCASEditHTTP(t *testing.T) {
 		}
 		if got := contentRec.Header().Get("X-Entry-Token"); got != created.EntryToken {
 			t.Fatalf("X-Entry-Token = %q, want %q", got, created.EntryToken)
+		}
+		if got := contentRec.Header().Get("X-File-Id"); got != created.FileID {
+			t.Fatalf("X-File-Id = %q, want %q", got, created.FileID)
 		}
 
 		// PUT with matching expected_token succeeds and bumps version + token.
@@ -180,6 +184,96 @@ func TestCloudSpaceOnlineCASEditHTTP(t *testing.T) {
 		}
 		if after.FileID != newSibling.FileID || after.Version != 1 {
 			t.Fatalf("new sibling was clobbered: got %+v, want file_id=%s version=1", after, newSibling.FileID)
+		}
+
+		// Path-addressed online edit with expected_file_id also rejects identical
+		// entry_token after delete + restore from sibling copy with 409 version_conflict.
+		pathCasID := encodeKeyID("u/u1/Documents/cas-fid.md")
+		pathCasBody, _ := json.Marshal(map[string]string{
+			"content":          "stale path clobber",
+			"expected_token":   string(origEv.Token),
+			"expected_file_id": string(origEv.FileID),
+		})
+		pathCasRec := f.do("u1", http.MethodPut, "/cloud-space/entries/"+pathCasID+"/content", bytes.NewReader(pathCasBody), "application/json")
+		if pathCasRec.Code != http.StatusConflict {
+			t.Fatalf("path-addressed PUT with stale expected_file_id = %d %s, want 409", pathCasRec.Code, pathCasRec.Body.String())
+		}
+		// FileID-addressed PUT with mismatched expected_file_id in body also returns 409.
+		mismatchBody, _ := json.Marshal(map[string]string{
+			"content":          "mismatch",
+			"expected_token":   string(newSibling.Token),
+			"expected_file_id": string(origEv.FileID),
+		})
+		mismatchRec := f.do("u1", http.MethodPut, "/cloud-space/entries/"+string(newSibling.FileID)+"/content", bytes.NewReader(mismatchBody), "application/json")
+		if mismatchRec.Code != http.StatusConflict {
+			t.Fatalf("fileID-addressed PUT with mismatched expected_file_id = %d %s, want 409", mismatchRec.Code, mismatchRec.Body.String())
+		}
+		afterPathCas, err := f.space.Stat(t.Context(), "u1", casPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterPathCas.FileID != newSibling.FileID || afterPathCas.Version != 1 {
+			t.Fatalf("new sibling clobbered by path-addressed PUT: %+v", afterPathCas)
+		}
+	})
+}
+
+func TestFileIDDirectDispatchNoPathTOCTOU(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 1<<20, 1<<20)
+
+		origPath, err := domain.ParsePath("Documents/target.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		movedPath, err := domain.ParsePath("Documents/target-moved.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		origEv, err := f.space.Put(t.Context(), "u1", origPath, []byte("secret-original-payload"), "text/plain", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// During fileContent sniff -> final read, move origEv to movedPath and place
+		// a different file at origPath. Direct FileID dispatch must detect the change
+		// with 409 file_changed and never stream the replacement file at origPath.
+		var hookErr error
+		f.blobs.mu.Lock()
+		f.blobs.onOpen = func() {
+			if _, merr := f.space.MoveEntry(t.Context(), "u1", origPath, movedPath, "", nil); merr != nil {
+				hookErr = merr
+				return
+			}
+			_, hookErr = f.space.Put(t.Context(), "u1", origPath, []byte("UNRELATED-OTHER-FILE"), "text/plain", nil)
+		}
+		f.blobs.mu.Unlock()
+		rec := f.do("u1", http.MethodGet, "/cloud-space/files/"+string(origEv.FileID)+"/content", nil, "")
+		if hookErr != nil {
+			t.Fatalf("onOpen hook failed: %v", hookErr)
+		}
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("fileContent during move+replace = %d %q, want 409 file_changed", rec.Code, rec.Body.String())
+		}
+
+		// Subsequent FileID-addressed content and download-url resolve directly to the
+		// moved entry (not the unrelated file now occupying Documents/target.txt).
+		okContent := f.do("u1", http.MethodGet, "/cloud-space/files/"+string(origEv.FileID)+"/content", nil, "")
+		if okContent.Code != http.StatusOK || okContent.Body.String() != "secret-original-payload" ||
+			okContent.Header().Get("X-File-Id") != string(origEv.FileID) {
+			t.Fatalf("FileID content after move = %d %q headers=%v", okContent.Code, okContent.Body.String(), okContent.Header())
+		}
+		dlRec := f.do("u1", http.MethodGet, "/cloud-space/files/"+string(origEv.FileID)+"/download-url", nil, "")
+		if dlRec.Code != http.StatusOK {
+			t.Fatalf("FileID download-url = %d %s", dlRec.Code, dlRec.Body.String())
+		}
+		dl := decodeJSON[struct {
+			URL    string `json:"url"`
+			FileID string `json:"file_id"`
+		}](t, dlRec)
+		if dl.FileID != string(origEv.FileID) || !strings.Contains(dl.URL, "target-moved.txt") {
+			t.Fatalf("FileID download-url = %+v, want file_id=%s and target-moved.txt", dl, origEv.FileID)
 		}
 	})
 }

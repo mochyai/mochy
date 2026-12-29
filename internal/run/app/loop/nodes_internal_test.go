@@ -165,3 +165,81 @@ func TestQuotedTurnIsTheSameOwnOrDelivered(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnPartsMixedOrderAndLegacyFallback(t *testing.T) {
+	t.Parallel()
+	q := resourceuri.AttachmentRef{Node: "n1", Index: 2}
+	mixed := inboxdomain.Content{
+		Text:  "check these",
+		Files: []string{"image/png;u/o/img1.png", "image/jpeg;u/o/img2.jpg"},
+		ImageMetas: []inboxdomain.ImageMeta{
+			{FileID: "f-img1", Size: 111},
+			{FileID: "f-img2", Size: 222},
+		},
+		Quoted: []*resourceuri.AttachmentRef{nil, &q},
+		Attachments: []inboxdomain.Attachment{
+			{Key: "u/o/file1.pdf", FileID: "f-pdf1", Name: "file1.pdf", Mime: "application/pdf", Size: 333},
+			{Key: "u/o/file2.md", FileID: "f-md2", Name: "file2.md", Mime: "text/markdown", Size: 444},
+		},
+		PartOrder: []inboxdomain.PartKind{
+			inboxdomain.PartFile,
+			inboxdomain.PartImage,
+			inboxdomain.PartFile,
+			inboxdomain.PartImage,
+		},
+	}
+	wantMixed := wire.Parts{
+		wire.Text{Text: "check these"},
+		wire.File{Key: "u/o/file1.pdf", FileID: "f-pdf1", Name: "file1.pdf", Mime: "application/pdf", Size: 333},
+		wire.Image{Key: "u/o/img1.png", FileID: "f-img1", Size: 111, Mime: "image/png"},
+		wire.File{Key: "u/o/file2.md", FileID: "f-md2", Name: "file2.md", Mime: "text/markdown", Size: 444},
+		wire.Image{Key: "u/o/img2.jpg", FileID: "f-img2", Size: 222, Mime: "image/jpeg", QuotedRef: q},
+	}
+
+	own, err := OwnNode("in-mix", "r1", mixed.Text, mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, _, err := inboxdomain.NewItem("i-mix", "b", "o", inboxdomain.Turn, inboxdomain.Queued, mixed, "k-mix", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivered, err := DeliveredNodes("r1", "m1", []inboxdomain.Item{it}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]wire.Parts{"own": own.Parts, "delivered": delivered[0].Parts} {
+		if !reflect.DeepEqual(got, wantMixed) {
+			t.Fatalf("%s mixed parts =\n%#v\nwant\n%#v", name, got, wantMixed)
+		}
+	}
+
+	wantFallback := wire.Parts{
+		wire.Text{Text: "check these"},
+		wire.Image{Key: "u/o/img1.png", FileID: "f-img1", Size: 111, Mime: "image/png"},
+		wire.Image{Key: "u/o/img2.jpg", FileID: "f-img2", Size: 222, Mime: "image/jpeg", QuotedRef: q},
+		wire.File{Key: "u/o/file1.pdf", FileID: "f-pdf1", Name: "file1.pdf", Mime: "application/pdf", Size: 333},
+		wire.File{Key: "u/o/file2.md", FileID: "f-md2", Name: "file2.md", Mime: "text/markdown", Size: 444},
+	}
+	for _, tc := range []struct {
+		name  string
+		order []inboxdomain.PartKind
+	}{
+		{"legacy nil part_order", nil},
+		{"mismatched length", []inboxdomain.PartKind{inboxdomain.PartFile, inboxdomain.PartImage}},
+		{"mismatched counts", []inboxdomain.PartKind{inboxdomain.PartImage, inboxdomain.PartImage, inboxdomain.PartImage, inboxdomain.PartFile}},
+		{"unknown kind", []inboxdomain.PartKind{inboxdomain.PartFile, inboxdomain.PartImage, inboxdomain.PartFile, "other"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := mixed
+			c.PartOrder = tc.order
+			n, err := OwnNode("in-fb", "r1", c.Text, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(n.Parts, wantFallback) {
+				t.Fatalf("fallback parts =\n%#v\nwant\n%#v", n.Parts, wantFallback)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // A directory lists its folders by path, then its own files, the newest
@@ -338,6 +340,141 @@ func TestSpacePutExpected(t *testing.T) {
 		// Protected prefixes are still enforced.
 		if _, err := sp.PutExpected(f.ctx, user.Owner, path(t, ".memory/x.md"), []byte("x"), "text/markdown", "", nil); !errors.Is(err, domain.ErrProtectedPrefix) {
 			t.Fatalf("protected prefix = %v, want ErrProtectedPrefix", err)
+		}
+	})
+}
+
+func TestDeleteImpactDriftCheckedWithoutForce(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("secret"), time.Minute)
+
+		// 1. 0-ref file edited after DeleteImpact: stale impact_token with force=false returns Drifted conflict.
+		filePath := path(t, "docs/drift.txt")
+		v1 := f.mustWrite(user, "docs/drift.txt", "v1", "")
+		imp1, err := sp.DeleteImpact(f.ctx, user.Owner, filePath, false)
+		must(t, err)
+		if imp1.TotalRefs != 0 || imp1.ImpactToken == "" {
+			t.Fatalf("file impact = %+v", imp1)
+		}
+		f.mustWrite(user, "docs/drift.txt", "v2", v1.Token)
+		var ce *domain.DeleteConflictError
+		err = sp.DeleteEntryWithImpact(f.ctx, user.Owner, filePath, "", false, imp1.ImpactToken, nil)
+		if !errors.As(err, &ce) || !ce.Drifted {
+			t.Fatalf("stale file delete (force=false) = %v, want Drifted DeleteConflictError", err)
+		}
+		// Fresh token succeeds with force=false.
+		imp2, err := sp.DeleteImpact(f.ctx, user.Owner, filePath, false)
+		must(t, err)
+		if err := sp.DeleteEntryWithImpact(f.ctx, user.Owner, filePath, "", false, imp2.ImpactToken, nil); err != nil {
+			t.Fatalf("fresh file delete (force=false): %v", err)
+		}
+
+		// 2. 0-ref folder with new file uploaded after DeleteImpact: stale impact_token with force=false returns Drifted conflict.
+		dirPath := path(t, "folder-drift")
+		f.mustWrite(user, "folder-drift/a.txt", "a", "")
+		dirImp1, err := sp.DeleteImpact(f.ctx, user.Owner, dirPath, true)
+		must(t, err)
+		if dirImp1.TotalRefs != 0 || dirImp1.ImpactToken == "" {
+			t.Fatalf("folder impact = %+v", dirImp1)
+		}
+		f.mustWrite(user, "folder-drift/b.txt", "b", "")
+		ce = nil
+		_, err = sp.DeleteTreeWithImpact(f.ctx, user.Owner, dirPath, false, dirImp1.ImpactToken, nil)
+		if !errors.As(err, &ce) || !ce.Drifted {
+			t.Fatalf("stale folder delete (force=false) = %v, want Drifted DeleteConflictError", err)
+		}
+		// Fresh token succeeds with force=false.
+		dirImp2, err := sp.DeleteImpact(f.ctx, user.Owner, dirPath, true)
+		must(t, err)
+		if n, err := sp.DeleteTreeWithImpact(f.ctx, user.Owner, dirPath, false, dirImp2.ImpactToken, nil); err != nil || n != 2 {
+			t.Fatalf("fresh folder delete = (%d, %v), want (2, nil)", n, err)
+		}
+
+		// 3. Unguarded delete (empty impact_token, force=false) still works when TotalRefs == 0.
+		unguarded := path(t, "docs/unguarded.txt")
+		f.mustWrite(user, "docs/unguarded.txt", "ok", "")
+		if err := sp.DeleteEntryWithImpact(f.ctx, user.Owner, unguarded, "", false, "", nil); err != nil {
+			t.Fatalf("unguarded 0-ref delete: %v", err)
+		}
+	})
+}
+
+func TestForceDeleteReleasesHistoricalEditedObjects(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("secret"), time.Minute)
+		refs := sp.Refs()
+
+		// 1. Single file: v1 referenced in conversation -> edited to v2 -> force-deleted releases BOTH O1 and O2.
+		pFile := path(t, "docs/edited.txt")
+		v1 := f.mustWrite(user, "docs/edited.txt", "old", "")
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			_, err := refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-ed",
+				BranchID: "b-ed",
+				Items: []app.UploadBindItem{{
+					ObjectID:  v1.ObjectID,
+					Key:       domain.ObjectKey(user.Owner, v1.ObjectID),
+					FileID:    v1.FileID,
+					Name:      "edited.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-ed-1",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		v2 := f.mustWrite(user, "docs/edited.txt", "new", v1.Token)
+		if obj1, _, _ := f.object(user.Owner, v1.ObjectID); !obj1.Live() {
+			t.Fatalf("O1 should stay live while referenced: %s", obj1.State())
+		}
+		imp, err := sp.DeleteImpact(f.ctx, user.Owner, pFile, false)
+		must(t, err)
+		must(t, sp.DeleteEntryWithImpact(f.ctx, user.Owner, pFile, "", true, imp.ImpactToken, nil))
+		for label, oid := range map[string]domain.ObjectID{"O1": v1.ObjectID, "O2": v2.ObjectID} {
+			if obj, _, _ := f.object(user.Owner, oid); obj.State() != domain.Released {
+				t.Fatalf("file force delete: %s state = %s, want Released", label, obj.State())
+			}
+			if _, ok := f.reclaim(oid, app.StageReleased); !ok {
+				t.Fatalf("file force delete: %s missing StageReleased reclaim", label)
+			}
+		}
+
+		// 2. Folder: file inside folder edited after ref -> folder force-delete releases BOTH O1 and O2.
+		dirPath := path(t, "proj-hist")
+		fv1 := f.mustWrite(user, "proj-hist/item.txt", "old", "")
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			_, err := refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-ed-dir",
+				BranchID: "b-ed-dir",
+				Items: []app.UploadBindItem{{
+					ObjectID:  fv1.ObjectID,
+					Key:       domain.ObjectKey(user.Owner, fv1.ObjectID),
+					FileID:    fv1.FileID,
+					Name:      "item.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-ed-dir-1",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		fv2 := f.mustWrite(user, "proj-hist/item.txt", "new", fv1.Token)
+		dirImp, err := sp.DeleteImpact(f.ctx, user.Owner, dirPath, true)
+		must(t, err)
+		if _, err := sp.DeleteTreeWithImpact(f.ctx, user.Owner, dirPath, true, dirImp.ImpactToken, nil); err != nil {
+			t.Fatalf("DeleteTreeWithImpact: %v", err)
+		}
+		for label, oid := range map[string]domain.ObjectID{"folder O1": fv1.ObjectID, "folder O2": fv2.ObjectID} {
+			if obj, _, _ := f.object(user.Owner, oid); obj.State() != domain.Released {
+				t.Fatalf("folder force delete: %s state = %s, want Released", label, obj.State())
+			}
+			if _, ok := f.reclaim(oid, app.StageReleased); !ok {
+				t.Fatalf("folder force delete: %s missing StageReleased reclaim", label)
+			}
 		}
 	})
 }

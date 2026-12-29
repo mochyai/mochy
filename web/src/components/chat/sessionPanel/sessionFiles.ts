@@ -172,7 +172,7 @@ export function useSessionFiles(input: {
   function openFile(row: SessionFileRow) {
     if (row.deleted) return
     if ((row.path || row.fileId) && capabilities.cloudSpace) {
-      void filePreview.open({
+      filePreview.requestOpen({
         source: 'cloud-space',
         id: row.fileId || row.id,
         name: row.name,
@@ -185,7 +185,7 @@ export function useSessionFiles(input: {
       return
     }
     if (row.ref && branchId.value) {
-      void filePreview.open({
+      filePreview.requestOpen({
         source: 'attachment',
         id: row.ref,
         branchId: branchId.value,

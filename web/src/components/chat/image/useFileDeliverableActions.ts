@@ -10,7 +10,12 @@ import { resolveEnvAbsolutePath } from '@/shared/uri/deliverableUri'
 import { fetchAttachmentBlob } from '@/features/chat/api/branchFilesApi'
 import { injectSessionImageRefresh } from '@/features/chat/composables/imageRefreshContext'
 import type { ImageAttachment, Message } from '@/features/chat/types'
-import { cloudEntryKey, saveAttachmentToCloudSpace, uploadCloudFile } from '@/features/cloud-space'
+import {
+  cloudEntryKey,
+  onCloudEntryDeleted,
+  saveAttachmentToCloudSpace,
+  uploadCloudFile,
+} from '@/features/cloud-space'
 import {
   fetchCloudDownloadTarget,
   fetchPreviewBlob,
@@ -56,6 +61,57 @@ onAccountReset(() => {
   sharedSavedPaths.clear()
 })
 
+function normalizeCloudPath(path: string): string {
+  return path.replace(/^\/+/, '').replace(/\/+$/, '')
+}
+
+onCloudEntryDeleted((ev) => {
+  const normEvPath = ev.path ? normalizeCloudPath(ev.path) : ''
+  const dirPrefix = ev.isDir && normEvPath ? `${normEvPath}/` : ''
+  const keysToEvict = new Set<string>()
+  const allKeys = new Set<string>([
+    ...sharedSavedKeys,
+    ...sharedSavedFileIds.keys(),
+    ...sharedSavedPaths.keys(),
+  ])
+
+  for (const key of allKeys) {
+    const savedId = sharedSavedFileIds.get(key)
+    const savedPath = sharedSavedPaths.get(key)
+    const normSavedPath = savedPath ? normalizeCloudPath(savedPath) : ''
+    if (ev.isDir) {
+      if (
+        dirPrefix &&
+        normSavedPath &&
+        (normSavedPath === normEvPath || normSavedPath.startsWith(dirPrefix))
+      ) {
+        keysToEvict.add(key)
+      }
+      continue
+    }
+    const idMatches = Boolean(
+      savedId && (savedId === ev.id || (ev.fileId && savedId === ev.fileId))
+    )
+    if (idMatches) {
+      keysToEvict.add(key)
+      continue
+    }
+    if (savedId && ev.fileId && savedId !== ev.fileId) {
+      continue
+    }
+    const pathMatches = Boolean(normEvPath && normSavedPath && normSavedPath === normEvPath)
+    if (pathMatches) {
+      keysToEvict.add(key)
+    }
+  }
+
+  for (const key of keysToEvict) {
+    sharedSavedKeys.delete(key)
+    sharedSavedFileIds.delete(key)
+    sharedSavedPaths.delete(key)
+  }
+})
+
 function abortEnvSavesForEnv(targetEnvId: string) {
   if (!targetEnvId) return
   for (const entry of inFlightEnvSaves.values()) {
@@ -83,11 +139,19 @@ function spaceReadIdOf(item: ImageAttachment): string | undefined {
 
 /**
  * Canonical deduplication key shared between standalone cards, inline links, and `sharedSaved*`.
- * Environment items always include `envId` + `envPath` so identical paths on different machines
- * never collide.
+ * Environment items include `scopeId` (message id when available), `envId`, and `envPath` so
+ * identical paths on different messages or machines never collide.
  */
-export function deliverableItemKey(item: ImageAttachment, fallbackIndex = 0): string {
-  if (item.envPath) return `env:${item.envId ?? ''}:${item.envPath}`
+export function deliverableItemKey(
+  item: ImageAttachment,
+  fallbackIndex = 0,
+  scopeId?: string | number
+): string {
+  if (item.envPath) {
+    return scopeId !== undefined && scopeId !== ''
+      ? `env:${scopeId}:${item.envId ?? ''}:${item.envPath}`
+      : `env:${item.envId ?? ''}:${item.envPath}`
+  }
   return (
     item.ref ||
     item.spaceEntryId ||
@@ -268,7 +332,7 @@ export function useFileDeliverableActions(options: {
         quoteHost?.notify?.(live.reason, 'error')
         return
       }
-      void filePreview.open({
+      filePreview.requestOpen({
         source: 'container',
         id: `${live.envId}:${live.absPath}`,
         containerId: live.envId,
@@ -283,7 +347,7 @@ export function useFileDeliverableActions(options: {
     }
 
     if (source === 'attachment' && item.ref && branchId.value) {
-      void filePreview.open({
+      filePreview.requestOpen({
         source: 'attachment',
         id: item.ref,
         branchId: branchId.value,
@@ -300,7 +364,7 @@ export function useFileDeliverableActions(options: {
 
     const readId = spaceReadIdOf(item)
     if (readId && capabilities.cloudSpace) {
-      void filePreview.open({
+      filePreview.requestOpen({
         source: 'cloud-space',
         id: readId,
         name,
@@ -316,15 +380,16 @@ export function useFileDeliverableActions(options: {
   function quote(item: ImageAttachment, key: string) {
     const fileId = effectiveFileId(item, key)
     if ((!fileId && !item.s3Key) || !quoteHost?.canQuote()) return
+    const preserveAttachmentSnapshot = sourceKindOf(item) === 'attachment' && Boolean(item.s3Key)
     quoteHost.quoteSpaceFile(
       buildPickedAttachment({
-        fileId,
-        s3Key: fileId ? undefined : item.s3Key,
+        fileId: preserveAttachmentSnapshot ? item.fileId : fileId,
+        s3Key: preserveAttachmentSnapshot ? item.s3Key : fileId ? undefined : item.s3Key,
         name: item.name || '文件',
         contentType: item.mimeType,
         size: item.size,
         spacePath: effectiveSpacePath(item, key),
-        previewUrl: fileId ? undefined : item.url,
+        previewUrl: preserveAttachmentSnapshot ? item.url : fileId ? undefined : item.url,
       })
     )
   }
@@ -454,7 +519,11 @@ export function useFileDeliverableActions(options: {
         busyAction.set(key, 'save')
         try {
           const outcome = await existing.promise
-          if (!outcome.ok && !outcome.aborted) {
+          if (outcome.ok) {
+            if (outcome.fileId) savedFileIds.set(key, outcome.fileId)
+            if (outcome.path) savedPaths.set(key, outcome.path)
+            savedKeys.add(key)
+          } else if (!outcome.aborted) {
             errorByKey.set(key, outcome.message)
           }
         } finally {
@@ -545,13 +614,14 @@ export function useFileDeliverableActions(options: {
         branch_id: branchId.value,
         ref: item.ref,
         dest_path: `Downloads/${filename}`,
+        conflict: 'rename',
       })
       const fid = cloudEntryKey(saved)
       if (fid) savedFileIds.set(key, fid)
       if (saved.path) savedPaths.set(key, saved.path)
       savedKeys.add(key)
       bumpFileSpaceTree()
-      quoteHost?.notify?.(`已保存「${filename}」到文件空间`, 'success')
+      quoteHost?.notify?.(`已保存「${saved.name || filename}」到文件空间`, 'success')
     } catch (error) {
       if (isDeletedError(error)) {
         deletedKeys.add(key)
@@ -675,7 +745,7 @@ export function useInlineFileDeliverables(options: {
       if (!initial) return undefined
       return actions.menuHandlerOf(
         () => options.deliverableOf(ref, label || undefined) ?? initial,
-        (item) => deliverableItemKey(item)
+        (item) => deliverableItemKey(item, 0, id)
       )
     })
     onCleanup(() => {
@@ -696,7 +766,7 @@ export function useInlineFileDeliverables(options: {
       anchor.textContent?.trim()
     const item = options.deliverableOf(ref, label)
     if (!item) return
-    const key = deliverableItemKey(item)
+    const key = deliverableItemKey(item, 0, options.message.value.id)
     if (actions.isDeleted(item, key) || !actions.canOpen(item, key)) {
       quoteHost?.notify?.(unavailableReasonOf(item), 'error')
       return

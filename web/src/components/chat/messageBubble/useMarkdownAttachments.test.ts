@@ -653,4 +653,79 @@ describe('useMarkdownAttachments: space:/ and env paths', () => {
     warn.mockRestore()
     wrapper.unmount()
   })
+
+  it('waits for /api/environments work_dir on cold start for an online personal machine before resolving relative env paths', async () => {
+    const { api, machineStore, containerStore, wrapper } = setupWithStores(
+      '产出：\n[report.pdf](./out/report.pdf)\n![chart](./out/chart.png)'
+    )
+
+    let releaseLoad!: () => void
+    const loadSpy = vi.spyOn(containerStore, 'loadContainers').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseLoad = () => {
+            containerStore.containers = [
+              {
+                id: 'm-1',
+                kind: 'user_machine',
+                image: '',
+                state: 'running',
+                status: 'online',
+                created: 1,
+                name: 'MacBook',
+                work_dir: '/Users/alice',
+                network_mode: '',
+              },
+            ]
+            resolve()
+          }
+        })
+    )
+
+    machineStore.machines = [
+      {
+        id: 'm-1',
+        name: 'MacBook',
+        os: 'darwin',
+        arch: 'arm64',
+        hostname: 'mbp',
+        fingerprint: 'fp',
+        client_version: '1.0',
+        online: true,
+        created_at: '',
+        last_seen_at: null,
+      },
+    ]
+    machineStore.branchEnvs['branch-1'] = {
+      envLocked: false,
+      focusKind: 'machine',
+      focusMachineId: 'm-1',
+      focusEnvironmentId: '',
+      focusWorldId: '',
+      focusName: 'MacBook',
+      mountedMachineIds: ['m-1'],
+      mountedWorlds: [],
+    }
+    await nextTick()
+
+    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(api.deliverableOf('./out/report.pdf', 'report.pdf')?.envStatus).toBe('loading')
+    const imgSeg = api.segments.value.find((s) => s.kind === 'images')
+    const loadingImgs = imgSeg?.kind === 'images' ? api.imagesOf(imgSeg.images) : []
+    expect(loadingImgs[0]).toMatchObject({ src: '', envStatus: 'loading' })
+
+    releaseLoad()
+    await Promise.resolve()
+    await nextTick()
+
+    expect(api.deliverableOf('./out/report.pdf', 'report.pdf')).toMatchObject({
+      envStatus: 'online',
+      envPath: '/Users/alice/out/report.pdf',
+    })
+    const onlineImgs = imgSeg?.kind === 'images' ? api.imagesOf(imgSeg.images) : []
+    expect(onlineImgs[0]?.src).toContain(
+      '/api/environments/m-1/files/content?path=%2FUsers%2Falice%2Fout%2Fchart.png'
+    )
+    wrapper.unmount()
+  })
 })

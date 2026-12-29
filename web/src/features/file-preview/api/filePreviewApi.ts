@@ -9,7 +9,7 @@ import {
   parseSafeHttpUrl,
   type SignedTransferTarget,
 } from '@/shared/utils/signedUrl'
-import type { PdfPreviewResult, PreviewChunk, PreviewFile } from '../types'
+import type { CloudEntryMeta, PdfPreviewResult, PreviewChunk, PreviewFile } from '../types'
 
 interface CloudDownloadUrlResponse {
   url?: string
@@ -17,6 +17,7 @@ interface CloudDownloadUrlResponse {
   mode?: 'direct' | 'proxy' | (string & {})
   size?: number
   content_type?: string
+  file_id?: string
   entry_token?: string
   version?: number
 }
@@ -27,12 +28,14 @@ interface CloudPreviewUrlInfo {
   mode: 'direct' | 'proxy'
   size?: number
   contentType?: string
+  fileId?: string
   entryToken?: string
   version?: number
 }
 
 export interface CloudEntrySaveResponse {
   id: string
+  file_id?: string
   entry_token?: string
   version?: number
   size: number
@@ -144,6 +147,8 @@ const resolveCloudPreviewUrl = async (
     mode: isDirect ? 'direct' : 'proxy',
     size: typeof data.size === 'number' ? data.size : undefined,
     contentType: typeof data.content_type === 'string' ? data.content_type : undefined,
+    fileId:
+      typeof data.file_id === 'string' && data.file_id.trim() ? data.file_id.trim() : undefined,
     entryToken: typeof data.entry_token === 'string' ? data.entry_token : undefined,
     version: typeof data.version === 'number' ? data.version : undefined,
   }
@@ -157,15 +162,11 @@ const resolveCloudPreviewUrl = async (
 export const fetchCloudEntryMeta = async (
   fileId: string,
   signal?: AbortSignal
-): Promise<{
-  entryToken?: string
-  version?: number
-  size?: number
-  contentType?: string
-} | null> => {
+): Promise<CloudEntryMeta | null> => {
   const info = await resolveCloudPreviewUrl(fileId, signal)
   if (!info) return null
   return {
+    ...(info.fileId ? { fileId: info.fileId } : {}),
     entryToken: info.entryToken,
     version: info.version,
     size: info.size,
@@ -177,6 +178,7 @@ export const saveCloudPreviewContent = async (
   fileId: string,
   content: string,
   expectedToken: string,
+  expectedFileId?: string,
   signal?: AbortSignal
 ): Promise<CloudEntrySaveResponse> => {
   const result = await requestWithPolicy(
@@ -186,6 +188,7 @@ export const saveCloudPreviewContent = async (
         {
           content,
           expected_token: expectedToken,
+          ...(expectedFileId ? { expected_file_id: expectedFileId } : {}),
         },
         { signal: requestSignal }
       )
@@ -195,6 +198,9 @@ export const saveCloudPreviewContent = async (
     signal
   )
   invalidateCloudPreviewUrl(fileId)
+  if (expectedFileId && expectedFileId !== fileId) {
+    invalidateCloudPreviewUrl(expectedFileId)
+  }
   return result
 }
 
@@ -301,19 +307,29 @@ const parseContentRange = (
   }
 }
 
+const readHeader = (headers: AxiosResponse['headers'], name: string): string | undefined => {
+  if (!headers) return undefined
+  const raw =
+    typeof (headers as { get?: (key: string) => unknown }).get === 'function'
+      ? (headers as { get: (key: string) => unknown }).get(name)
+      : ((headers as Record<string, unknown>)[name] ??
+        (headers as Record<string, unknown>)[name.toLowerCase()])
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined
+}
+
 const toPreviewChunk = (
   response: AxiosResponse<ArrayBuffer>,
   file: PreviewFile,
   start: number,
   end: number,
   knownTotal?: number,
-  entryToken?: string
+  entryToken?: string,
+  fileId?: string
 ): PreviewChunk => {
   const rawBytes = new Uint8Array(response.data)
   const contentType = String(response.headers['content-type'] ?? file.contentType)
-  const headerToken = response.headers['x-entry-token']
-  const resolvedToken =
-    typeof headerToken === 'string' && headerToken.trim() ? headerToken.trim() : entryToken
+  const resolvedToken = readHeader(response.headers, 'x-entry-token') ?? entryToken
+  const resolvedFileId = readHeader(response.headers, 'x-file-id') ?? fileId
   const hasContentRange = /^bytes\s+\d+-\d+\/\d+$/i.test(
     String(response.headers['content-range'] ?? '')
   )
@@ -329,6 +345,7 @@ const toPreviewChunk = (
       end: sliced.byteLength === 0 ? sliceStart - 1 : sliceStart + sliced.byteLength - 1,
       total,
       ...(resolvedToken ? { entryToken: resolvedToken } : {}),
+      ...(resolvedFileId ? { fileId: resolvedFileId } : {}),
     }
   }
   const range = parseContentRange(response, start, knownTotal)
@@ -337,6 +354,7 @@ const toPreviewChunk = (
     contentType,
     ...range,
     ...(resolvedToken ? { entryToken: resolvedToken } : {}),
+    ...(resolvedFileId ? { fileId: resolvedFileId } : {}),
   }
 }
 
@@ -359,7 +377,8 @@ const fetchContentRange = async (
   file: PreviewFile,
   start: number,
   end: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fallbackFileId?: string
 ): Promise<PreviewChunk> => {
   return requestWithPolicy(
     async (requestSignal) => {
@@ -372,7 +391,7 @@ const fetchContentRange = async (
           headers: { Range: `bytes=${start}-${end}` },
         }
       )
-      return toPreviewChunk(response, file, start, end)
+      return toPreviewChunk(response, file, start, end, undefined, undefined, fallbackFileId)
     },
     { retryCount: 1, timeoutMs: 30000 },
     signal
@@ -385,8 +404,10 @@ export const fetchPreviewRange = async (
   end: number,
   signal?: AbortSignal
 ): Promise<PreviewChunk> => {
+  let fallbackFileId: string | undefined
   if (file.source === 'cloud-space') {
     const cloudInfo = await resolveCloudPreviewUrl(file.id, signal)
+    fallbackFileId = cloudInfo?.fileId
     if (cloudInfo?.mode === 'direct' && cloudInfo.url) {
       try {
         const directResponse = await requestWithPolicy(
@@ -406,16 +427,18 @@ export const fetchPreviewRange = async (
           start,
           end,
           cloudInfo.size ?? file.size,
-          cloudInfo.entryToken
+          cloudInfo.entryToken,
+          cloudInfo.fileId
         )
       } catch (error) {
         if (isAbortFailure(error, signal)) throw normalizeApiError(error)
+        fallbackFileId = undefined
         invalidateCloudPreviewUrl(file.id)
       }
     }
   }
 
-  return fetchContentRange(file, start, end, signal)
+  return fetchContentRange(file, start, end, signal, fallbackFileId)
 }
 
 export const fetchPreviewBlob = async (

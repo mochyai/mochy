@@ -203,6 +203,20 @@ func (s txStore) CountActiveRefsByObject(owner kernel.OwnerID, objID domain.Obje
 	return n, err
 }
 
+func (s txStore) HasActiveRefForFileObject(owner kernel.OwnerID, fileID domain.FileID, objID domain.ObjectID) (bool, error) {
+	if fileID == "" || objID == "" {
+		return false, nil
+	}
+	var one int
+	err := query.Of(s.q).QueryRow(`SELECT 1 FROM files_references
+		WHERE owner = ? AND file_id = ? AND object_id = ? AND revoked_at IS NULL LIMIT 1`,
+		string(owner), string(fileID), string(objID)).Scan(&one)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s txStore) HasRevokedRefForObject(owner kernel.OwnerID, objID domain.ObjectID) (bool, error) {
 	var one int
 	err := query.Of(s.q).QueryRow(`SELECT 1 FROM files_references WHERE owner = ? AND object_id = ? AND revoked_at IS NOT NULL LIMIT 1`,
@@ -287,20 +301,73 @@ func (s txStore) CheckRefState(owner kernel.OwnerID, refID string, fileID domain
 	return false, false, nil
 }
 
-// RevokeReferencesByFiles marks active references for fileIDs as revoked at now.
-func (s txStore) RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.FileID, now time.Time) error {
+// RevokeReferencesByFiles marks active references for fileIDs as revoked at
+// now and returns the deduplicated object IDs whose active references were
+// revoked so callers can release historical edited objects.
+func (s txStore) RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.FileID, now time.Time) ([]domain.ObjectID, error) {
 	if len(fileIDs) == 0 {
-		return nil
+		return nil, nil
 	}
-	args := make([]any, 0, len(fileIDs)+2)
-	args = append(args, millis(now), string(owner))
+	seenFile := make(map[domain.FileID]struct{}, len(fileIDs))
+	uniqFiles := make([]domain.FileID, 0, len(fileIDs))
 	for _, id := range fileIDs {
-		args = append(args, string(id))
+		if id == "" {
+			continue
+		}
+		if _, dup := seenFile[id]; dup {
+			continue
+		}
+		seenFile[id] = struct{}{}
+		uniqFiles = append(uniqFiles, id)
 	}
-	_, err := query.Of(s.q).Exec(`UPDATE files_references SET revoked_at = ?
-		WHERE owner = ? AND revoked_at IS NULL AND file_id IN (`+
-		strings.TrimSuffix(strings.Repeat("?, ", len(fileIDs)), ", ")+`)`, args...)
-	return err
+	if len(uniqFiles) == 0 {
+		return nil, nil
+	}
+	seenObj := make(map[domain.ObjectID]struct{})
+	var revokedObjIDs []domain.ObjectID
+	for start := 0; start < len(uniqFiles); start += refBatchSize {
+		chunk := uniqFiles[start:min(start+refBatchSize, len(uniqFiles))]
+		in := strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")
+		selArgs := make([]any, 0, len(chunk)+1)
+		selArgs = append(selArgs, string(owner))
+		for _, id := range chunk {
+			selArgs = append(selArgs, string(id))
+		}
+		rows, err := query.Of(s.q).Query(`SELECT DISTINCT object_id FROM files_references
+			WHERE owner = ? AND revoked_at IS NULL AND file_id IN (`+in+`)`, selArgs...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var oid string
+			if err := rows.Scan(&oid); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			id := domain.ObjectID(oid)
+			if _, dup := seenObj[id]; !dup {
+				seenObj[id] = struct{}{}
+				revokedObjIDs = append(revokedObjIDs, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		updArgs := make([]any, 0, len(chunk)+2)
+		updArgs = append(updArgs, millis(now), string(owner))
+		for _, id := range chunk {
+			updArgs = append(updArgs, string(id))
+		}
+		if _, err := query.Of(s.q).Exec(`UPDATE files_references SET revoked_at = ?
+			WHERE owner = ? AND revoked_at IS NULL AND file_id IN (`+in+`)`, updArgs...); err != nil {
+			return nil, err
+		}
+	}
+	return revokedObjIDs, nil
 }
 
 // DeleteNodeRefs removes all references owned by (owner, branch, node) and

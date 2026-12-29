@@ -156,17 +156,16 @@ export function resolveActiveFocusEnv(
     if (!machineId) return null
     const env = containers.find((c) => c.id === machineId || c.world_id === machineId)
     const view = machineStore.machineView(machineId)
-    const status: FocusEnvStatus = env
-      ? isRunningState(env.state)
-        ? 'online'
-        : 'offline'
-      : view
-        ? view.online
-          ? 'online'
-          : 'offline'
-        : containersLoaded
-          ? 'offline'
-          : unloadedStatus
+    let status: FocusEnvStatus
+    if (env) {
+      status = isRunningState(env.state) ? 'online' : 'offline'
+    } else if (view && !view.online) {
+      status = 'offline'
+    } else if (!containersLoaded) {
+      status = unloadedStatus
+    } else {
+      status = 'offline'
+    }
     const name = env ? environmentDisplayName(env) : branchEnv.focusName || view?.name || '个人电脑'
     return {
       envId: env ? environmentTargetId(env) : machineId,
@@ -224,12 +223,19 @@ export function resolveActiveFocusEnv(
     const env = containers.find(
       (c) => c.id === machineStore.hostId || c.world_id === machineStore.hostId
     )
+    const status: FocusEnvStatus = env
+      ? isRunningState(env.state)
+        ? 'online'
+        : 'offline'
+      : containersLoaded
+        ? 'unavailable'
+        : unloadedStatus
     return {
       envId: env ? environmentTargetId(env) : machineStore.hostId,
       name: env ? environmentDisplayName(env) : '本机',
       workDir: env ? envWorkDir(env) : '/',
       isMachine: true,
-      status: env ? (isRunningState(env.state) ? 'online' : 'offline') : 'online',
+      status,
     }
   }
 

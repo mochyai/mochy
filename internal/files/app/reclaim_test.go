@@ -1,11 +1,13 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 func TestReclaimPendingUpload(t *testing.T) {
@@ -115,6 +117,53 @@ func TestReclaimOtherOwnerIsNoop(t *testing.T) {
 		}
 		if _, _, ok := f.object(user.Owner, v.ObjectID); !ok {
 			t.Fatal("other owner's reclaim deleted the row")
+		}
+	})
+}
+
+func TestReclaimSharedUseEntryDraftExpiry(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		k := f.keys(false)
+		v1 := f.mustWrite(user, "docs/shared.txt", "v1", "")
+		if err := f.db.InTx(f.ctx, func(txCtx context.Context, tx store.Tx) error {
+			return k.ShareFileIDs(txCtx, tx, user.Owner, []app.FileShareTarget{{FileID: v1.FileID, ObjectID: v1.ObjectID}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Replace the entry while a queued turn is never delivered (abandoned).
+		f.mustWrite(user, "docs/shared.txt", "v2", v1.Token)
+		if obj, _, ok := f.object(user.Owner, v1.ObjectID); !ok || !obj.Live() {
+			t.Fatalf("shared v1 before DraftOrphanTTL = %+v (ok=%v), want Live", obj.Snapshot(), ok)
+		}
+
+		// Before DraftOrphanTTL, StageDraft keeps v1 live and returns a retry time.
+		retryAt, err := f.reclaimRun(string(user.Owner), v1.ObjectID, app.StageDraft)
+		if err != nil || retryAt.IsZero() {
+			t.Fatalf("early StageDraft = (%v, %v), want non-zero retryAt", retryAt, err)
+		}
+		if obj, _, ok := f.object(user.Owner, v1.ObjectID); !ok || !obj.Live() {
+			t.Fatalf("shared v1 after early StageDraft = %+v (ok=%v), want Live", obj.Snapshot(), ok)
+		}
+
+		// Past DraftOrphanTTL with zero entries and zero refs, StageDraft releases v1
+		// and schedules StageReleased, which then removes both blob and row.
+		f.clock.advance(app.DraftOrphanTTL)
+		if at, err := f.reclaimRun(string(user.Owner), v1.ObjectID, app.StageDraft); err != nil || !at.IsZero() {
+			t.Fatalf("due StageDraft = (%v, %v), want zero retry", at, err)
+		}
+		if obj, _, ok := f.object(user.Owner, v1.ObjectID); !ok || obj.State() != domain.Released {
+			t.Fatalf("shared v1 after due StageDraft = %+v (ok=%v), want Released", obj.Snapshot(), ok)
+		}
+		if _, ok := f.reclaim(v1.ObjectID, app.StageReleased); !ok {
+			t.Fatal("expected StageReleased scheduled after StageDraft release")
+		}
+		key := f.key(user.Owner, v1.ObjectID)
+		if at, err := f.reclaimRun(string(user.Owner), v1.ObjectID, app.StageReleased); err != nil || !at.IsZero() {
+			t.Fatalf("StageReleased = (%v, %v)", at, err)
+		}
+		if _, _, ok := f.object(user.Owner, v1.ObjectID); ok || f.has(key) {
+			t.Fatal("abandoned shared UseEntry row or blob survived StageReleased")
 		}
 	})
 }

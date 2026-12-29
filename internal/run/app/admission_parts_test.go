@@ -3,10 +3,14 @@ package app_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	inboxdomain "github.com/mochyai/mochy/internal/inbox/domain"
 	"github.com/mochyai/mochy/internal/msg"
+	"github.com/mochyai/mochy/internal/msg/wire"
 	runapp "github.com/mochyai/mochy/internal/run/app"
 	rundomain "github.com/mochyai/mochy/internal/run/domain"
 	loopdomain "github.com/mochyai/mochy/internal/run/domain/loop"
@@ -177,6 +181,118 @@ func TestAdmitInlineImageKeepsBase64(t *testing.T) {
 		}
 		if gotKey, ok := msg.InputBlobKey(ps[2]); !ok || gotKey != stored {
 			t.Fatalf("stored part key = %q (%v), want %q", gotKey, ok, stored)
+		}
+	})
+}
+
+func TestAdmitMixedAttachmentsPreserveOrderImmediateAndQueued(t *testing.T) {
+	t.Parallel()
+	mixedParts := wire.Parts{
+		wire.Text{Text: "review in order"},
+		wire.File{Key: "u/u1/files/file1.pdf", FileID: "f_pdf", Name: "file1.pdf", Mime: "application/pdf", Size: 1024},
+		wire.Image{Key: "u/u1/images/img1.png", FileID: "f_img1", Mime: "image/png", Size: 2048},
+		wire.File{Key: "u/u1/files/file2.md", FileID: "f_md", Name: "file2.md", Mime: "text/markdown", Size: 256},
+		wire.Image{Key: "u/u1/images/img2.jpg", FileID: "f_img2", Mime: "image/jpeg", Size: 4096},
+	}
+	mixedMsg, err := msg.UserInput(mixedParts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleFileMsg, err := msg.UserInput(wire.Parts{
+		wire.Text{Text: "only file"},
+		wire.File{Key: "u/u1/files/file1.pdf", FileID: "f_pdf", Name: "file1.pdf", Mime: "application/pdf", Size: 1024},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleImgMsg, err := msg.UserInput(wire.Parts{
+		wire.Text{Text: "only image"},
+		wire.Image{Key: "u/u1/images/img1.png", FileID: "f_img1", Mime: "image/png", Size: 2048},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	one(t, func(t *testing.T, d fx) {
+		// 1. Immediate run (writeInput -> OwnNode) preserves exact mixed order.
+		imm := plan(t, "imm", rundomain.NewTree(), "t-mix", "b-mix")
+		imm.Message = mixedMsg
+		if _, err := d.Stores.Admit(ctx, imm); err != nil {
+			t.Fatal(err)
+		}
+		h, err := d.Stores.Conversation.BranchRows(ctx, owner, imm.Branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Rows) != 1 || !reflect.DeepEqual(h.Rows[0].Node.Parts, mixedParts) {
+			t.Fatalf("immediate wire.Node.Parts =\n%#v\nwant\n%#v", h.Rows[0].Node.Parts, mixedParts)
+		}
+
+		// 2. Queued turn on an active branch preserves rollback-safe separate Files/Attachments
+		// plus PartOrder, and delivers exact mixed order into wire.Node.Parts.
+		qMixed := plan(t, "q-mix", rundomain.ExistingBranch(imm.Branch), imm.Tree, imm.Branch)
+		qMixed.Run = nil
+		qMixed.Message = mixedMsg
+		if c, err := d.Stores.Admit(ctx, qMixed); err != nil || !c.Queued {
+			t.Fatalf("queued mixed = %+v, %v", c, err)
+		}
+		qFile := plan(t, "q-file", rundomain.ExistingBranch(imm.Branch), imm.Tree, imm.Branch)
+		qFile.Run = nil
+		qFile.Message = singleFileMsg
+		if c, err := d.Stores.Admit(ctx, qFile); err != nil || !c.Queued {
+			t.Fatalf("queued file-only = %+v, %v", c, err)
+		}
+		qImg := plan(t, "q-img", rundomain.ExistingBranch(imm.Branch), imm.Tree, imm.Branch)
+		qImg.Run = nil
+		qImg.Message = singleImgMsg
+		if c, err := d.Stores.Admit(ctx, qImg); err != nil || !c.Queued {
+			t.Fatalf("queued image-only = %+v, %v", c, err)
+		}
+
+		claimable, err := d.Stores.Inbox.Claimable(ctx, imm.Branch, inboxdomain.RoundBoundary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(claimable) != 3 {
+			t.Fatalf("claimable items = %d, want 3", len(claimable))
+		}
+		mc := claimable[0].Content()
+		if !slices.Equal(mc.Files, []string{"image/png;u/u1/images/img1.png", "image/jpeg;u/u1/images/img2.jpg"}) {
+			t.Fatalf("mixed inbox Files = %v, want images only", mc.Files)
+		}
+		if len(mc.Attachments) != 2 || mc.Attachments[0].Name != "file1.pdf" || mc.Attachments[1].Name != "file2.md" {
+			t.Fatalf("mixed inbox Attachments = %+v, want 2 non-image files", mc.Attachments)
+		}
+		wantOrder := []inboxdomain.PartKind{inboxdomain.PartFile, inboxdomain.PartImage, inboxdomain.PartFile, inboxdomain.PartImage}
+		if !slices.Equal(mc.PartOrder, wantOrder) {
+			t.Fatalf("mixed inbox PartOrder = %v, want %v", mc.PartOrder, wantOrder)
+		}
+		for i, single := range claimable[1:] {
+			if single.Content().PartOrder != nil {
+				t.Fatalf("single-kind item %d had PartOrder = %v, want nil", i+1, single.Content().PartOrder)
+			}
+			raw, err := json.Marshal(single.Content())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "part_order") {
+				t.Fatalf("single-kind item %d marshaled part_order: %s", i+1, raw)
+			}
+		}
+
+		items := pending(t, d, imm.Branch, inboxdomain.RoundBoundary)
+		w := runWrite(t, d, imm.Run.ID, acquire(t, d, imm.Branch))
+		open(t, d, w)
+		got, err := writes(d).ClaimInputs(ctx, w, loopdomain.ClaimPlan{Items: items}, nil, nil)
+		if err != nil || len(got.Entries) != 3 {
+			t.Fatalf("ClaimInputs = %+v, %v", got, err)
+		}
+		h2, err := d.Stores.Conversation.BranchRows(ctx, owner, imm.Branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h2.Rows) != 4 || !reflect.DeepEqual(h2.Rows[1].Node.Parts, mixedParts) {
+			t.Fatalf("queued delivered wire.Node.Parts =\n%#v\nwant\n%#v", h2.Rows[1].Node.Parts, mixedParts)
 		}
 	})
 }

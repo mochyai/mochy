@@ -190,5 +190,86 @@ func TestKeyAccessFailClosedStagingAndObjectKeys(t *testing.T) {
 		if _, err := ka.Do(f.ctx, user.Owner, lkKey); !errors.Is(err, domain.ErrForbiddenKey) {
 			t.Errorf("replaced v1 key %q = %v, want ErrForbiddenKey", lkKey, err)
 		}
+
+		// 8. Replacing a File Space entry after ShareFileIDs keeps the shared
+		// UseEntry object live during DraftOrphanTTL for KeyAccess and
+		// BindConversationUploadsInTx while a queued turn awaits delivery.
+		queuedV1 := f.mustWrite(user, "docs/queued.txt", "queued-v1", "")
+		queuedKey := domain.ObjectKey(user.Owner, queuedV1.ObjectID)
+		if err := shareInTx(app.FileShareTarget{FileID: queuedV1.FileID, ObjectID: queuedV1.ObjectID}); err != nil {
+			t.Fatalf("ShareFileIDs(queuedV1): %v", err)
+		}
+		// Edit the space file before the queued turn binds its reference.
+		queuedV2 := f.mustWrite(user, "docs/queued.txt", "queued-v2", queuedV1.Token)
+		if queuedV2.ObjectID == queuedV1.ObjectID {
+			t.Fatalf("expected new object on edit: v1=%+v v2=%+v", queuedV1, queuedV2)
+		}
+		if obj, _, ok := f.object(user.Owner, queuedV1.ObjectID); !ok || !obj.Live() {
+			t.Fatalf("shared queuedV1 object after edit = %+v (ok=%v), want Live", obj.Snapshot(), ok)
+		}
+		if _, ok := f.reclaim(queuedV1.ObjectID, app.StageDraft); !ok {
+			t.Fatal("expected StageDraft reclaim scheduled for replaced shared UseEntry")
+		}
+		if got, err := ka.Do(f.ctx, user.Owner, queuedKey); err != nil || got.ID != queuedV1.ObjectID {
+			t.Fatalf("KeyAccess after edit of shared UseEntry = %+v, %v; want %s", got, err, queuedV1.ObjectID)
+		}
+		// Queued turn now delivers and binds queuedV1 via BindConversationUploadsInTx.
+		var bound []app.BoundUpload
+		if err := f.db.InTx(f.ctx, func(txCtx context.Context, tx store.Tx) error {
+			var berr error
+			bound, berr = sp.Refs().BindConversationUploadsInTx(txCtx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-queued",
+				BranchID: "b-queued",
+				Items: []app.UploadBindItem{{
+					ObjectID:  queuedV1.ObjectID,
+					Key:       queuedKey,
+					FileID:    queuedV1.FileID,
+					Name:      "queued.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-queued",
+					PartIndex: 0,
+				}},
+			})
+			return berr
+		}); err != nil {
+			t.Fatalf("BindConversationUploadsInTx(queuedV1): %v", err)
+		}
+		if len(bound) != 1 || bound[0].ObjectID != queuedV1.ObjectID {
+			t.Fatalf("bound queuedV1 = %+v, want object %s", bound, queuedV1.ObjectID)
+		}
+
+		// 9. UseAttachment-backed File Space entry (e.g. saved to Downloads/ via
+		// CopyAttachment, zero active refs) queued via ShareFileIDs and
+		// overwritten in File Space must stay live during DraftOrphanTTL.
+		attDraft, err := k.UploadDraft(f.ctx, app.UploadRequest{
+			Actor: user, Kind: app.UploadFile, Filename: "saved-att.txt", MediaType: "text/plain", Data: []byte("att-v1"),
+		}, "saved-att-1")
+		if err != nil {
+			t.Fatalf("UploadDraft: %v", err)
+		}
+		dlPath, _ := domain.ParsePath("Downloads/saved-att.txt")
+		dlV1, err := sp.CopyAttachment(f.ctx, user.Owner, attDraft.Key, dlPath, nil)
+		if err != nil {
+			t.Fatalf("CopyAttachment: %v", err)
+		}
+		// Advance clock past initial draft expiry so ShareFileIDs must refresh DraftOrphanTTL.
+		f.clock.advance(app.DraftOrphanTTL + time.Minute)
+		if err := shareInTx(app.FileShareTarget{FileID: dlV1.FileID, ObjectID: dlV1.ObjectID}); err != nil {
+			t.Fatalf("ShareFileIDs(dlV1): %v", err)
+		}
+		dlV2 := f.mustWrite(user, "Downloads/saved-att.txt", "att-v2", dlV1.Token)
+		if dlV2.ObjectID == dlV1.ObjectID {
+			t.Fatalf("expected new object on overwrite: v1=%+v v2=%+v", dlV1, dlV2)
+		}
+		if obj, _, ok := f.object(user.Owner, dlV1.ObjectID); !ok || !obj.Live() {
+			t.Fatalf("shared UseAttachment object after overwrite = %+v (ok=%v), want Live", obj.Snapshot(), ok)
+		}
+		if _, ok := f.reclaim(dlV1.ObjectID, app.StageDraft); !ok {
+			t.Fatal("expected StageDraft reclaim scheduled for overwritten UseAttachment-backed entry")
+		}
+		if got, err := ka.Do(f.ctx, user.Owner, attDraft.Key); err != nil || got.ID != dlV1.ObjectID {
+			t.Fatalf("KeyAccess after overwrite of shared UseAttachment = %+v, %v; want %s", got, err, dlV1.ObjectID)
+		}
 	})
 }

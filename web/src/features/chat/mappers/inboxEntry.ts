@@ -1,4 +1,9 @@
-import type { InboxEntry, SessionMessage, SessionMessageInputPart } from '@/features/chat/wire'
+import type {
+  InboxEntry,
+  InboxEntryAttachment,
+  SessionMessage,
+  SessionMessageInputPart,
+} from '@/features/chat/wire'
 
 const DATA_URL_RE = /^data:([^;,]+);base64,(.+)$/
 
@@ -8,6 +13,37 @@ export const isInboxEntry = (value: unknown): value is InboxEntry =>
   !Array.isArray(value) &&
   typeof (value as Record<string, unknown>).seq === 'number' &&
   typeof (value as Record<string, unknown>).kind === 'string'
+
+export const interleaveInboxParts = (
+  imageParts: SessionMessageInputPart[],
+  fileParts: SessionMessageInputPart[],
+  partOrder?: ReadonlyArray<'image' | 'file'>
+): SessionMessageInputPart[] => {
+  if (partOrder && partOrder.length === imageParts.length + fileParts.length) {
+    let imageCount = 0
+    let fileCount = 0
+    let valid = true
+    for (const kind of partOrder) {
+      if (kind === 'image') imageCount++
+      else if (kind === 'file') fileCount++
+      else {
+        valid = false
+        break
+      }
+    }
+    if (valid && imageCount === imageParts.length && fileCount === fileParts.length) {
+      const merged: SessionMessageInputPart[] = []
+      let imgIdx = 0
+      let fileIdx = 0
+      for (const kind of partOrder) {
+        const next = kind === 'image' ? imageParts[imgIdx++] : fileParts[fileIdx++]
+        if (next) merged.push(next)
+      }
+      return merged
+    }
+  }
+  return [...imageParts, ...fileParts]
+}
 
 const fileToInputPart = (file: string): SessionMessageInputPart | undefined => {
   if (!file) return undefined
@@ -42,27 +78,66 @@ const quotedFilePart = (file: string, quotedRef: string | undefined) => {
   }
 }
 
+export const attachmentToInputPart = (
+  attachment: InboxEntryAttachment
+): SessionMessageInputPart | undefined => {
+  if (!attachment.key && !attachment.file_id) return undefined
+  return {
+    type: 'file_url',
+    file: {
+      ...(attachment.name ? { name: attachment.name } : {}),
+      ...(attachment.mime_type ? { mime_type: attachment.mime_type } : {}),
+      ...(typeof attachment.size === 'number' && Number.isFinite(attachment.size)
+        ? { size: attachment.size }
+        : {}),
+      extra: {
+        ...(attachment.key ? { s3_key: attachment.key } : {}),
+        ...(attachment.file_id ? { file_id: attachment.file_id } : {}),
+      },
+    },
+  }
+}
+
 const attachFilesToMessage = (
   message: SessionMessage | undefined,
   files: string[] | undefined,
-  quotedRefs: string[] | undefined
+  quotedRefs: string[] | undefined,
+  attachments: InboxEntryAttachment[] | undefined,
+  partOrder: ReadonlyArray<'image' | 'file'> | undefined
 ): SessionMessage | undefined => {
-  if (!message || !files?.length || message.user_input_multi_content?.length) return message
+  if (
+    !message ||
+    (!files?.length && !attachments?.length) ||
+    message.user_input_multi_content?.length
+  ) {
+    return message
+  }
   // quoted_refs is aligned with files, so it is read by position before any file is dropped.
-  const imageParts = files.flatMap((file, i) => {
+  const imageParts = (files ?? []).flatMap((file, i) => {
     const part = quotedFilePart(file, quotedRefs?.[i])
     return part ? [part] : []
   })
-  if (!imageParts.length) return message
+  const fileParts = (attachments ?? []).flatMap((attachment) => {
+    const part = attachmentToInputPart(attachment)
+    return part ? [part] : []
+  })
+  const ordered = interleaveInboxParts(imageParts, fileParts, partOrder)
+  if (!ordered.length) return message
   const parts: SessionMessageInputPart[] = []
   if (message.content) parts.push({ type: 'text', text: message.content })
-  parts.push(...imageParts)
+  parts.push(...ordered)
   return { ...message, user_input_multi_content: parts }
 }
 
-/** Attaches native agui.InboxEntry `files` (and what they quote) onto `entry.message` for rendering. */
+/** Attaches native agui.InboxEntry `files` and `attachments` onto `entry.message` for rendering. */
 export const normalizeInboxEntry = (entry: InboxEntry): InboxEntry => {
-  const message = attachFilesToMessage(entry.message, entry.files, entry.quoted_refs)
+  const message = attachFilesToMessage(
+    entry.message,
+    entry.files,
+    entry.quoted_refs,
+    entry.attachments,
+    entry.part_order
+  )
   return {
     ...entry,
     ...(message ? { message } : {}),

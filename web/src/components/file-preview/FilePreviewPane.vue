@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap, X } from '@/shared/icons'
 import { formatSpaceUri } from '@/shared/uri/resourceUri'
 import { useFilePreviewStore } from '@/features/file-preview'
+import FilePreviewDiscardDialog from '@/components/cloud-space/FilePreviewDiscardDialog.vue'
 import FilePreviewBody from '@/components/cloud-space/FilePreviewBody.vue'
 import FilePreviewEditActions from '@/components/cloud-space/FilePreviewEditActions.vue'
 
@@ -25,8 +26,17 @@ const emit = defineEmits<{
 }>()
 
 const store = useFilePreviewStore()
-const { currentFile, text, encoding, wrapText, canEdit, isEditing, isSaving, markdownEditTab } =
-  storeToRefs(store)
+const {
+  currentFile,
+  text,
+  encoding,
+  wrapText,
+  canEdit,
+  isEditing,
+  isSaving,
+  markdownEditTab,
+  discardConfirmOpen,
+} = storeToRefs(store)
 
 const handleSaveEdit = async () => {
   const ok = await store.saveEdit()
@@ -150,10 +160,13 @@ const handleCopyPath = async () => {
 const handleOpenIn = () => {
   const file = currentFile.value
   if (!file || file.source === 'attachment') return
-  emit('openIn', {
+  const target = {
     source: file.source,
     path: file.path,
     containerId: file.containerId,
+  }
+  store.guardUnsaved(() => {
+    emit('openIn', target)
   })
 }
 
@@ -280,6 +293,12 @@ onScopeDispose(() => {
         </button>
       </div>
     </footer>
+
+    <FilePreviewDiscardDialog
+      :open="discardConfirmOpen"
+      @cancel="store.cancelDiscard()"
+      @confirm="store.confirmDiscard()"
+    />
   </aside>
 </template>
 

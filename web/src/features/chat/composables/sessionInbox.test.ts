@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { ApiClientError } from '@/shared/api/errors'
 import type { InboxEntry, SessionMessage } from '@/features/chat/wire'
+import { normalizeInboxEntry } from '@/features/chat/mappers/inboxEntry'
 import type { Message } from '@/features/chat/types'
 import { nativeRow } from '../__tests__/nativeRowFixture'
 
@@ -491,6 +492,123 @@ describe('useSessionInbox', () => {
       }
       inbox.onWithdrawn(CONV, [entry(8, message)])
       expect(store.takeComposerRestores(CONV)).toMatchObject([{ text: 'from another tab' }])
+    })
+
+    it('restores mixed non-image files and images in exact order from SSE inbox_withdrawn and REST snapshot', async () => {
+      // Cross-tab SSE inbox_withdrawn normalized via normalizeInboxEntry
+      const sseEntry = normalizeInboxEntry({
+        seq: 11,
+        kind: 'user_message',
+        message: { role: 'user', content: 'withdrawn mix' },
+        files: ['image/png;u/img-1.png'],
+        attachments: [
+          {
+            key: 'u/doc-1.pdf',
+            file_id: 'f-doc-1',
+            name: 'doc-1.pdf',
+            mime_type: 'application/pdf',
+            size: 2048,
+          },
+          {
+            key: 'u/doc-2.md',
+            name: 'doc-2.md',
+            mime_type: 'text/markdown',
+            size: 256,
+          },
+        ],
+        part_order: ['file', 'image', 'file'],
+      })
+      inbox.onWithdrawn(CONV, [sseEntry])
+      expect(store.takeComposerRestores(CONV)).toEqual([
+        {
+          text: 'withdrawn mix',
+          attachments: [
+            {
+              kind: 'file',
+              mimeType: 'application/pdf',
+              data: '',
+              name: 'doc-1.pdf',
+              size: 2048,
+              s3Key: 'u/doc-1.pdf',
+              fileId: 'f-doc-1',
+            },
+            {
+              mimeType: 'image/png',
+              data: '',
+              url: undefined,
+              s3Key: 'u/img-1.png',
+            },
+            {
+              kind: 'file',
+              mimeType: 'text/markdown',
+              data: '',
+              name: 'doc-2.md',
+              size: 256,
+              s3Key: 'u/doc-2.md',
+            },
+          ],
+        },
+      ])
+
+      // REST inbox snapshot rebuild preserves exact file + image order on pending items
+      snapshotApi.mockResolvedValueOnce({
+        items: [
+          {
+            id: 12,
+            item: 'item-12',
+            status: 'pending',
+            deliver: 'next_call',
+            message: {
+              role: 'user',
+              content: '',
+              user_input_multi_content: [
+                { type: 'text', text: 'queued mix' },
+                {
+                  type: 'file_url',
+                  file: {
+                    name: 'report.pdf',
+                    mime_type: 'application/pdf',
+                    size: 5120,
+                    extra: { s3_key: 'u/report.pdf', file_id: 'f-report' },
+                  },
+                },
+                {
+                  type: 'image_url',
+                  image: {
+                    url: 'https://signed/photo.png',
+                    mime_type: 'image/png',
+                    extra: { s3_key: 'u/photo.png', file_id: 'f-photo', size: 1024 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+      await inbox.reconcile(CONV)
+      expect(queued()).toMatchObject([
+        {
+          inboxId: 12,
+          text: 'queued mix',
+          attachments: [
+            {
+              kind: 'file',
+              mimeType: 'application/pdf',
+              name: 'report.pdf',
+              size: 5120,
+              s3Key: 'u/report.pdf',
+              fileId: 'f-report',
+            },
+            {
+              mimeType: 'image/png',
+              url: 'https://signed/photo.png',
+              s3Key: 'u/photo.png',
+              fileId: 'f-photo',
+              size: 1024,
+            },
+          ],
+        },
+      ])
     })
 
     it('without a view, history reload settles turns only from canonical positive user inbox ids', async () => {

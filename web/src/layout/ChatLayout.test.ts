@@ -1460,11 +1460,46 @@ describe('ChatLayout', () => {
         file: expect.objectContaining({
           source: 'cloud-space',
           id: 'f-demo',
+          fileId: 'f-demo',
           name: 'demo.md',
           path: '/Projects/demo.md',
           previewKind: 'markdown',
         }),
       })
+      wrapper.unmount()
+    })
+
+    it('routes non-files tree preview clicks through chatFilePreview.requestOpen to protect unsaved edits', async () => {
+      const state = setupMocks(false, 'c-1')
+      state.cloudSpace.value = true
+      state.sidebarView.value = 'cloud-space'
+
+      const wrapper = mount(ChatLayout, { global: { stubs } })
+      await flushPromises()
+
+      const preview = useFilePreviewStore()
+      const requestOpen = vi.spyOn(preview, 'requestOpen').mockImplementation(() => {})
+      wrapper.getComponent({ name: 'FileSpaceMasterTree' }).vm.$emit('preview-file', {
+        id: 'entry-chat',
+        file_id: 'f_chat_1',
+        name: 'note.md',
+        path: 'Documents/note.md',
+        is_dir: false,
+        size: 16,
+        content_type: 'text/markdown',
+        created_at: '2026-10-01T00:00:00Z',
+      })
+      await flushPromises()
+
+      expect(requestOpen).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: 'cloud-space',
+          id: 'f_chat_1',
+          fileId: 'f_chat_1',
+          name: 'note.md',
+          path: 'Documents/note.md',
+        })
+      )
       wrapper.unmount()
     })
   })

@@ -190,9 +190,11 @@ func (u *DeleteTree) Do(ctx context.Context, a domain.Actor, dir domain.Path) er
 				if err := s.Apply(Changes{Entries: ew}); err != nil {
 					return err
 				}
-				if err := s.RevokeReferencesByFiles(a.Owner, fids, now); err != nil {
+				revokedObjIDs, err := s.RevokeReferencesByFiles(a.Owner, fids, now)
+				if err != nil {
 					return err
 				}
+				candidates = append(candidates, revokedObjIDs...)
 				if len(fids) > 0 {
 					owner := a.Owner
 					tx.OnCommit(func() { u.cfg.invalidateOwnerURLs(owner) })

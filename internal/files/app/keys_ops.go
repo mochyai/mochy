@@ -279,7 +279,9 @@ func (k *Keys) ShareFileIDs(ctx context.Context, tx store.Tx, owner kernel.Owner
 	if err := st.LockOwnerNamespace(owner); err != nil {
 		return err
 	}
+	now := k.clock.Now()
 	var writes []ObjectWrite
+	var reclaims []ReclaimAt
 	seenObj := make(map[domain.ObjectID]bool, len(uniq))
 	for _, t := range uniq {
 		_, o, ver, err := k.readReadableFileEntry(st, owner, t.FileID)
@@ -289,17 +291,22 @@ func (k *Keys) ShareFileIDs(ctx context.Context, tx store.Tx, owner kernel.Owner
 		if o.ID() != t.ObjectID {
 			return errShareTargetChanged{fileID: t.FileID}
 		}
-		if seenObj[o.ID()] || o.AttachmentShared(o.Key()) {
+		if seenObj[o.ID()] || (o.Use() != domain.UseEntry && o.Use() != domain.UseAttachment) {
+			continue
+		}
+		if o.AttachmentShared(o.Key()) && !o.ExpiresAt().Before(now.Add(DraftOrphanTTL/2)) {
 			continue
 		}
 		seenObj[o.ID()] = true
 		o.ShareAsAttachment()
+		o.SetDraftExpiry(now.Add(DraftOrphanTTL))
 		writes = append(writes, ObjectWrite{Obj: o, Expected: ver})
+		reclaims = append(reclaims, k.cfg.draftReclaim(o, now))
 	}
 	if len(writes) == 0 {
 		return nil
 	}
-	return st.Apply(Changes{Objects: writes})
+	return st.Apply(Changes{Objects: writes, Reclaim: reclaims})
 }
 
 // Read reads the owner's attachment key whole, within MaxInlineBytes. Used for

@@ -12,6 +12,7 @@ import { formatImageSize } from './useComposerAttachments'
 const props = defineProps<{
   attachments: readonly ImageAttachment[]
   conversationId?: string | null
+  messageId?: string | number
   align?: 'start' | 'end'
   showQuoteBadge?: boolean
 }>()
@@ -24,7 +25,8 @@ const actions = useFileDeliverableActions({
 const { busyAction, errorByKey } = actions
 
 const targetIdOf = (index: number) => `file-${uid}-${index}`
-const itemKey = (item: ImageAttachment, index: number) => deliverableItemKey(item, index)
+const itemKey = (item: ImageAttachment, index: number) =>
+  deliverableItemKey(item, index, props.messageId)
 const isDeleted = (item: ImageAttachment, index: number) =>
   actions.isDeleted(item, itemKey(item, index))
 const isEnvInactive = (item: ImageAttachment): boolean =>

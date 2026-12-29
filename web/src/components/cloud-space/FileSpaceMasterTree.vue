@@ -2,11 +2,6 @@
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import { BookOpenText, Folder, FolderOpen, Home, Loader2, Search, X, Zap } from '@/shared/icons'
 import { cloudEntryKey, fetchCloudFiles, type CloudFile } from '@/features/cloud-space'
-import {
-  useFilePreviewStore,
-  useInspectorPreviewStore,
-  type PreviewFile,
-} from '@/features/file-preview'
 import { normalizeApiError } from '@/shared/api/errors'
 import { springDriver } from '@/shared/motion/springAnimate'
 import FileSpaceModals from './FileSpaceModals.vue'
@@ -287,53 +282,6 @@ const visibleSearchResults = computed(() =>
 
 const contextMenu = ref<{ entry: CloudFile; x: number; y: number } | null>(null)
 const menuEntryId = ref<string | null>(null)
-const chatFilePreview = useFilePreviewStore()
-const inspectorFilePreview = useInspectorPreviewStore()
-const activePreviewStore = computed(() => (props.inChat ? chatFilePreview : inspectorFilePreview))
-const previewCurrentFile = computed<PreviewFile | null>({
-  get: () => activePreviewStore.value.currentFile,
-  set: (next) => {
-    activePreviewStore.value.currentFile = next
-  },
-})
-const activePreviewId = computed(
-  () => props.activeFileId ?? activePreviewStore.value.currentFile?.id ?? null
-)
-
-const matchesEntryPreview = (file: PreviewFile | null, entry: CloudFile): file is PreviewFile => {
-  if (!file || file.source !== 'cloud-space') return false
-  const entryPath = normalizeSpacePath(entry.path)
-  const filePath = normalizeSpacePath(file.path)
-  if (entry.is_dir) {
-    return Boolean(entryPath) && filePath.startsWith(`${entryPath}/`)
-  }
-  const key = cloudEntryKey(entry)
-  return file.id === entry.id || file.id === key || filePath === entryPath
-}
-
-const syncMovedPreviewStores = (entry: CloudFile, destPath: string) => {
-  const oldPath = normalizeSpacePath(entry.path)
-  const nextBase = normalizeSpacePath(destPath)
-  for (const store of [chatFilePreview, inspectorFilePreview]) {
-    const current = store.currentFile
-    if (!matchesEntryPreview(current, entry)) continue
-    if (entry.is_dir) {
-      const suffix = normalizeSpacePath(current.path).slice(oldPath.length)
-      store.currentFile = { ...current, path: `${nextBase}${suffix}` }
-    } else {
-      const nextName = destPath.split('/').pop() || entry.name
-      store.currentFile = { ...current, name: nextName, path: nextBase || destPath }
-    }
-  }
-}
-
-const syncDeletedPreviewStores = (entry: CloudFile) => {
-  for (const store of [chatFilePreview, inspectorFilePreview]) {
-    if (matchesEntryPreview(store.currentFile, entry)) {
-      store.close()
-    }
-  }
-}
 
 const {
   moveTarget,
@@ -353,29 +301,8 @@ const {
   confirmDelete,
   downloadEntry,
 } = useFileSpaceActions({
-  activeFileId: activePreviewId,
-  currentFile: previewCurrentFile,
   menuEntryId,
-  closeInspector: () => {
-    if (activePreviewStore.value.currentFile?.source === 'cloud-space') {
-      activePreviewStore.value.close()
-    }
-  },
 })
-
-const handleConfirmMove = async (payload: { entry: CloudFile; destPath: string }) => {
-  await confirmMove(payload)
-  if (!moveError.value && !moveTarget.value) {
-    syncMovedPreviewStores(payload.entry, payload.destPath)
-  }
-}
-
-const handleConfirmDelete = async (target: CloudFile) => {
-  await confirmDelete(target)
-  if (!deleteTarget.value) {
-    syncDeletedPreviewStores(target)
-  }
-}
 
 const openContextMenu = (payload: { entry: CloudFile; x: number; y: number }) => {
   if (tree.value && document.getSelection()?.containsNode(tree.value, true)) {
@@ -714,9 +641,9 @@ const contextMenuFolderExpanded = computed(() => {
       @close-new-folder="() => {}"
       @confirm-new-folder="() => {}"
       @close-move="moveTarget = null"
-      @confirm-move="handleConfirmMove"
+      @confirm-move="confirmMove"
       @close-delete="closeDeleteModal"
-      @confirm-delete="handleConfirmDelete"
+      @confirm-delete="confirmDelete"
     />
 
     <!-- Bottom footer: 显示隐藏文件 (⌘⇧.) switch -->

@@ -1106,6 +1106,7 @@ watch(
             <MessageFileAttachments
               :attachments="items"
               :conversation-id="message.conversationId"
+              :message-id="message.id"
               align="start"
             />
           </div>
@@ -1151,6 +1152,7 @@ watch(
         <MessageFileAttachments
           :attachments="assistantFileAttachments"
           :conversation-id="message.conversationId"
+          :message-id="message.id"
           align="start"
         />
       </div>

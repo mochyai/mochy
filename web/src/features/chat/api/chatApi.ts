@@ -2,6 +2,7 @@ import type { AguiEvent, NativeAgentSelection, WireAgentSelection } from '@/shar
 import type {
   InboxDelivery,
   InboxDeliveryRequest,
+  InboxEntryAttachment,
   InboxSnapshotResponse,
   NativeMessagePart,
   NativeMessageRow,
@@ -18,6 +19,7 @@ import type {
   SessionMessageInputPart,
   SessionMessagesResponse,
 } from '@/features/chat/wire'
+import { attachmentToInputPart, interleaveInboxParts } from '@/features/chat/mappers/inboxEntry'
 import {
   chatApiClient,
   getRuntimeApiUrl,
@@ -188,11 +190,15 @@ interface NativeInboxImage {
   mime_type?: string
   // A quote: the attachment it quotes; key is then the original's.
   quoted_ref?: string
+  file_id?: string
+  size?: number
 }
 
 interface NativeInboxMessage {
   text: string
   images?: NativeInboxImage[]
+  files?: InboxEntryAttachment[]
+  part_order?: Array<'image' | 'file'>
 }
 
 interface NativeInboxItemResponse {
@@ -233,29 +239,43 @@ const normalizeInboxDelivery = (deliver?: string): InboxDelivery | undefined =>
 const buildInboxSessionMessage = (message?: NativeInboxMessage): SessionMessage => {
   const text = message?.text ?? ''
   const images = message?.images ?? []
-  if (images.length === 0) {
+  const files = message?.files ?? []
+  if (images.length === 0 && files.length === 0) {
     return { role: 'user', content: text }
   }
-  const parts: SessionMessageInputPart[] = []
-  if (text) parts.push({ type: 'text', text })
-  for (const img of images) {
-    parts.push({
+  const imageParts: SessionMessageInputPart[] = images.map((img) => {
+    const hasSize = typeof img.size === 'number' && Number.isFinite(img.size)
+    const hasExtra = Boolean(img.key || img.quoted_ref || img.file_id || hasSize)
+    return {
       type: 'image_url',
       image: {
         ...(img.url ? { url: img.url } : {}),
         ...(img.data ? { base64data: img.data } : {}),
         ...(img.mime_type ? { mime_type: img.mime_type } : {}),
-        ...(img.key || img.quoted_ref
+        ...(hasExtra
           ? {
               extra: {
                 ...(img.key ? { s3_key: img.key } : {}),
                 ...(img.quoted_ref ? { quoted_ref: img.quoted_ref } : {}),
+                ...(img.file_id ? { file_id: img.file_id } : {}),
+                ...(hasSize ? { size: img.size } : {}),
               },
             }
           : {}),
       },
-    })
+    }
+  })
+  const fileParts = files.flatMap((file) => {
+    const part = attachmentToInputPart(file)
+    return part ? [part] : []
+  })
+  const ordered = interleaveInboxParts(imageParts, fileParts, message?.part_order)
+  if (ordered.length === 0) {
+    return { role: 'user', content: text }
   }
+  const parts: SessionMessageInputPart[] = []
+  if (text) parts.push({ type: 'text', text })
+  parts.push(...ordered)
   return { role: 'user', content: '', user_input_multi_content: parts }
 }
 

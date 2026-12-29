@@ -70,10 +70,16 @@ func (d *deps) createFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeInvalidInput, "invalid JSON: "+err.Error())
 		return
 	}
-	rel := strings.Trim(strings.TrimSpace(req.Path), "/")
-	if rel == "" {
+	rel := strings.Trim(req.Path, "/")
+	if strings.TrimSpace(rel) == "" {
 		writeError(w, http.StatusBadRequest, "invalid_path", "path is required")
 		return
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if strings.TrimSpace(seg) == "" {
+			writeError(w, http.StatusBadRequest, "invalid_path", "folder segment cannot be blank")
+			return
+		}
 	}
 	fp, err := domain.ParsePath(rel)
 	if err != nil {

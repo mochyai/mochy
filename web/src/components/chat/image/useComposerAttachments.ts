@@ -310,10 +310,10 @@ export function useComposerAttachments(options: {
     let duplicate = false
     for (const item of items) {
       if (!item.fileId && !item.s3Key) continue
-      const alreadyPresent = selectedImages.value.some(
-        (existing) =>
-          (item.fileId && existing.fileId === item.fileId) ||
-          (!item.fileId && item.s3Key && existing.s3Key === item.s3Key)
+      const alreadyPresent = selectedImages.value.some((existing) =>
+        item.s3Key
+          ? existing.s3Key === item.s3Key
+          : Boolean(item.fileId && !existing.s3Key && existing.fileId === item.fileId)
       )
       if (alreadyPresent) {
         duplicate = true

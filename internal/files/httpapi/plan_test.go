@@ -129,6 +129,32 @@ func TestCloudSpaceFoldersCreateAndDelete(t *testing.T) {
 			t.Fatalf("foreign folder id = %d, want 403", r.Code)
 		}
 
+		// Leading/trailing spaces in folder segments are preserved while blank paths
+		// or blank segments are rejected with 400 invalid_path.
+		leadRec := f.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": " 资料"})
+		if leadRec.Code != http.StatusCreated {
+			t.Fatalf("create leading-space folder = %d %s", leadRec.Code, leadRec.Body.String())
+		}
+		leadFolder := decodeJSON[cloudFileJSON](t, leadRec)
+		if leadFolder.Path != " 资料/" || leadFolder.Name != " 资料" {
+			t.Fatalf("leading-space folder = %+v", leadFolder)
+		}
+		childRec := f.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": " 资料/子目录"})
+		if childRec.Code != http.StatusCreated {
+			t.Fatalf("create child under leading-space folder = %d %s", childRec.Code, childRec.Body.String())
+		}
+		childFolder := decodeJSON[cloudFileJSON](t, childRec)
+		if childFolder.Path != " 资料/子目录/" || childFolder.Name != "子目录" {
+			t.Fatalf("child under leading-space folder = %+v", childFolder)
+		}
+		for _, blank := range []string{"   ", " 资料/   ", "/   /"} {
+			r := f.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": blank})
+			errBody := decodeJSON[map[string]string](t, r)
+			if r.Code != http.StatusBadRequest || errBody["error"] != "invalid_path" {
+				t.Fatalf("blank folder %q = %d %v, want 400 invalid_path", blank, r.Code, errBody)
+			}
+		}
+
 		// Creating a folder under a protected prefix -> 403 protected_prefix.
 		protFixture, _ := newDirectFixture(t, db, 1<<20, 1<<20, false)
 		protRec := protFixture.doJSON("u1", http.MethodPost, "/cloud-space/folders", map[string]string{"path": ".memory/secret"})

@@ -71,6 +71,14 @@ func (p Path) IsRoot() bool { return p.s == "" }
 // Base returns the last segment.
 func (p Path) Base() string { return p.s[strings.LastIndexByte(p.s, '/')+1:] }
 
+// Dir returns the parent directory path, or the root Path when p is a top-level segment.
+func (p Path) Dir() Path {
+	if idx := strings.LastIndexByte(p.s, '/'); idx >= 0 {
+		return Path{s: p.s[:idx]}
+	}
+	return Path{}
+}
+
 // Within reports whether p is dir or lies below it. Every path lies within
 // the root.
 func (p Path) Within(dir Path) bool {
@@ -122,16 +130,38 @@ func SpaceFilename(name string) string {
 	return s
 }
 
-// SpaceFilenameWithSuffix inserts suffix before any short file extension while
-// keeping the resulting filename within MaxSegmentLen bytes on a valid UTF-8
-// rune boundary.
-func SpaceFilenameWithSuffix(name, suffix string) string {
-	stem, ext := splitSpaceName(SpaceFilename(name))
-	stem = truncateUTF8(stem, MaxSegmentLen-len(suffix)-len(ext))
-	if stem == "" {
-		stem = "file"
+// SpaceFilenameInDir cleans name and inserts suffix before any short file
+// extension while bounding the segment to both MaxSegmentLen and the remaining
+// MaxPathLen budget under dir. Returns ErrInvalidPath if dir leaves too little
+// room for suffix or no valid single-segment filename can be formed.
+func SpaceFilenameInDir(dir Path, name, suffix string) (string, error) {
+	dirPrefixLen := 0
+	if !dir.IsRoot() {
+		dirPrefixLen = len(dir.String()) + 1
 	}
-	return stem + suffix + ext
+	maxBytes := min(MaxSegmentLen, MaxPathLen-dirPrefixLen)
+	if maxBytes <= len(suffix) {
+		return "", fmt.Errorf("%w: directory %q leaves %d bytes for filename with suffix %q", ErrInvalidPath, dir, maxBytes, suffix)
+	}
+	base := NormalizeSpaceFilename(name)
+	if suffix == "" && len(base) <= maxBytes {
+		return base, nil
+	}
+	stem, ext := splitSpaceName(base)
+	if len(ext)+len(suffix) >= maxBytes {
+		stem = base
+		ext = ""
+	}
+	stemBudget := maxBytes - len(suffix) - len(ext)
+	stem = truncateUTF8(stem, stemBudget)
+	if stem == "" {
+		stem = truncateUTF8("file", stemBudget)
+	}
+	out := stem + suffix + ext
+	if out == "" || out == "." || out == ".." || len(out) > maxBytes {
+		return "", fmt.Errorf("%w: %q", ErrInvalidPath, out)
+	}
+	return out, nil
 }
 
 func splitSpaceName(s string) (stem, ext string) {

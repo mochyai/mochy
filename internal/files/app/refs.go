@@ -206,14 +206,46 @@ func (r *RefService) BindConversationUploadsInTx(ctx context.Context, tx store.T
 		fid := it.FileID
 		var boundPath domain.Path
 		if fid != "" {
-			if existing, err := s.EntryByFileID(req.Owner, fid); err == nil {
-				boundPath = existing.Path()
+			_, revoked, err := s.CheckRefState(req.Owner, "", fid)
+			if err != nil {
+				return nil, err
+			}
+			if revoked {
+				fid = ""
+				boundPath = domain.Path{}
+			} else {
+				existing, err := s.EntryByFileID(req.Owner, fid)
+				if err != nil && !errors.Is(err, domain.ErrNotFound) {
+					return nil, err
+				}
+				entryFound := err == nil
+				if it.Key != "" || it.ObjectID != "" {
+					valid := entryFound && existing.Object() == o.ID()
+					if !valid {
+						hasRef, herr := s.HasActiveRefForFileObject(req.Owner, fid, o.ID())
+						if herr != nil {
+							return nil, herr
+						}
+						valid = hasRef
+					}
+					if !valid && entryFound && o.Use() == domain.UseEntry && o.Target() == existing.Path() && o.AttachmentShared(o.Key()) && !o.ExpiresAt().IsZero() && now.Before(o.ExpiresAt()) {
+						valid = true
+					}
+					if !valid {
+						fid = ""
+						boundPath = domain.Path{}
+					} else if entryFound {
+						boundPath = existing.Path()
+					}
+				} else if entryFound {
+					boundPath = existing.Path()
+				}
 			}
 		}
 		// Only bind a new Uploads/<session>/ space entry when Cloud Space is
-		// enabled, the part does not already carry a file_id, and the object
-		// uses the unified ObjectKey physical layout.
-		if !req.DisableCloudSpace && !it.Internal && fid == "" && o.Key() == domain.ObjectKey(req.Owner, o.ID()) {
+		// enabled, the part was not explicitly file_id-referenced, and the
+		// object uses the unified ObjectKey physical layout.
+		if !req.DisableCloudSpace && !it.Internal && it.FileID == "" && o.Key() == domain.ObjectKey(req.Owner, o.ID()) {
 			dir, err := ensureFolder()
 			if err != nil {
 				return nil, err
@@ -309,14 +341,18 @@ func resolveBindObject(s Store, owner kernel.OwnerID, it UploadBindItem) (domain
 	return domain.Object{}, false, nil
 }
 
+const minSessionFolderFilenameBudget = 48
+
 func (r *RefService) ensureSessionFolderInTx(s Store, owner kernel.OwnerID, treeID kernel.TreeID, now time.Time) (domain.Path, error) {
 	if sf, ok, err := s.SessionFolder(owner, treeID); err != nil {
 		return domain.Path{}, err
-	} else if ok && len(r.cfg.matchingGates(sf.FolderPath)) == 0 {
+	} else if ok && len(r.cfg.matchingGates(sf.FolderPath)) == 0 &&
+		domain.MaxPathLen-len(sf.FolderPath.String())-1 >= minSessionFolderFilenameBudget {
 		// Re-ensure folder marker in case the user deleted it earlier; never
 		// auto-rename on title edits or override a user-moved folder path.
-		// If a historical binding overlaps a gated prefix, fall back below to a
-		// fresh Uploads/<uuid> folder so conversation appends never touch it.
+		// If a historical binding overlaps a gated prefix or leaves too little
+		// path budget for uploaded filenames, fall back below to a fresh
+		// Uploads/<uuid> folder so conversation appends never fail.
 		if err := s.PutFolder(owner, sf.FolderPath); err != nil {
 			return domain.Path{}, err
 		}

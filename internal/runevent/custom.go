@@ -182,24 +182,38 @@ const (
 	InboxTaskNotification = "task_notification"
 )
 
+// InboxAttachment is one non-image file attachment carried by a delivered
+// user turn in InboxEntry.
+type InboxAttachment struct {
+	Key      string `json:"key,omitempty"`
+	FileID   string `json:"file_id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+	Size     int64  `json:"size,omitzero"`
+}
+
 // InboxEntry is the value of inbox_delivered; inbox_withdrawn carries a
 // list of them. Message is the delivered message in the history shape;
-// Files holds any stored image attachments ("<mime>;<key>"). Quoted, as
-// the stream stores it, lines up with Files: the attachment an image
-// quotes, nil for an upload, absent when none quotes one. A client reads
-// it as QuotedRefs instead, the same places written as attachment:/
-// references, "" for an upload, which the stream never stores.
+// Files holds any stored image attachments ("<mime>;<key>"), Attachments
+// holds any user-visible non-image file attachments, and PartOrder records
+// their interleaved order when both are present. Quoted, as the stream
+// stores it, lines up with Files: the attachment an image quotes, nil for
+// an upload, absent when none quotes one. A client reads it as QuotedRefs
+// instead, the same places written as attachment:/ references, "" for an
+// upload, which the stream never stores.
 type InboxEntry struct {
-	ContentAt  int64                        `json:"content_at,omitzero"`
-	Item       string                       `json:"item"`
-	Seq        int64                        `json:"seq"`
-	Kind       string                       `json:"kind"`
-	Key        string                       `json:"key,omitempty"`
-	MessageID  string                       `json:"message_id,omitempty"`
-	Message    json.RawMessage              `json:"message,omitempty"`
-	Files      []string                     `json:"files,omitempty"`
-	Quoted     []*resourceuri.AttachmentRef `json:"quoted,omitempty"`
-	QuotedRefs []string                     `json:"quoted_refs,omitempty"`
+	ContentAt   int64                        `json:"content_at,omitzero"`
+	Item        string                       `json:"item"`
+	Seq         int64                        `json:"seq"`
+	Kind        string                       `json:"kind"`
+	Key         string                       `json:"key,omitempty"`
+	MessageID   string                       `json:"message_id,omitempty"`
+	Message     json.RawMessage              `json:"message,omitempty"`
+	Files       []string                     `json:"files,omitempty"`
+	Attachments []InboxAttachment            `json:"attachments,omitempty"`
+	PartOrder   []string                     `json:"part_order,omitempty"`
+	Quoted      []*resourceuri.AttachmentRef `json:"quoted,omitempty"`
+	QuotedRefs  []string                     `json:"quoted_refs,omitempty"`
 }
 
 // Question statuses of ask_user_question.

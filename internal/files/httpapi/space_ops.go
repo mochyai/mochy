@@ -9,7 +9,6 @@ import (
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/httpkit"
-	"github.com/mochyai/mochy/internal/kernel"
 )
 
 type moveRequest struct {
@@ -25,26 +24,6 @@ type moveFolderResponse struct {
 type deleteConflictJSON struct {
 	httpkit.ErrorBody
 	Impact domain.DeleteImpact `json:"impact"`
-}
-
-// resolveFilePath resolves either a logical FileID ("f_...") or a legacy
-// base64url path-encoded ID to the entry's current path.
-func (d *deps) resolveFilePath(w http.ResponseWriter, r *http.Request, p kernel.Principal) (domain.Path, bool) {
-	rawID := r.PathValue("id")
-	if domain.IsFileID(rawID) {
-		ev, err := d.space.StatByFileID(r.Context(), p.Owner, domain.FileID(rawID))
-		switch {
-		case errors.Is(err, domain.ErrNotFound):
-			writeError(w, http.StatusNotFound, "file_not_found", "file not found")
-			return domain.Path{}, false
-		case err != nil:
-			d.log.ErrorContext(r.Context(), "files/httpapi: resolve file id", "err", err)
-			writeError(w, http.StatusInternalServerError, "storage_error", "failed to resolve file")
-			return domain.Path{}, false
-		}
-		return ev.Path, true
-	}
-	return d.filePath(w, r, p)
 }
 
 func writeDeleteConflict(w http.ResponseWriter, ce *domain.DeleteConflictError) {

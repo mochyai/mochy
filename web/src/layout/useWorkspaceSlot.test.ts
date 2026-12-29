@@ -262,4 +262,23 @@ describe('useWorkspaceSlot', () => {
     expect(terminal.hasTabs).toBe(false)
     expect(toolSource.request).toBeNull()
   })
+
+  it('guards unsaved file preview edits on closeFile and mobile back gesture', async () => {
+    const { slot, filePreview, openFile } = setup(true)
+    await openFile('f-1')
+    await nextTick()
+    filePreview.text = 'saved'
+    filePreview.isEditing = true
+    filePreview.draftText = 'unsaved edit'
+
+    historyLayer?.close()
+    await nextTick()
+    expect(filePreview.discardConfirmOpen).toBe(true)
+    expect(slot.activeWorkspace.value).toBe('file')
+
+    filePreview.confirmDiscard()
+    await nextTick()
+    expect(filePreview.currentFile).toBeNull()
+    expect(slot.activeWorkspace.value).toBeNull()
+  })
 })

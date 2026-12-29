@@ -21,8 +21,9 @@ type spaceCommitResponse struct {
 }
 
 type updateEntryContentRequest struct {
-	Content       *string `json:"content"`
-	ExpectedToken string  `json:"expected_token"`
+	Content        *string `json:"content"`
+	ExpectedToken  string  `json:"expected_token"`
+	ExpectedFileID string  `json:"expected_file_id"`
 }
 
 func flattenHeaders(h http.Header) map[string]string {
@@ -147,6 +148,21 @@ func (d *deps) updateEntryContent(w http.ResponseWriter, r *http.Request) {
 	if req.Content == nil || expected == "" {
 		writeError(w, http.StatusBadRequest, codeInvalidInput, "content and expected_token are required")
 		return
+	}
+	reqFileID := domain.FileID(strings.TrimSpace(req.ExpectedFileID))
+	if expectedFileID != "" {
+		if reqFileID != "" && reqFileID != expectedFileID {
+			writeError(w, http.StatusConflict, "version_conflict", "file was modified concurrently")
+			return
+		}
+	} else if reqFileID != "" {
+		if cur.FileID != reqFileID {
+			writeError(w, http.StatusConflict, "version_conflict", "file was modified concurrently")
+			return
+		}
+		expectedFileID = reqFileID
+	} else {
+		expectedFileID = cur.FileID
 	}
 	data := []byte(*req.Content)
 	if int64(len(data)) > maxBytes {

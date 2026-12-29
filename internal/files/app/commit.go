@@ -157,7 +157,7 @@ func (u *CommitUpload) commitEntry(ctx context.Context, a domain.Actor, o domain
 		if err := s.Apply(ch); err != nil {
 			return err
 		}
-		if err := u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now); err != nil {
+		if err := u.cfg.releaseReplacedCandidates(tx, s, a.Owner, pl.CandidateRelease, now); err != nil {
 			return err
 		}
 		return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)

@@ -185,8 +185,10 @@ export function useWorkspaceSlot(options: {
 
   const closeFile = () => {
     if (!previewFile.value || previewClosing.value) return
-    if (hasBelow('file')) filePreviewStore.close()
-    else holdUntilHidden({ kind: 'file', close: () => filePreviewStore.close() })
+    filePreviewStore.guardUnsaved(() => {
+      if (hasBelow('file')) filePreviewStore.close()
+      else holdUntilHidden({ kind: 'file', close: () => filePreviewStore.close() })
+    })
   }
 
   // The terminal pane asks to close with its last tab still open, so the shell shows

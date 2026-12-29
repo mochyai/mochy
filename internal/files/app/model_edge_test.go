@@ -390,7 +390,8 @@ func TestModelEdgeRoutingFallbacksAndCaching(t *testing.T) {
 			}}); err != nil {
 				return err
 			}
-			return s.RevokeReferencesByFiles(user.Owner, []domain.FileID{fid}, f.clock.Now())
+			_, err := s.RevokeReferencesByFiles(user.Owner, []domain.FileID{fid}, f.clock.Now())
+			return err
 		}); err != nil {
 			t.Fatal(err)
 		}

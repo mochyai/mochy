@@ -2,21 +2,40 @@ import { ref, type Ref } from 'vue'
 import { normalizeApiError } from '@/shared/api/errors'
 import {
   cloudEntryKey,
+  resolveCloudSpacePaths,
   useCloudSpace,
   type CloudFile,
   type DeleteImpact,
 } from '@/features/cloud-space'
-import type { PreviewFile } from '@/features/file-preview'
+import {
+  useFilePreviewStore,
+  useInspectorPreviewStore,
+  type MovedCloudEntryMeta,
+} from '@/features/file-preview'
 import { bumpFileSpaceTree } from './fileSpaceState'
 
+const resolveMovedPathMeta = async (path: string): Promise<MovedCloudEntryMeta | null> => {
+  const files = await resolveCloudSpacePaths([path])
+  const match = files[path] ?? files[`/${path}`]
+  if (!match) return null
+  return {
+    id: match.id,
+    ...(match.file_id ? { fileId: match.file_id } : {}),
+    ...(match.entry_token ? { entryToken: match.entry_token } : {}),
+    ...(match.version !== undefined ? { version: match.version } : {}),
+    name: match.name,
+    path: match.path,
+  }
+}
+
 export function useFileSpaceActions(options: {
-  activeFileId: Ref<string | null>
-  currentFile: Ref<PreviewFile | null>
+  activeFileId?: Ref<string | null>
   menuEntryId: Ref<string | null>
-  closeInspector: () => void
 }) {
   const { moveEntry, moveFolder, getDeleteImpact, deleteWithImpact, createFolder, download } =
     useCloudSpace()
+  const inspectorPreview = useInspectorPreviewStore()
+  const chatPreview = useFilePreviewStore()
 
   const newFolderOpen = ref(false)
   const creatingFolder = ref(false)
@@ -59,19 +78,41 @@ export function useFileSpaceActions(options: {
     try {
       const key = cloudEntryKey(payload.entry)
       if (payload.entry.is_dir) {
-        await moveFolder(payload.entry.id, payload.destPath)
+        const movedFolder = await moveFolder(payload.entry.id, payload.destPath)
+        const nextDirPath = movedFolder?.path || payload.destPath
+        for (const previewStore of [inspectorPreview, chatPreview]) {
+          void previewStore.syncMovedCloudFolder(
+            payload.entry.path,
+            nextDirPath,
+            resolveMovedPathMeta
+          )
+        }
       } else {
-        await moveEntry(key, payload.destPath)
+        const moved = await moveEntry(key, payload.destPath)
+        const fallbackName = payload.destPath.split('/').pop() || payload.entry.name
+        const movedTarget = {
+          id: moved?.id || payload.entry.id,
+          ...(moved?.file_id
+            ? { fileId: moved.file_id }
+            : payload.entry.file_id
+              ? { fileId: payload.entry.file_id }
+              : {}),
+          ...(moved?.entry_token ? { entryToken: moved.entry_token } : {}),
+          ...(moved?.version !== undefined ? { version: moved.version } : {}),
+          name: moved?.name || fallbackName,
+          path: moved?.path || payload.destPath,
+        }
+        for (const previewStore of [inspectorPreview, chatPreview]) {
+          previewStore.syncMovedCloudEntry(
+            { id: payload.entry.id, fileId: payload.entry.file_id, path: payload.entry.path },
+            movedTarget
+          )
+        }
         if (
-          (options.activeFileId.value === payload.entry.id || options.activeFileId.value === key) &&
-          options.currentFile.value?.source === 'cloud-space'
+          options.activeFileId &&
+          (options.activeFileId.value === payload.entry.id || options.activeFileId.value === key)
         ) {
-          const nextName = payload.destPath.split('/').pop() || payload.entry.name
-          options.currentFile.value = {
-            ...options.currentFile.value,
-            name: nextName,
-            path: payload.destPath,
-          }
+          options.activeFileId.value = movedTarget.id
         }
       }
       bumpFileSpaceTree()
@@ -118,6 +159,8 @@ export function useFileSpaceActions(options: {
       const result = await deleteWithImpact(cloudEntryKey(target), target.is_dir, {
         force: Boolean(impact && impact.total_refs > 0),
         impactToken: impact?.impact_token,
+        ...(target.path ? { path: target.path } : {}),
+        ...(!target.is_dir && target.file_id ? { fileId: target.file_id } : {}),
       })
       if (!result.ok) {
         deleteImpact.value = result.impact
@@ -125,12 +168,13 @@ export function useFileSpaceActions(options: {
         return
       }
       bumpFileSpaceTree()
-      if (
-        !target.is_dir &&
-        (options.activeFileId.value === target.id ||
-          options.activeFileId.value === cloudEntryKey(target))
-      ) {
-        options.closeInspector()
+      for (const previewStore of [inspectorPreview, chatPreview]) {
+        previewStore.syncDeletedCloudEntry({
+          id: target.id,
+          ...(target.file_id ? { fileId: target.file_id } : {}),
+          path: target.path,
+          isDir: target.is_dir,
+        })
       }
       closeDeleteModal()
     } catch (error) {

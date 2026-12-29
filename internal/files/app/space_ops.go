@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -150,7 +151,7 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 				})
 				return nil
 			}
-			var replacedObj domain.ObjectID
+			var replacedObjs []domain.ObjectID
 			if curDst, derr := st.Entry(owner, dst); derr == nil {
 				if !opts.Overwrite {
 					return fmt.Errorf("%w: entry %s exists", domain.ErrVersionConflict, dst)
@@ -176,12 +177,14 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 					return err
 				}
 				if dv.FileID != "" {
-					if err := st.RevokeReferencesByFiles(owner, []domain.FileID{dv.FileID}, now); err != nil {
+					revokedObjIDs, err := st.RevokeReferencesByFiles(owner, []domain.FileID{dv.FileID}, now)
+					if err != nil {
 						return err
 					}
+					replacedObjs = append(replacedObjs, revokedObjIDs...)
 					tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
 				}
-				replacedObj = dv.ObjectID
+				replacedObjs = append(replacedObjs, dv.ObjectID)
 			} else if !errors.Is(derr, domain.ErrNotFound) {
 				return derr
 			}
@@ -201,8 +204,8 @@ func (s *Space) MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, 
 					return err
 				}
 			}
-			if replacedObj != "" {
-				if err := s.cfg.releaseCandidates(tx, st, owner, []domain.ObjectID{replacedObj}, now); err != nil {
+			if len(replacedObjs) > 0 {
+				if err := s.cfg.releaseCandidates(tx, st, owner, replacedObjs, now); err != nil {
 					return err
 				}
 			}
@@ -430,7 +433,7 @@ func (s *Space) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst do
 		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: dst, Entry: ev, Expected: expected}}}); err != nil {
 			return err
 		}
-		if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
+		if err := s.cfg.releaseReplacedCandidates(tx, st, owner, candidates, now); err != nil {
 			return err
 		}
 		if err := s.cfg.afterMutateGates(ctx, tx, owner, mutGates); err != nil {
@@ -450,23 +453,67 @@ func (s *Space) CopyEntry(ctx context.Context, owner kernel.OwnerID, src, dst do
 // attachments stored under legacy keys copy bytes once into a new UseEntry.
 func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key string, dst domain.Path,
 	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
-	a := userOf(owner)
+	return s.copyAttachment(ctx, owner, key, dst, false, check)
+}
+
+// CopyAttachmentUnique saves an authorized live attachment key into dst's
+// directory under dst's filename without overwriting any existing entry: for
+// ObjectKey-backed objects it binds a fresh FileID at the first unoccupied
+// path under LockOwnerNamespace; for legacy keys it copies bytes once via
+// PutStreamUnique.
+func (s *Space) CopyAttachmentUnique(ctx context.Context, owner kernel.OwnerID, key string, dst domain.Path,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+	return s.copyAttachment(ctx, owner, key, dst, true, check)
+}
+
+func (s *Space) copyAttachment(ctx context.Context, owner kernel.OwnerID, key string, dst domain.Path, unique bool,
+	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
 	if dst.IsRoot() {
 		return domain.EntryView{}, domain.ErrInvalidPath
 	}
-	if err := s.cfg.grants.CanWrite(a, owner, dst); err != nil {
+	target := dst
+	if unique {
+		candName, err := domain.SpaceFilenameInDir(dst.Dir(), dst.Base(), "")
+		if err != nil {
+			return domain.EntryView{}, err
+		}
+		target, err = joinDirFilename(dst.Dir(), candName)
+		if err != nil {
+			return domain.EntryView{}, err
+		}
+	}
+	a := userOf(owner)
+	if err := s.cfg.grants.CanWrite(a, owner, target); err != nil {
 		return domain.EntryView{}, err
 	}
 	if !domain.OwnsKey(owner, key) {
 		return domain.EntryView{}, domain.ErrForbiddenKey
 	}
+	ctx, obj, found, err := s.prepareCopyAttachment(ctx, owner, key, target)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	if found && obj.Key() == domain.ObjectKey(owner, obj.ID()) {
+		return s.bindSharedObject(ctx, owner, obj, dst, target, unique, check)
+	}
+	data, mt, err := s.readLegacyAttachmentBytes(ctx, key, obj, found)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	if unique {
+		return s.PutStreamUnique(ctx, owner, dst.Dir(), dst.Base(), bytes.NewReader(data), mt, check)
+	}
+	return s.Put(ctx, owner, dst, data, mt, check)
+}
+
+func (s *Space) prepareCopyAttachment(ctx context.Context, owner kernel.OwnerID, key string, target domain.Path) (context.Context, domain.Object, bool, error) {
 	var (
 		obj      domain.Object
 		found    bool
 		snapEp   int64
 		snapBusy bool
 	)
-	gates := s.cfg.matchingGates(dst)
+	gates := s.cfg.matchingGates(target)
 	err := s.tx.readSnapshot(ctx, func(rCtx context.Context, sn store.Snapshot, st Store) error {
 		obj, found = domain.Object{}, false
 		if len(gates) > 0 {
@@ -484,11 +531,11 @@ func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key st
 		return nil
 	})
 	if err != nil {
-		return domain.EntryView{}, err
+		return ctx, domain.Object{}, false, err
 	}
 	if len(gates) > 0 {
 		if snapBusy {
-			return domain.EntryView{}, fmt.Errorf("%w: reset in progress", domain.ErrVersionConflict)
+			return ctx, domain.Object{}, false, fmt.Errorf("%w: reset in progress", domain.ErrVersionConflict)
 		}
 		fence, _ := gateFenceFromContext(ctx)
 		if fence.BoundEpoch == nil && fence.SweepEpoch == nil {
@@ -497,24 +544,24 @@ func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key st
 		}
 	}
 	if found && !obj.Live() {
-		return domain.EntryView{}, domain.ErrObjectDeleted
+		return ctx, domain.Object{}, false, domain.ErrObjectDeleted
 	}
-	if found && obj.Key() == domain.ObjectKey(owner, obj.ID()) {
-		return s.bindSharedObject(ctx, owner, obj, dst, check)
-	}
-	// Pre-0005 legacy attachment: copy bytes once into a new ObjectKey-backed entry.
+	return ctx, obj, found, nil
+}
+
+func (s *Space) readLegacyAttachmentBytes(ctx context.Context, key string, obj domain.Object, found bool) ([]byte, string, error) {
 	rc, info, err := openInfo(ctx, s.blobs, key, 0, blob.Whole.Length, s.cfg.policy.ReadDeadline)
 	if err != nil {
-		return domain.EntryView{}, err
+		return nil, "", err
 	}
 	defer rc.Close()
 	limit := s.cfg.limits.MaxSize(domain.UseEntry)
 	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
 	if err != nil {
-		return domain.EntryView{}, err
+		return nil, "", err
 	}
 	if int64(len(data)) > limit {
-		return domain.EntryView{}, fmt.Errorf("%w: %d > %d", domain.ErrTooLarge, len(data), limit)
+		return nil, "", fmt.Errorf("%w: %d > %d", domain.ErrTooLarge, len(data), limit)
 	}
 	mt := info.ContentType
 	if found && obj.Declared().MediaType != "" {
@@ -523,14 +570,15 @@ func (s *Space) CopyAttachment(ctx context.Context, owner kernel.OwnerID, key st
 	if mt == "" {
 		mt = "application/octet-stream"
 	}
-	return s.Put(ctx, owner, dst, data, mt, check)
+	return data, mt, nil
 }
 
-func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj domain.Object, dst domain.Path,
+func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj domain.Object, dst, gateTarget domain.Path, unique bool,
 	check func(context.Context, store.Tx) error) (domain.EntryView, error) {
+	a := userOf(owner)
 	now := s.clock.Now()
 	d := obj.Declared()
-	gates := s.cfg.matchingGates(dst)
+	gates := s.cfg.matchingGates(gateTarget)
 	var out domain.EntryView
 	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
 		if check != nil {
@@ -554,12 +602,21 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 		if !curObj.Live() {
 			return domain.ErrObjectDeleted
 		}
+		targetPath := dst
 		var expected domain.EntryToken
 		var candidates []domain.ObjectID
 		var nextVer int64 = 1
 		fid := domain.NewFileID()
 		createdAt := now
-		if curDst, derr := st.Entry(owner, dst); derr == nil {
+		if unique {
+			targetPath, err = pickUniquePath(st, owner, dst.Dir(), dst.Base(), 1)
+			if err != nil {
+				return err
+			}
+			if err := s.cfg.grants.CanWrite(a, owner, targetPath); err != nil {
+				return err
+			}
+		} else if curDst, derr := st.Entry(owner, dst); derr == nil {
 			expected = curDst.Token()
 			if curDst.FileID() != "" {
 				fid = curDst.FileID()
@@ -576,7 +633,7 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 		}
 		ev := domain.EntryView{
 			Owner:     owner,
-			Path:      dst,
+			Path:      targetPath,
 			FileID:    fid,
 			ObjectID:  obj.ID(),
 			Version:   nextVer,
@@ -588,11 +645,13 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 			CreatedAt: createdAt,
 			Modified:  now,
 		}
-		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: dst, Entry: ev, Expected: expected}}}); err != nil {
+		if err := st.Apply(Changes{Entries: []EntryWrite{{Owner: owner, Path: targetPath, Entry: ev, Expected: expected}}}); err != nil {
 			return err
 		}
-		if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
-			return err
+		if len(candidates) > 0 {
+			if err := s.cfg.releaseReplacedCandidates(tx, st, owner, candidates, now); err != nil {
+				return err
+			}
 		}
 		if err := s.cfg.afterMutateGates(ctx, tx, owner, gates); err != nil {
 			return err
@@ -603,447 +662,6 @@ func (s *Space) bindSharedObject(ctx context.Context, owner kernel.OwnerID, obj 
 		return nil
 	})
 	return out, err
-}
-
-// DeleteImpact computes the blast radius and impact_token for deleting a file
-// or folder under the owner namespace lock.
-func (s *Space) DeleteImpact(ctx context.Context, owner kernel.OwnerID, p domain.Path, isDir bool) (domain.DeleteImpact, error) {
-	a := userOf(owner)
-	if p.IsRoot() {
-		return domain.DeleteImpact{}, domain.ErrInvalidPath
-	}
-	if err := s.cfg.grants.CanRead(a, owner, p); err != nil {
-		return domain.DeleteImpact{}, err
-	}
-	gates := s.cfg.matchingGates(p)
-	var impact domain.DeleteImpact
-	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		var epochs map[domain.Path]int64
-		if len(gates) > 0 {
-			var gerr error
-			epochs, gerr = s.cfg.checkAndLockGates(ctx, tx, owner, false, nil, gates)
-			if gerr != nil {
-				return gerr
-			}
-		}
-		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(owner); err != nil {
-			return err
-		}
-		entries, err := loadDeleteTargetEntries(st, owner, p, isDir)
-		if err != nil {
-			return err
-		}
-		imp, _, err := computeDeleteImpactInTx(st, owner, p, isDir, entries, firstGateEpoch(gates, epochs))
-		if err != nil {
-			return err
-		}
-		tx.OnCommit(func() {
-			impact = imp
-		})
-		return nil
-	})
-	return impact, err
-}
-
-// DeleteImpactByFileID resolves id under LockOwnerNamespace and computes the
-// delete blast radius and impact_token in the same transaction.
-func (s *Space) DeleteImpactByFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID) (domain.DeleteImpact, error) {
-	if !domain.IsFileID(string(id)) {
-		return domain.DeleteImpact{}, domain.ErrNotFound
-	}
-	a := userOf(owner)
-	var (
-		impact   domain.DeleteImpact
-		gates    []NamespaceGate
-		preEpoch *int64
-		preBusy  bool
-	)
-	if len(s.cfg.gates) > 0 {
-		prePath, ep0, busy0, rerr := s.cfg.preReadFileIDAndGates(ctx, s.tx, owner, id)
-		if rerr != nil {
-			return domain.DeleteImpact{}, rerr
-		}
-		preEpoch, preBusy = &ep0, busy0
-		gates = s.cfg.matchingGates(prePath)
-	}
-	runImpact := func(lockGates []NamespaceGate, bound *int64) error {
-		if len(lockGates) > 0 && preBusy {
-			return fmt.Errorf("%w: reset in progress", domain.ErrVersionConflict)
-		}
-		return s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			var epochs map[domain.Path]int64
-			if len(lockGates) > 0 {
-				var gerr error
-				epochs, gerr = s.cfg.checkAndLockGates(ctx, tx, owner, bound != nil, bound, lockGates)
-				if gerr != nil {
-					return gerr
-				}
-			}
-			st := s.tx.b.Bind(ctx, tx)
-			if err := st.LockOwnerNamespace(owner); err != nil {
-				return err
-			}
-			cur, err := st.EntryByFileID(owner, id)
-			if err != nil {
-				return err
-			}
-			v := cur.View()
-			if len(lockGates) == 0 && len(s.cfg.matchingGates(v.Path)) > 0 {
-				return errGateRetry
-			}
-			if err := s.cfg.grants.CanRead(a, owner, v.Path); err != nil {
-				return err
-			}
-			imp, _, err := computeDeleteImpactInTx(st, owner, v.Path, false, []domain.EntryView{v}, firstGateEpoch(lockGates, epochs))
-			if err != nil {
-				return err
-			}
-			tx.OnCommit(func() {
-				impact = imp
-			})
-			return nil
-		})
-	}
-	return impact, s.cfg.runWithGateRetry(gates, preEpoch, runImpact)
-}
-
-// DeleteEntryWithImpact deletes a single space entry in one transaction under
-// the owner namespace lock. Returns *domain.DeleteConflictError if active
-// references exist and !force, or if force is set with a stale impactToken.
-func (s *Space) DeleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID, p domain.Path, expected domain.EntryToken,
-	force bool, impactToken string, check func(context.Context, store.Tx) error) error {
-	return s.deleteEntryWithImpact(ctx, owner, p, "", expected, force, impactToken, check)
-}
-
-// DeleteEntryByFileIDWithImpact resolves id under LockOwnerNamespace and deletes
-// only the entry matching file_id in the SQL CAS predicate, so a moved or
-// replaced path can never delete a different file occupying the old path.
-func (s *Space) DeleteEntryByFileIDWithImpact(ctx context.Context, owner kernel.OwnerID, id domain.FileID, expected domain.EntryToken,
-	force bool, impactToken string, check func(context.Context, store.Tx) error) error {
-	if !domain.IsFileID(string(id)) {
-		return domain.ErrNotFound
-	}
-	return s.deleteEntryWithImpact(ctx, owner, domain.Path{}, id, expected, force, impactToken, check)
-}
-
-func (s *Space) deleteEntryWithImpact(ctx context.Context, owner kernel.OwnerID, p domain.Path, expectedFileID domain.FileID,
-	expected domain.EntryToken, force bool, impactToken string, check func(context.Context, store.Tx) error) error {
-	a := userOf(owner)
-	if expectedFileID == "" {
-		if p.IsRoot() {
-			return domain.ErrInvalidPath
-		}
-		if err := s.cfg.grants.CanWrite(a, owner, p); err != nil {
-			return err
-		}
-	}
-	now := s.clock.Now()
-	fence, _ := gateFenceFromContext(ctx)
-	var (
-		gates    []NamespaceGate
-		preEpoch *int64
-		preBusy  bool
-	)
-	if fence.SweepEpoch != nil && len(s.cfg.gates) > 0 {
-		gates = s.cfg.gates
-		preEpoch = fence.SweepEpoch
-	} else if expectedFileID != "" && len(s.cfg.gates) > 0 {
-		prePath, ep0, busy0, rerr := s.cfg.preReadFileIDAndGates(ctx, s.tx, owner, expectedFileID)
-		if rerr != nil {
-			return rerr
-		}
-		preEpoch, preBusy = &ep0, busy0
-		gates = s.cfg.matchingGates(prePath)
-	} else {
-		gates = s.cfg.matchingGates(p)
-	}
-	runDelete := func(lockGates []NamespaceGate, bound *int64) error {
-		innerToken := impactToken
-		effectiveBound := bound
-		if len(lockGates) > 0 && fence.SweepEpoch == nil {
-			parsedEp, unwrapped, perr := checkImpactTokenEpoch(lockGates, force, impactToken)
-			if perr != nil {
-				return perr
-			}
-			innerToken = unwrapped
-			if parsedEp != nil {
-				effectiveBound = parsedEp
-			} else if preBusy && expectedFileID != "" {
-				return fmt.Errorf("%w: reset in progress", domain.ErrVersionConflict)
-			}
-		}
-		return s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-			if check != nil {
-				if err := check(ctx, tx); err != nil {
-					return err
-				}
-			}
-			var gateEpochs map[domain.Path]int64
-			if len(lockGates) > 0 {
-				requireBound := fence.SweepEpoch == nil && (impactToken != "" || effectiveBound != nil)
-				var gerr error
-				gateEpochs, gerr = s.cfg.checkAndLockGates(ctx, tx, owner, requireBound, effectiveBound, lockGates)
-				if gerr != nil {
-					return gerr
-				}
-			}
-			st := s.tx.b.Bind(ctx, tx)
-			if err := st.LockOwnerNamespace(owner); err != nil {
-				return err
-			}
-			var cur domain.SpaceEntry
-			var err error
-			if expectedFileID != "" {
-				cur, err = st.EntryByFileID(owner, expectedFileID)
-			} else {
-				cur, err = st.Entry(owner, p)
-			}
-			if err != nil {
-				return err
-			}
-			v := cur.View()
-			if len(lockGates) == 0 && len(s.cfg.matchingGates(v.Path)) > 0 {
-				return errGateRetry
-			}
-			if err := s.cfg.grants.CanWrite(a, owner, v.Path); err != nil {
-				return err
-			}
-			if expected != "" && !domain.TokenMatches(expected, &cur) {
-				return fmt.Errorf("%w: entry %s is at %q, expected %q", domain.ErrVersionConflict, v.Path, cur.Token(), expected)
-			}
-			imp, rawToken, err := computeDeleteImpactInTx(st, owner, v.Path, false, []domain.EntryView{v}, firstGateEpoch(lockGates, gateEpochs))
-			if err != nil {
-				return err
-			}
-			if imp.TotalRefs > 0 && !force {
-				return &domain.DeleteConflictError{Impact: imp}
-			}
-			if force && impactToken != "" && innerToken != rawToken {
-				return &domain.DeleteConflictError{Impact: imp, Drifted: true}
-			}
-			if force && imp.TotalRefs > 0 && impactToken == "" {
-				return &domain.DeleteConflictError{Impact: imp, Drifted: true}
-			}
-			if err := st.Apply(Changes{Entries: []EntryWrite{{
-				Owner:          owner,
-				Path:           v.Path,
-				Expected:       cur.Token(),
-				ExpectedFileID: expectedFileID,
-				Delete:         true,
-			}}}); err != nil {
-				return err
-			}
-			if v.FileID != "" {
-				if err := st.RevokeReferencesByFiles(owner, []domain.FileID{v.FileID}, now); err != nil {
-					return err
-				}
-				tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
-			}
-			if err := s.cfg.releaseCandidates(tx, st, owner, []domain.ObjectID{v.ObjectID}, now); err != nil {
-				return err
-			}
-			return s.cfg.afterMutateGates(ctx, tx, owner, s.cfg.matchingGates(v.Path))
-		})
-	}
-	return s.cfg.runWithGateRetry(gates, preEpoch, runDelete)
-}
-
-// DeleteTreeWithImpact deletes every entry below dir and all folders under dir
-// in one single metadata transaction under the owner namespace lock.
-func (s *Space) DeleteTreeWithImpact(ctx context.Context, owner kernel.OwnerID, dir domain.Path,
-	force bool, impactToken string, check func(context.Context, store.Tx) error) (int, error) {
-	a := userOf(owner)
-	if dir.IsRoot() {
-		return 0, domain.ErrInvalidPath
-	}
-	if err := s.cfg.grants.CanWrite(a, owner, dir); err != nil {
-		return 0, err
-	}
-	gates := s.cfg.matchingGates(dir)
-	parsedEp, innerToken, perr := checkImpactTokenEpoch(gates, force, impactToken)
-	if perr != nil {
-		return 0, perr
-	}
-	now := s.clock.Now()
-	var deletedCount int
-	err := s.tx.t.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
-		count := 0
-		if check != nil {
-			if err := check(ctx, tx); err != nil {
-				return err
-			}
-		}
-		var gateEpochs map[domain.Path]int64
-		if len(gates) > 0 {
-			var gerr error
-			gateEpochs, gerr = s.cfg.checkAndLockGates(ctx, tx, owner, parsedEp != nil, parsedEp, gates)
-			if gerr != nil {
-				return gerr
-			}
-		}
-		st := s.tx.b.Bind(ctx, tx)
-		if err := st.LockOwnerNamespace(owner); err != nil {
-			return err
-		}
-		entries, err := st.EntriesBelow(owner, dir)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			if err := s.cfg.grants.CanWrite(a, owner, e.Path); err != nil {
-				return err
-			}
-		}
-		imp, rawToken, err := computeDeleteImpactInTx(st, owner, dir, true, entries, firstGateEpoch(gates, gateEpochs))
-		if err != nil {
-			return err
-		}
-		if imp.TotalRefs > 0 && !force {
-			return &domain.DeleteConflictError{Impact: imp}
-		}
-		if force && impactToken != "" && innerToken != rawToken {
-			return &domain.DeleteConflictError{Impact: imp, Drifted: true}
-		}
-		if force && imp.TotalRefs > 0 && impactToken == "" {
-			return &domain.DeleteConflictError{Impact: imp, Drifted: true}
-		}
-		if len(entries) > 0 {
-			ew := make([]EntryWrite, 0, len(entries))
-			fids := make([]domain.FileID, 0, len(entries))
-			candidates := make([]domain.ObjectID, 0, len(entries))
-			for _, e := range entries {
-				ew = append(ew, EntryWrite{Owner: owner, Path: e.Path, Expected: e.Token, ExpectedFileID: e.FileID, Delete: true})
-				if e.FileID != "" {
-					fids = append(fids, e.FileID)
-				}
-				candidates = append(candidates, e.ObjectID)
-			}
-			if err := st.Apply(Changes{Entries: ew}); err != nil {
-				return err
-			}
-			if err := st.RevokeReferencesByFiles(owner, fids, now); err != nil {
-				return err
-			}
-			if len(fids) > 0 {
-				tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
-			}
-			if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
-				return err
-			}
-			count = len(entries)
-		}
-		if err := st.DropFolders(owner, dir); err != nil {
-			return err
-		}
-		if err := st.DropSessionFolders(owner, dir); err != nil {
-			return err
-		}
-		if err := s.cfg.afterMutateGates(ctx, tx, owner, gates); err != nil {
-			return err
-		}
-		tx.OnCommit(func() {
-			deletedCount = count
-		})
-		return nil
-	})
-	return deletedCount, err
-}
-
-func loadDeleteTargetEntries(st Store, owner kernel.OwnerID, p domain.Path, isDir bool) ([]domain.EntryView, error) {
-	if !isDir {
-		e, err := st.Entry(owner, p)
-		if err != nil {
-			return nil, err
-		}
-		return []domain.EntryView{e.View()}, nil
-	}
-	return st.EntriesBelow(owner, p)
-}
-
-func firstGateEpoch(gates []NamespaceGate, epochs map[domain.Path]int64) *int64 {
-	if len(gates) == 0 {
-		return nil
-	}
-	ep, ok := epochs[gates[0].Prefix()]
-	if !ok {
-		return nil
-	}
-	return &ep
-}
-
-func computeDeleteImpactInTx(st Store, owner kernel.OwnerID, target domain.Path, isDir bool, entries []domain.EntryView, gateEpoch *int64) (domain.DeleteImpact, string, error) {
-	canonical := target.String()
-	if isDir {
-		canonical += "/"
-	}
-	fileIDs := make([]domain.FileID, 0, len(entries))
-	objCountsInTarget := make(map[domain.ObjectID]int, len(entries))
-	objIDs := make([]domain.ObjectID, 0, len(entries))
-	impEntries := make([]domain.ImpactEntry, 0, len(entries))
-	for _, e := range entries {
-		if e.FileID != "" {
-			fileIDs = append(fileIDs, e.FileID)
-		}
-		if objCountsInTarget[e.ObjectID] == 0 {
-			objIDs = append(objIDs, e.ObjectID)
-		}
-		objCountsInTarget[e.ObjectID]++
-		impEntries = append(impEntries, domain.ImpactEntry{
-			FileID:   e.FileID,
-			ObjectID: e.ObjectID,
-			Version:  e.Version,
-			Path:     e.Path.String(),
-		})
-	}
-	refs, err := st.ListReferencesByFiles(owner, fileIDs)
-	if err != nil {
-		return domain.DeleteImpact{}, "", err
-	}
-	sessions := make(map[string]bool)
-	impRefs := make([]domain.ImpactRef, 0, len(refs))
-	for _, r := range refs {
-		if r.RefScope != "" {
-			sessions[r.RefScope] = true
-		}
-		impRefs = append(impRefs, domain.ImpactRef{FileID: r.FileID, RefID: r.RefID})
-	}
-	totalRefs := len(refs)
-	sessionCount := len(sessions)
-	// Never treat an actively running incomplete legacy backfill as 0 refs.
-	if totalRefs == 0 {
-		cursor, completed, berr := st.BackfillState(domain.BackfillNameConvRefs)
-		if berr != nil {
-			return domain.DeleteImpact{}, "", berr
-		}
-		if !completed && cursor != "" {
-			totalRefs = 1
-			sessionCount = 1
-			impRefs = append(impRefs, domain.ImpactRef{RefID: "backfill_incomplete:" + cursor})
-		}
-	}
-	allObjCounts, err := st.CountEntriesByObjects(owner, objIDs)
-	if err != nil {
-		return domain.DeleteImpact{}, "", err
-	}
-	siblings := 0
-	for objID, total := range allObjCounts {
-		if extra := total - objCountsInTarget[objID]; extra > 0 {
-			siblings += extra
-		}
-	}
-	rawToken := domain.ComputeImpactToken(canonical, impEntries, impRefs)
-	token := rawToken
-	if gateEpoch != nil {
-		token = domain.WrapImpactTokenEpoch(*gateEpoch, rawToken)
-	}
-	return domain.DeleteImpact{
-		AffectedFiles: len(entries),
-		SessionCount:  sessionCount,
-		TotalRefs:     totalRefs,
-		SiblingCopies: siblings,
-		ImpactToken:   token,
-	}, rawToken, nil
 }
 
 // ListEntryReferences returns active conversation references for the space
@@ -1070,6 +688,33 @@ func (s *Space) ListEntryReferences(ctx context.Context, owner kernel.OwnerID, p
 		tx.OnCommit(func() {
 			out = refs
 		})
+		return nil
+	})
+	return out, err
+}
+
+// ListEntryReferencesByFileID resolves id directly and returns active
+// conversation references for that entry in a single read snapshot.
+func (s *Space) ListEntryReferencesByFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID) ([]domain.FileReference, error) {
+	if !domain.IsFileID(string(id)) {
+		return nil, domain.ErrNotFound
+	}
+	a := userOf(owner)
+	var out []domain.FileReference
+	err := s.tx.read(ctx, func(st Store) error {
+		out = nil
+		e, err := st.EntryByFileID(owner, id)
+		if err != nil {
+			return err
+		}
+		if err := e.Readable(a, s.cfg.grants); err != nil {
+			return err
+		}
+		refs, err := st.ListReferencesByFiles(owner, []domain.FileID{e.FileID()})
+		if err != nil {
+			return err
+		}
+		out = refs
 		return nil
 	})
 	return out, err

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap } from '@/shared/icons'
 import { FileInspectorSheet, useInspectorPreviewStore } from '@/features/file-preview'
+import FilePreviewDiscardDialog from './FilePreviewDiscardDialog.vue'
 import FilePreviewEditActions from './FilePreviewEditActions.vue'
 import FilePreviewBody from './FilePreviewBody.vue'
 
@@ -36,6 +37,7 @@ const {
   isEditing,
   isSaving,
   markdownEditTab,
+  discardConfirmOpen,
 } = storeToRefs(filePreview)
 
 const handleSaveEdit = async () => {
@@ -107,7 +109,7 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
     :is-overlay="isOverlay"
     :mobile="mobile"
     :scrollable="false"
-    @close="emit('close')"
+    @close="filePreview.guardUnsaved(() => emit('close'))"
     @closed="emit('closed')"
     @copy-path="(p: string) => copyText(p)"
     @grow="emit('grow')"
@@ -167,4 +169,10 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
       <slot name="below-body" />
     </div>
   </FileInspectorSheet>
+
+  <FilePreviewDiscardDialog
+    :open="discardConfirmOpen"
+    @cancel="filePreview.cancelDiscard()"
+    @confirm="filePreview.confirmDiscard()"
+  />
 </template>

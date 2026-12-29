@@ -60,3 +60,57 @@ func TestContentQuotedLinesUpWithFiles(t *testing.T) {
 		t.Fatalf("content with a quote stored as %s", b)
 	}
 }
+
+func TestContentPartOrderValidationAndJSON(t *testing.T) {
+	t.Parallel()
+	mixed := Content{
+		Text:  "review",
+		Files: []string{"image/png;u/o1/img1.png", "image/jpeg;u/o1/img2.jpg"},
+		Attachments: []Attachment{
+			{Key: "u/o1/file1.pdf", FileID: "f1", Name: "file1.pdf", Mime: "application/pdf", Size: 100},
+			{Key: "u/o1/file2.md", FileID: "f2", Name: "file2.md", Mime: "text/markdown", Size: 50},
+		},
+		PartOrder: []PartKind{PartFile, PartImage, PartFile, PartImage},
+	}
+	if !mixed.HasValidPartOrder() {
+		t.Fatal("mixed content PartOrder rejected")
+	}
+	raw, err := json.Marshal(mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"part_order":["file","image","file","image"]`) {
+		t.Fatalf("mixed content JSON = %s, want part_order", raw)
+	}
+
+	single := Content{Text: "only images", Files: []string{"image/png;u/o1/img1.png"}}
+	if single.HasValidPartOrder() {
+		t.Fatal("nil PartOrder unexpectedly valid")
+	}
+	rawSingle, err := json.Marshal(single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSingle), "part_order") {
+		t.Fatalf("single-kind content JSON should omit part_order: %s", rawSingle)
+	}
+
+	invalidCases := []struct {
+		name  string
+		order []PartKind
+	}{
+		{"empty", nil},
+		{"short", []PartKind{PartFile, PartImage}},
+		{"wrong counts", []PartKind{PartImage, PartImage, PartImage, PartFile}},
+		{"unknown kind", []PartKind{PartFile, PartImage, PartFile, "audio"}},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := mixed
+			c.PartOrder = tc.order
+			if c.HasValidPartOrder() {
+				t.Fatalf("HasValidPartOrder(%v) = true, want false", tc.order)
+			}
+		})
+	}
+}

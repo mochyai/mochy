@@ -61,21 +61,47 @@ const normalizeOrigin = (origin: NativeMessageOrigin | undefined) => {
 
 export const extractUserAttachments = (msg: SessionMessage): ImageAttachment[] => {
   const parts = msg.user_input_multi_content || []
-  return parts
-    .filter(
-      (part) =>
-        part.type === 'image_url' &&
-        (part.image?.url || part.image?.base64data || part.image?.extra?.s3_key)
-    )
-    .map((part) => ({
-      mimeType: part.image?.mime_type || 'image/png',
-      data: part.image?.base64data || '',
-      url: part.image?.url,
-      // The signed URL is only a preview; edits must resend the durable storage key.
-      s3Key: part.image?.extra?.s3_key,
-      ...(part.image?.extra?.ref ? { ref: part.image.extra.ref } : {}),
-      ...quoteOf(part.image?.extra?.quoted_ref),
-    }))
+  const attachments: ImageAttachment[] = []
+  for (const part of parts) {
+    if (
+      part.type === 'image_url' &&
+      (part.image?.url ||
+        part.image?.base64data ||
+        part.image?.extra?.s3_key ||
+        part.image?.extra?.file_id)
+    ) {
+      attachments.push({
+        mimeType: part.image?.mime_type || 'image/png',
+        data: part.image?.base64data || '',
+        url: part.image?.url,
+        // The signed URL is only a preview; edits must resend the durable storage key.
+        s3Key: part.image?.extra?.s3_key,
+        ...(part.image?.extra?.file_id ? { fileId: part.image.extra.file_id } : {}),
+        ...(typeof part.image?.extra?.size === 'number' && Number.isFinite(part.image.extra.size)
+          ? { size: part.image.extra.size }
+          : {}),
+        ...(part.image?.extra?.ref ? { ref: part.image.extra.ref } : {}),
+        ...quoteOf(part.image?.extra?.quoted_ref),
+      })
+    } else if (
+      part.type === 'file_url' &&
+      (part.file?.url || part.file?.extra?.s3_key || part.file?.extra?.file_id)
+    ) {
+      attachments.push({
+        kind: 'file',
+        mimeType: part.file?.mime_type || 'application/octet-stream',
+        data: '',
+        ...(part.file?.name ? { name: part.file.name } : {}),
+        ...(typeof part.file?.size === 'number' && Number.isFinite(part.file.size)
+          ? { size: part.file.size }
+          : {}),
+        ...(part.file?.url ? { url: part.file.url } : {}),
+        ...(part.file?.extra?.s3_key ? { s3Key: part.file.extra.s3_key } : {}),
+        ...(part.file?.extra?.file_id ? { fileId: part.file.extra.file_id } : {}),
+      })
+    }
+  }
+  return attachments
 }
 
 export const buildSessionUserDisplayContent = (msg: SessionMessage): string => {

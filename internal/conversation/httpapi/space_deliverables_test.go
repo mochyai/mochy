@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -333,6 +334,170 @@ func TestSpaceDeliverablesAndUseEntryAttachments(t *testing.T) {
 		delCard := decodeBody[testResolveResponse](t, recDel).Resolved["attachment:/u1/0"]
 		if !delCard.Deleted || delCard.FileID != string(reportEntry.FileID) {
 			t.Fatalf("resolved attachment:/u1/0 after delete = %+v, want deleted:true", delCard)
+		}
+	})
+}
+
+func TestSaveAttachmentConflictRenameAndFileIDReferences(t *testing.T) {
+	runMatrix(t, func(t *testing.T, db store.DB) {
+		ctx := t.Context()
+		f := newSpaceConvFixture(t, db)
+		f.openTree("o1", "t-save", "b-save")
+
+		// Seed a post-0005 ObjectKey draft attachment and a pre-0005 legacy attachment.
+		postMeta, err := f.upload.DoDraft(ctx, filesapp.UploadRequest{
+			Actor:     filesdomain.Actor{Owner: "o1"},
+			Kind:      filesapp.UploadFile,
+			Filename:  "report.pdf",
+			MediaType: "application/pdf",
+			Data:      []byte("%PDF-1.4\nnew-post-0005"),
+		}, "idem-save-rename")
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyMeta, err := f.space.Upload(ctx, filesapp.UploadRequest{
+			Actor:     filesdomain.Actor{Owner: "o1"},
+			Kind:      filesapp.UploadFile,
+			Filename:  "legacy.txt",
+			MediaType: "text/plain",
+			Data:      []byte("legacy-attachment-bytes"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		f.appendEntriesWithFiles("b-save",
+			wire.Node{ID: "u1", Role: wire.RoleUser, Parts: wire.Parts{
+				wire.File{Key: postMeta.Key, Name: "report.pdf", Mime: "application/pdf", Size: postMeta.Size},
+				wire.File{Key: legacyMeta.Key, Name: "legacy.txt", Mime: "text/plain", Size: legacyMeta.Size},
+			}},
+		)
+
+		// Existing file at Downloads/report.pdf must remain untouched when conflict=rename.
+		existingPath, err := filesdomain.ParsePath("Downloads/report.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		existingEv, err := f.space.Put(ctx, "o1", existingPath, []byte("original-downloads-report"), "application/pdf", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		saveJSON := func(payload map[string]string) *httptest.ResponseRecorder {
+			t.Helper()
+			b, _ := json.Marshal(payload)
+			return f.do("o1", http.MethodPost, "/cloud-space/save-attachment", string(b))
+		}
+
+		// 1. Invalid conflict value -> 400.
+		if rec := saveJSON(map[string]string{
+			"branch_id": "b-save",
+			"ref":       "attachment:/u1/0",
+			"dest_path": "Downloads/report.pdf",
+			"conflict":  "skip",
+		}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid conflict = %d %s, want 400", rec.Code, rec.Body)
+		}
+
+		// 2. Post-0005 attachment with conflict=rename picks Downloads/report (1).pdf, then (2).pdf.
+		for _, wantPath := range []string{"Downloads/report (1).pdf", "Downloads/report (2).pdf"} {
+			rec := saveJSON(map[string]string{
+				"branch_id": "b-save",
+				"ref":       "attachment:/u1/0",
+				"dest_path": "Downloads/report.pdf",
+				"conflict":  "rename",
+			})
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("save-attachment conflict=rename = %d %s", rec.Code, rec.Body)
+			}
+			got := decodeBody[struct {
+				FileID string `json:"file_id"`
+				Path   string `json:"path"`
+			}](t, rec)
+			if got.Path != wantPath || got.FileID == "" || got.FileID == string(existingEv.FileID) {
+				t.Fatalf("saved = %+v, want path=%q fresh file_id", got, wantPath)
+			}
+		}
+		// Original Downloads/report.pdf is completely untouched.
+		stillOrig, err := f.space.Stat(ctx, "o1", existingPath)
+		if err != nil || stillOrig.FileID != existingEv.FileID || stillOrig.Token != existingEv.Token {
+			t.Fatalf("existing file mutated: got %+v, want %+v", stillOrig, existingEv)
+		}
+
+		// 3. Pre-0005 legacy attachment key also supports conflict=rename.
+		legacyDest, err := filesdomain.ParsePath("Downloads/legacy.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.space.Put(ctx, "o1", legacyDest, []byte("keep-legacy"), "text/plain", nil); err != nil {
+			t.Fatal(err)
+		}
+		legRec := saveJSON(map[string]string{
+			"branch_id": "b-save",
+			"ref":       "attachment:/u1/1",
+			"dest_path": "Downloads/legacy.txt",
+			"conflict":  "rename",
+		})
+		if legRec.Code != http.StatusCreated {
+			t.Fatalf("legacy save-attachment conflict=rename = %d %s", legRec.Code, legRec.Body)
+		}
+		legSaved := decodeBody[struct {
+			Path string `json:"path"`
+		}](t, legRec)
+		if legSaved.Path != "Downloads/legacy (1).txt" {
+			t.Fatalf("legacy saved path = %q, want Downloads/legacy (1).txt", legSaved.Path)
+		}
+
+		// 4. GET /cloud-space/entries/{fileID}/references dispatches directly by FileID
+		//    and continues returning references after move + replacement at old path.
+		var boundFileID string
+		bfRec := f.do("o1", http.MethodGet, "/branches/b-save/files", "")
+		if bfRec.Code != http.StatusOK {
+			t.Fatalf("branch files = %d %s", bfRec.Code, bfRec.Body)
+		}
+		bf := decodeBody[struct {
+			Files []struct {
+				FileID string `json:"file_id"`
+				Path   string `json:"path"`
+			} `json:"files"`
+		}](t, bfRec)
+		var origUploadPath string
+		for _, item := range bf.Files {
+			if item.FileID != "" && item.Path != "" {
+				boundFileID = item.FileID
+				origUploadPath = item.Path
+				break
+			}
+		}
+		if boundFileID == "" {
+			t.Fatalf("no bound file_id in branch files: %+v", bf.Files)
+		}
+		movedUploadPath, err := filesdomain.ParsePath("Archive/moved-upload.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		origP, err := filesdomain.ParsePath(origUploadPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.space.MoveEntry(ctx, "o1", origP, movedUploadPath, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.space.Put(ctx, "o1", origP, []byte("unrelated"), "text/plain", nil); err != nil {
+			t.Fatal(err)
+		}
+		refsRec := f.do("o1", http.MethodGet, "/cloud-space/entries/"+boundFileID+"/references", "")
+		if refsRec.Code != http.StatusOK {
+			t.Fatalf("entry references by FileID = %d %s", refsRec.Code, refsRec.Body)
+		}
+		refsOut := decodeBody[struct {
+			References []struct {
+				BranchID string `json:"branch_id"`
+				NodeID   string `json:"node_id"`
+			} `json:"references"`
+		}](t, refsRec)
+		if len(refsOut.References) != 1 || refsOut.References[0].BranchID != "b-save" || refsOut.References[0].NodeID != "u1" {
+			t.Fatalf("FileID references = %+v, want 1 ref on b-save/u1", refsOut.References)
 		}
 	})
 }

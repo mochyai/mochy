@@ -113,12 +113,13 @@ type Store interface {
 	RevokedFileIDs(owner kernel.OwnerID, fileIDs []domain.FileID) (map[domain.FileID]bool, error)
 	ListReferencesByBranch(owner kernel.OwnerID, branch kernel.BranchID) ([]domain.FileReference, error)
 	CountActiveRefsByObject(owner kernel.OwnerID, objID domain.ObjectID) (int, error)
+	HasActiveRefForFileObject(owner kernel.OwnerID, fileID domain.FileID, objID domain.ObjectID) (bool, error)
 	HasRevokedRefForObject(owner kernel.OwnerID, objID domain.ObjectID) (bool, error)
 	// RevokedObjectIDs returns the subset of objIDs that have at least one
 	// revoked reference row for owner.
 	RevokedObjectIDs(owner kernel.OwnerID, objIDs []domain.ObjectID) (map[domain.ObjectID]bool, error)
 	CheckRefState(owner kernel.OwnerID, refID string, fileID domain.FileID) (found bool, revoked bool, err error)
-	RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.FileID, now time.Time) error
+	RevokeReferencesByFiles(owner kernel.OwnerID, fileIDs []domain.FileID, now time.Time) ([]domain.ObjectID, error)
 	DeleteNodeRefs(owner kernel.OwnerID, branch kernel.BranchID, node kernel.NodeID) ([]domain.ObjectID, error)
 	DeleteBranchRefs(owner kernel.OwnerID, branches []kernel.BranchID) ([]domain.ObjectID, error)
 

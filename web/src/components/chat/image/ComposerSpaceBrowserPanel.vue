@@ -50,8 +50,11 @@ const {
   selectableEntries,
   totalCount: serverTotalCount,
   isLoading,
+  isLoadingMore,
+  hasMore,
   errorMessage,
   enterFolder,
+  loadMore,
   reload,
 } = useComposerSpaceBrowser({
   open: () => props.open,
@@ -84,6 +87,7 @@ watch(
     committedListKey,
     () => folderEntries.value.length + selectableEntries.value.length,
     isLoading,
+    hasMore,
     errorMessage,
   ],
   () => {
@@ -227,6 +231,17 @@ const back = (): boolean => {
   return false
 }
 
+const LOAD_MORE_THRESHOLD_PX = 80
+
+const handleListScroll = (event: Event) => {
+  if (!hasMore.value || isLoadingMore.value) return
+  const el = event.currentTarget as HTMLElement | null
+  if (!el) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight <= LOAD_MORE_THRESHOLD_PX) {
+    void loadMore()
+  }
+}
+
 const handlePick = (entry: CloudFile) => {
   emit('pick', toSpacePickedAttachment(entry))
 }
@@ -294,7 +309,7 @@ defineExpose({
         </div>
       </div>
 
-      <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+      <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-3" @scroll="handleListScroll">
         <div
           v-if="isLoading"
           class="flex items-center justify-center gap-2 py-8 text-xs text-ink-3"
@@ -388,11 +403,23 @@ defineExpose({
           </div>
 
           <p
-            v-if="!imageEntries.length && !folderEntries.length && !fileEntries.length"
+            v-if="!imageEntries.length && !folderEntries.length && !fileEntries.length && !hasMore"
             class="py-8 text-center text-xs text-ink-3"
           >
             {{ isSearching ? '未找到匹配文件' : '当前目录为空' }}
           </p>
+
+          <button
+            v-if="hasMore"
+            type="button"
+            data-testid="mobile-sheet-space-load-more"
+            class="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-ink-2 transition-colors hover:bg-fill-1 disabled:opacity-60 cursor-pointer"
+            :disabled="isLoadingMore"
+            @click="loadMore"
+          >
+            <Loader2 v-if="isLoadingMore" :size="14" class="animate-spin" />
+            <span>{{ isLoadingMore ? '加载中…' : '加载更多' }}</span>
+          </button>
         </template>
       </div>
     </template>
@@ -515,6 +542,7 @@ defineExpose({
                 :aria-label="
                   committedIsSearching ? '搜索结果' : breadcrumbs.at(-1)?.name || 'space:/'
                 "
+                @scroll="handleListScroll"
               >
                 <div
                   v-if="isLoading"
@@ -622,11 +650,23 @@ defineExpose({
                   </button>
 
                   <p
-                    v-if="!folderEntries.length && !selectableEntries.length"
+                    v-if="!folderEntries.length && !selectableEntries.length && !hasMore"
                     class="py-8 text-center text-xs text-ink-3"
                   >
                     {{ committedIsSearching ? '未找到匹配文件' : '当前目录为空' }}
                   </p>
+
+                  <button
+                    v-if="hasMore"
+                    type="button"
+                    data-testid="composer-space-load-more"
+                    class="flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-ink-2 transition-colors hover:bg-fill-1 disabled:opacity-60 cursor-pointer"
+                    :disabled="isLoadingMore"
+                    @click="loadMore"
+                  >
+                    <Loader2 v-if="isLoadingMore" :size="14" class="animate-spin" />
+                    <span>{{ isLoadingMore ? '加载中…' : '加载更多' }}</span>
+                  </button>
                 </template>
               </div>
             </div>
