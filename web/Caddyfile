@@ -1,0 +1,88 @@
+{
+	admin off
+	auto_https off
+	servers :8080 {
+		trusted_proxies static private_ranges
+		client_ip_headers X-Forwarded-For X-Real-IP
+	}
+}
+
+:8080 {
+	header -Server
+
+	log {
+		output stdout
+	}
+
+	# API and health probes reverse proxy: single source of truth for the backend
+	# path boundary. Handled ahead of static/SPA routes so API paths ending in
+	# .html reach the backend untouched, with unbuffered streaming for SSE and
+	# WebSockets. Caddy preserves the incoming Host header (including port) by
+	# default.
+	@backend path /api /api/* /readyz /livez
+	handle @backend {
+		request_body {
+			max_size 128MiB
+		}
+		reverse_proxy {$MOCHY_BACKEND_UPSTREAM:mochy:52538} {
+			header_up X-Real-IP {client_ip}
+			flush_interval -1
+		}
+	}
+
+	# All non-API responses share a single security header block. Caddy merges
+	# header directives across nested handlers, so setting Cache-Control inside
+	# a static route never drops these headers.
+	handle {
+		header {
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "strict-origin-when-cross-origin"
+			X-Frame-Options "SAMEORIGIN"
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-gSMSFPxpoB696Cx+aYz6Ke8lPyVlGDvdJ17TNC2Ny6U=' 'sha256-iv15tFAm8SvH4jtQOFoidHsmSGcRIg6iWmw9MrRhFGU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src *; media-src 'self' data: blob: https:; worker-src 'self'; manifest-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+			Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		}
+
+		handle /health {
+			log_skip
+			header Content-Type "text/plain; charset=utf-8"
+			respond "healthy" 200
+		}
+
+		handle {
+			root * /srv
+			encode gzip
+
+			# Hashed assets: long immutable cache only when the file exists (never cache 404).
+			handle /assets/* {
+				log_skip
+				@asset_exists file
+				header @asset_exists Cache-Control "public, max-age=31536000, immutable"
+				file_server
+			}
+
+			# Service worker and its imported script: never cache so clients always
+			# discover new builds instead of staying pinned to an expired precache.
+			@service_workers path /sw.js /notification-sw.js
+			handle @service_workers {
+				header Cache-Control "no-store, no-cache, must-revalidate"
+				file_server
+			}
+
+			# Static files and SPA fallback: run try_files before matching HTML so
+			# rewritten SPA routes and "/" also receive no-store headers.
+			handle {
+				route {
+					try_files {path} {path}/ /index.html
+					@html path / *.html
+					header @html Cache-Control "no-store, no-cache, must-revalidate"
+					file_server
+				}
+			}
+		}
+	}
+
+	handle_errors {
+		header -Server
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+}

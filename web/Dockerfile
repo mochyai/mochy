@@ -37,36 +37,57 @@ ENV VITE_COMMIT_HASH=${VITE_COMMIT_HASH}
 RUN bun run build
 
 # ================================
-# Stage 2: Runtime (Nginx)
+# Stage 2: Caddy Builder
 # ================================
-FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+# Build Caddy from locked web/caddy/go.mod on patched Go stdlib so the runtime
+# binary is reproducible and carries zero fixable CRITICAL/HIGH CVEs under Trivy.
+FROM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS caddy-builder
 
-# 安装 curl 用于健康检查
-RUN apk upgrade --no-cache && apk add --no-cache curl
+WORKDIR /caddy-build
 
-# 复制自定义 Nginx 配置
-COPY nginx.conf /etc/nginx/nginx.conf
+COPY caddy/go.mod caddy/go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download && go mod verify
 
-# 配置非 root 运行目录权限（放在 COPY dist 之前以复用构建缓存，避免重复拷贝 dist 层）
-RUN chown -R nginx:nginx /usr/share/nginx/html \
-        /var/cache/nginx \
-        /var/log/nginx \
-        /etc/nginx/conf.d && \
-    touch /var/run/nginx.pid && \
-    chown nginx:nginx /var/run/nginx.pid
+COPY caddy/main.go ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /caddy-build/caddy .
 
-# 从构建阶段复制构建产物到 Nginx 目录
-COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
+# ================================
+# Stage 3: Runtime (Caddy)
+# ================================
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+
+# 升级系统安全补丁并安装证书、时区与 curl（供健康检查）
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates curl tzdata
+
+# 创建非 root 运行用户与可写目录（放在 COPY dist 之前以复用构建缓存）
+RUN addgroup -g 1000 caddy && \
+    adduser -D -u 1000 -G caddy caddy && \
+    mkdir -p /config /data /etc/caddy /srv && \
+    chown -R caddy:caddy /config /data /srv
+
+COPY --from=caddy-builder --chown=root:root /caddy-build/caddy /usr/bin/caddy
+
+# 复制并校验 Caddy 配置
+COPY Caddyfile /etc/caddy/Caddyfile
+RUN caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+# 从构建阶段复制构建产物到静态根目录
+COPY --from=builder --chown=caddy:caddy /app/dist /srv
 
 # 切换到非 root 用户
-USER nginx
+ENV XDG_CONFIG_HOME=/config \
+    XDG_DATA_HOME=/data
+USER caddy
 
 # 暴露端口
 EXPOSE 8080
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:8080/health || exit 1
+  CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 
-# 启动 Nginx
-CMD ["nginx", "-g", "daemon off;"]
+# 启动 Caddy
+CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

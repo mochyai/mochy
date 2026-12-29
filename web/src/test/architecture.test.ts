@@ -177,7 +177,7 @@ describe('backdrop-filter pairs', () => {
 })
 
 describe('content security policy and self-hosted assets', () => {
-  it('authorizes every inline script in web/index.html by exact SHA-256 hash in web/nginx.conf', () => {
+  it('authorizes every inline script in web/index.html by exact SHA-256 hash in web/Caddyfile', () => {
     const html = readFileSync(resolve(webRoot, 'index.html'), 'utf8')
     const expectedHashes: string[] = []
     for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
@@ -189,24 +189,31 @@ describe('content security policy and self-hosted assets', () => {
     }
     expect(expectedHashes.length).toBeGreaterThan(0)
 
-    const nginx = readFileSync(resolve(webRoot, 'nginx.conf'), 'utf8')
-    const cspMapMatch = nginx.match(/map\s+\$uri\s+\$mochy_csp\s*\{\s*default\s+"([^"]+)"\s*;\s*\}/)
-    expect(cspMapMatch).not.toBeNull()
-    const csp = cspMapMatch?.[1] ?? ''
+    const caddyfile = readFileSync(resolve(webRoot, 'Caddyfile'), 'utf8')
+    expect(caddyfile).toMatch(/@backend\s+path\s+\/api\s+\/api\/\*\s+\/readyz\s+\/livez/)
+    expect(caddyfile).toMatch(/handle\s+@backend\s*\{/)
+
+    const headerBlockMatch = caddyfile.match(/\bheader\s*\{([\s\S]*?)\}/)
+    expect(headerBlockMatch).not.toBeNull()
+    const headerBlock = headerBlockMatch?.[1] ?? ''
+
+    const cspMatches = [...caddyfile.matchAll(/Content-Security-Policy\s+"([^"]+)"/g)]
+    expect(cspMatches.length).toBe(1)
+    const csp = cspMatches[0]?.[1] ?? ''
+    expect(headerBlock).toContain(`Content-Security-Policy "${csp}"`)
+    expect(headerBlock).toContain('X-Content-Type-Options "nosniff"')
+    expect(headerBlock).toContain('Referrer-Policy "strict-origin-when-cross-origin"')
+    expect(headerBlock).toContain('X-Frame-Options "SAMEORIGIN"')
+    expect(headerBlock).toContain(
+      'Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"'
+    )
+
     expect(csp).toContain("default-src 'self'")
     expect(csp).toContain('connect-src *')
     expect(csp).not.toContain("'unsafe-eval'")
     expect(csp).not.toContain('unpkg.com')
     for (const hash of expectedHashes) {
       expect(csp).toContain(hash)
-    }
-
-    const cspHeaders = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+([^;]+);/g)].map(
-      (m) => m[1]?.trim() ?? ''
-    )
-    expect(cspHeaders.length).toBeGreaterThanOrEqual(6)
-    for (const header of cspHeaders) {
-      expect(header).toBe('$mochy_csp always')
     }
   })
 
