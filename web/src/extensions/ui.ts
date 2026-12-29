@@ -42,6 +42,8 @@ export interface DeploymentUI {
   settingsSection?: DeploymentSettingsSection
   standalonePage?: DeploymentStandalonePage
   channelLinks?: Component<{ channelId: string }>
+  /** Optional display formatter for a deployment channel's balance figure. */
+  formatChannelBalance?: (channel: { id: string; balance: number; currency?: string }) => string
 }
 
 export const DEPLOYMENT_PAGE_ROUTE_NAME = 'deployment-page'

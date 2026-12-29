@@ -16,11 +16,7 @@
     </nav>
 
     <section v-if="official.balance !== null" class="ms-group">
-      <BalanceCard
-        title="渠道余额"
-        :value="money(official.balance, official.currency || 'CNY')"
-        :low="exhausted"
-      >
+      <BalanceCard title="渠道余额" :value="formatOfficialBalance(official)" :low="exhausted">
         <template v-if="ui?.balanceActions" #action>
           <component :is="ui.balanceActions" :channel-id="official.id" />
         </template>
@@ -266,6 +262,7 @@ import {
   useModelCatalogStore,
   useOfficialChannelStore,
   useProviderStore,
+  type OfficialChannel,
 } from '@/features/provider'
 import { useMachineStore } from '@/features/machines'
 import { settingsLocation } from '@/shared/composables/useDestinationNav'
@@ -316,6 +313,15 @@ const modelName = catalog.modelName
 // --- The official channel: read-only ---
 const official = computed(() => officialStore.channels.find((c) => c.id === props.id))
 const exhausted = computed(() => !!official.value && officialChannelExhausted(official.value))
+const formatOfficialBalance = (ch: OfficialChannel) => {
+  if (ch.balance === null) return ''
+  const custom = ui.value?.formatChannelBalance?.({
+    id: ch.id,
+    balance: ch.balance,
+    currency: ch.currency,
+  })
+  return custom || money(ch.balance, ch.currency || 'CNY')
+}
 const addOwn = () => router.push(settingsLocation('channels', 'new'))
 const openModel = (id: string) => router.push(settingsLocation('models', id))
 
