@@ -25,6 +25,11 @@ import type { CloudFile, DeleteImpact, FileReference } from '../types'
 export const cloudEntryKey = (file: Pick<CloudFile, 'id' | 'file_id' | 'is_dir'>): string =>
   !file.is_dir && file.file_id ? file.file_id : file.id
 
+export interface SpaceDeleteWithImpactOptions extends DeleteWithImpactOptions {
+  path?: string
+  fileId?: string
+}
+
 export type DeleteWithImpactResult =
   | { ok: true }
   | { ok: false; impact: DeleteImpact; drifted: boolean }
@@ -143,15 +148,21 @@ export function useCloudSpace() {
     await reload()
   }
 
-  const resolveDeletedEvent = (id: string, isDir: boolean): CloudEntryDeletedEvent => {
+  const resolveDeletedEvent = (
+    id: string,
+    isDir: boolean,
+    hint?: { path?: string; fileId?: string }
+  ): CloudEntryDeletedEvent => {
     const match = store.files.find(
       (f) => f.is_dir === isDir && (f.id === id || (!isDir && f.file_id === id))
     )
+    const path = hint?.path || match?.path
+    const fileId = hint?.fileId || match?.file_id
     return {
       id,
       isDir,
-      ...(match?.path ? { path: match.path } : {}),
-      ...(match?.file_id ? { fileId: match.file_id } : {}),
+      ...(path ? { path } : {}),
+      ...(fileId ? { fileId } : {}),
     }
   }
 
@@ -193,11 +204,17 @@ export function useCloudSpace() {
   const deleteWithImpact = async (
     id: string,
     isDir: boolean,
-    options: DeleteWithImpactOptions = {}
+    options: SpaceDeleteWithImpactOptions = {}
   ): Promise<DeleteWithImpactResult> => {
-    const deleted = resolveDeletedEvent(id, isDir)
+    const deleted = resolveDeletedEvent(id, isDir, {
+      path: options.path,
+      fileId: options.fileId,
+    })
     try {
-      await deleteCloudWithImpact(id, isDir, options)
+      await deleteCloudWithImpact(id, isDir, {
+        force: options.force,
+        impactToken: options.impactToken,
+      })
       notifyCloudEntryDeleted(deleted)
       if (store.files.length === 1 && store.page > 1) {
         store.page--

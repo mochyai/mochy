@@ -274,6 +274,18 @@ describe('useCloudSpace', () => {
         path: 'Downloads/notes.md',
         fileId: 'f-2',
       })
+
+      // Deleting a folder from the sidebar tree outside the current page still emits its path hint.
+      store.setFiles([])
+      const offPageRes = await deleteWithImpact('dir-offpage', true, {
+        path: 'Downloads/OffPage',
+      })
+      expect(offPageRes).toEqual({ ok: true })
+      expect(events[3]).toEqual({
+        id: 'dir-offpage',
+        isDir: true,
+        path: 'Downloads/OffPage',
+      })
     } finally {
       unsubscribe()
     }

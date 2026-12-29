@@ -617,7 +617,7 @@ describe('file preview store', () => {
       start: 0,
       end: body.byteLength - 1,
       total: body.byteLength,
-      entryToken: 'tok-v1',
+      entryToken: 'obj_100:1',
       fileId: 'f_100',
     })
     const store = useFilePreviewStore()
@@ -637,7 +637,7 @@ describe('file preview store', () => {
       {
         id: 'entry-new',
         file_id: 'f_100',
-        entry_token: 'tok-moved',
+        entry_token: 'obj_100:2',
         version: 2,
         name: 'renamed.md',
         path: 'Archive/renamed.md',
@@ -650,10 +650,10 @@ describe('file preview store', () => {
       fileId: 'f_100',
       name: 'renamed.md',
       path: 'Archive/renamed.md',
-      entryToken: 'tok-moved',
+      entryToken: 'obj_100:2',
       version: 2,
     })
-    expect(store.entryToken).toBe('tok-moved')
+    expect(store.entryToken).toBe('obj_100:2')
     expect(store.entryFileId).toBe('f_100')
     expect(store.isEditing).toBe(true)
     expect(store.draftText).toBe('unsaved edits')
@@ -666,7 +666,7 @@ describe('file preview store', () => {
       start: 0,
       end: body.byteLength - 1,
       total: body.byteLength,
-      entryToken: 'tok-p1',
+      entryToken: 'obj_200:1',
       fileId: 'f_200',
     })
     await store.open({
@@ -683,7 +683,7 @@ describe('file preview store', () => {
       {
         id: 'b64_new',
         file_id: 'f_200',
-        entry_token: 'tok-p2',
+        entry_token: 'obj_200:3',
         version: 3,
         name: 'new.txt',
         path: 'Archive/new.txt',
@@ -695,7 +695,7 @@ describe('file preview store', () => {
       fileId: 'f_200',
       name: 'new.txt',
       path: 'Archive/new.txt',
-      entryToken: 'tok-p2',
+      entryToken: 'obj_200:3',
       version: 3,
     })
     expect(store.isEditing).toBe(true)
@@ -710,7 +710,7 @@ describe('file preview store', () => {
       start: 0,
       end: body.byteLength - 1,
       total: body.byteLength,
-      entryToken: 'tok-before',
+      entryToken: 'obj_folder:1',
       fileId: 'f_folder_1',
     })
     const store = useFilePreviewStore()
@@ -726,24 +726,32 @@ describe('file preview store', () => {
 
     vi.mocked(fetchCloudEntryMeta).mockResolvedValueOnce({
       fileId: 'f_folder_1',
-      entryToken: 'tok-after-folder-move',
+      entryToken: 'obj_folder:4',
       version: 4,
     })
 
     const syncPromise = store.syncMovedCloudFolder('Docs', 'Archive/Docs')
     expect(store.currentFile?.path).toBe('Archive/Docs/Sub/inside.txt')
-    expect(store.entryToken).toBe('')
+    expect(store.entryToken).toBe('obj_folder:1')
     expect(store.isEditing).toBe(true)
     expect(store.draftText).toBe('editing inside moved folder')
 
     await syncPromise
     expect(fetchCloudEntryMeta).toHaveBeenCalledWith('f_folder_1')
-    expect(store.entryToken).toBe('tok-after-folder-move')
+    expect(store.entryToken).toBe('obj_folder:4')
     expect(store.currentFile?.version).toBe(4)
     expect(store.isEditing).toBe(true)
 
     // Path-addressed preview uses resolver callback and ignores stale responses after file switch.
     store.cancelEdit()
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: body,
+      contentType: 'text/plain',
+      start: 0,
+      end: body.byteLength - 1,
+      total: body.byteLength,
+      entryToken: 'obj_inside:1',
+    })
     await store.open({
       ...textFile(body.byteLength),
       id: 'b64_inside',
@@ -753,7 +761,7 @@ describe('file preview store', () => {
     const resolvePath = vi.fn().mockResolvedValueOnce({
       id: 'b64_moved_inside',
       file_id: 'f_resolved_2',
-      entry_token: 'tok-resolved-2',
+      entry_token: 'obj_inside:5',
       version: 5,
       name: 'inside.txt',
       path: 'Projects/Docs/inside.txt',
@@ -763,7 +771,7 @@ describe('file preview store', () => {
     expect(store.currentFile).toMatchObject({
       id: 'b64_moved_inside',
       fileId: 'f_resolved_2',
-      entryToken: 'tok-resolved-2',
+      entryToken: 'obj_inside:5',
       version: 5,
     })
 
@@ -790,10 +798,124 @@ describe('file preview store', () => {
       name: 'other.txt',
       path: 'Other/other.txt',
     })
-    releaseStale({ entryToken: 'tok-stale', version: 99 })
+    releaseStale({ entryToken: 'obj_folder:99', version: 99 })
     await staleSync
     expect(store.currentFile?.id).toBe('f_other_2')
-    expect(store.entryToken).toBe('tok-before')
+    expect(store.entryToken).toBe('obj_folder:1')
+  })
+
+  it('prevents move sync from bypassing version conflict, hijacking recreated same-path files, or dropping in-flight initial loads', async () => {
+    const body = new TextEncoder().encode('original content')
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: body,
+      contentType: 'text/plain',
+      start: 0,
+      end: body.byteLength - 1,
+      total: body.byteLength,
+      entryToken: 'obj_orig:1',
+      fileId: 'f_orig',
+    })
+    const store = useFilePreviewStore()
+    await store.open({
+      ...textFile(body.byteLength),
+      id: 'f_orig',
+      fileId: 'f_orig',
+      name: 'doc.txt',
+      path: 'Docs/doc.txt',
+    })
+    store.startEdit()
+    store.draftText = 'user A edit'
+
+    // 1. Concurrent edit changed object ID (obj_orig -> obj_other) before move: keep obj_orig:1 so save hits 409.
+    store.syncMovedCloudEntry(
+      { id: 'entry-1', file_id: 'f_orig', path: 'Docs/doc.txt' },
+      {
+        id: 'entry-2',
+        file_id: 'f_orig',
+        entry_token: 'obj_other:3',
+        version: 3,
+        name: 'doc-renamed.txt',
+        path: 'Docs/doc-renamed.txt',
+      }
+    )
+    expect(store.currentFile?.path).toBe('Docs/doc-renamed.txt')
+    expect(store.entryToken).toBe('obj_orig:1')
+    expect(store.currentFile?.entryToken).toBe('obj_orig:1')
+
+    // 2. Different file_id at the same path must not match isSamePreviewTarget or syncMovedCloudEntry.
+    expect(
+      store.isSamePreviewTarget({
+        ...textFile(body.byteLength),
+        id: 'f_recreated',
+        fileId: 'f_recreated',
+        name: 'doc-renamed.txt',
+        path: 'Docs/doc-renamed.txt',
+      })
+    ).toBe(false)
+    store.syncMovedCloudEntry(
+      { id: 'entry-new', file_id: 'f_recreated', path: 'Docs/doc-renamed.txt' },
+      {
+        id: 'entry-new-2',
+        file_id: 'f_recreated',
+        entry_token: 'obj_recreated:2',
+        version: 2,
+        name: 'hijacked.txt',
+        path: 'Docs/hijacked.txt',
+      }
+    )
+    expect(store.currentFile?.path).toBe('Docs/doc-renamed.txt')
+    expect(store.entryFileId).toBe('f_orig')
+    expect(store.entryToken).toBe('obj_orig:1')
+
+    // 3. Moving a file while initial chunk fetch is in flight still populates text instead of leaving it blank.
+    store.close()
+    let resolveChunk!: (chunk: {
+      bytes: Uint8Array<ArrayBuffer>
+      contentType: string
+      start: number
+      end: number
+      total: number
+      entryToken: string
+      fileId: string
+    }) => void
+    vi.mocked(fetchPreviewRange).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveChunk = resolve
+        })
+    )
+    const openPromise = store.open({
+      ...textFile(body.byteLength),
+      id: 'f_inflight',
+      fileId: 'f_inflight',
+      name: 'loading.txt',
+      path: 'Docs/loading.txt',
+    })
+    store.syncMovedCloudEntry(
+      { id: 'entry-load', file_id: 'f_inflight', path: 'Docs/loading.txt' },
+      {
+        id: 'entry-load-2',
+        file_id: 'f_inflight',
+        entry_token: 'obj_inflight:2',
+        version: 2,
+        name: 'moved-loading.txt',
+        path: 'Archive/moved-loading.txt',
+      }
+    )
+    resolveChunk({
+      bytes: body,
+      contentType: 'text/plain',
+      start: 0,
+      end: body.byteLength - 1,
+      total: body.byteLength,
+      entryToken: 'obj_inflight:1',
+      fileId: 'f_inflight',
+    })
+    await openPromise
+    expect(store.text).toBe('original content')
+    expect(store.loadedBytes).toBe(body.byteLength)
+    expect(store.currentFile?.path).toBe('Archive/moved-loading.txt')
+    expect(store.entryToken).toBe('obj_inflight:2')
   })
 
   it('protects unsaved edits on re-click, file switch, and conflict via guardUnsaved and requestOpen', async () => {

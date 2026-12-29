@@ -678,4 +678,63 @@ describe('useComposerSpaceBrowser', () => {
     expect(browser.isLoadingMore.value).toBe(false)
     wrapper.unmount()
   })
+
+  it('blocks loadMore during background refresh of a cached multi-page directory so pages are never skipped', async () => {
+    const makePage = (start: number, count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        makeEntry({
+          id: `p-${start + i}`,
+          file_id: `pf-${start + i}`,
+          name: `item-${String(start + i).padStart(3, '0')}.txt`,
+          path: `Big/item-${String(start + i).padStart(3, '0')}.txt`,
+          content_type: 'text/plain',
+        })
+      )
+    const page1 = makePage(0, 100)
+    const page2 = makePage(100, 100)
+    const page3 = makePage(200, 100)
+
+    fetchCloudFilesMock
+      .mockResolvedValueOnce(makeListResponse([], { total: 0 }))
+      .mockResolvedValueOnce(makeListResponse(page1, { total: 300, offset: 0 }))
+      .mockResolvedValueOnce(makeListResponse(page2, { total: 300, offset: 100 }))
+
+    const { wrapper, open, browser } = mountBrowser({ open: true })
+    await flushPromises()
+    browser.enterFolder('Big')
+    await flushPromises()
+    await browser.loadMore()
+    expect(browser.fileEntries.value).toHaveLength(200)
+    expect(browser.hasMore.value).toBe(true)
+
+    // Re-open cached directory: hydrates 200 items while background page-0 refresh is in flight.
+    let resolveRefresh!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolveRefresh = resolve
+        })
+    )
+    open.value = false
+    await nextTick()
+    open.value = true
+    await nextTick()
+
+    const callsBeforeBlockedLoadMore = fetchCloudFilesMock.mock.calls.length
+    await browser.loadMore()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(callsBeforeBlockedLoadMore)
+
+    resolveRefresh(makeListResponse(page1, { total: 300, offset: 0 }))
+    await flushPromises()
+    expect(browser.fileEntries.value).toHaveLength(100)
+
+    fetchCloudFilesMock
+      .mockResolvedValueOnce(makeListResponse(page2, { total: 300, offset: 100 }))
+      .mockResolvedValueOnce(makeListResponse(page3, { total: 300, offset: 200 }))
+    await browser.loadMore()
+    await browser.loadMore()
+    expect(browser.fileEntries.value).toHaveLength(300)
+    expect(browser.hasMore.value).toBe(false)
+    wrapper.unmount()
+  })
 })

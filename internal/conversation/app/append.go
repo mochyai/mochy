@@ -187,17 +187,13 @@ func bindCommittedUploads(ctx context.Context, r Repos, v domain.WriteView, comm
 		parts := slices.Clone(n.Parts)
 		switch pt := parts[sl.partIdx].(type) {
 		case wire.Image:
-			if b.FileID != "" && pt.FileID == "" {
-				pt.FileID = string(b.FileID)
-			}
+			pt.FileID = string(b.FileID)
 			if b.Size > 0 && pt.Size == 0 {
 				pt.Size = b.Size
 			}
 			parts[sl.partIdx] = pt
 		case wire.File:
-			if b.FileID != "" && pt.FileID == "" {
-				pt.FileID = string(b.FileID)
-			}
+			pt.FileID = string(b.FileID)
 			if b.Size > 0 && pt.Size == 0 {
 				pt.Size = b.Size
 			}

@@ -17,7 +17,10 @@ import {
   isSameCloudPreviewTarget,
   matchesMovedCloudEntry,
   normalizeCloudPath,
+  pickFresherSameObjectToken,
+  resolveCloudFileId,
   resolveMovedFolderFilePath,
+  sameEntryContentObject,
   type CloudPathMetaResolver,
   type MovedCloudEntryMeta,
   type MovedCloudEntryResult,
@@ -216,10 +219,13 @@ function createFilePreview() {
     errorMessage.value = ''
     try {
       const chunk = await fetchPreviewRange(file, start, end, controller.signal)
-      if (version !== requestVersion || currentFile.value !== file) return
+      const active = currentFile.value
+      if (version !== requestVersion || !active) return
       if (
         start > 0 &&
-        ((entryToken.value && chunk.entryToken && chunk.entryToken !== entryToken.value) ||
+        ((entryToken.value &&
+          chunk.entryToken &&
+          !sameEntryContentObject(entryToken.value, chunk.entryToken)) ||
           (entryFileId.value && chunk.fileId && chunk.fileId !== entryFileId.value))
       ) {
         fail('file_changed_during_load', '文件在加载期间已更新，请重新加载后再查看或编辑。')
@@ -238,14 +244,18 @@ function createFilePreview() {
       encoding.value = decoded.encoding
       loadedBytes.value = nextLoaded
       totalBytes.value = chunk.total
-      file.size = chunk.total
+      active.size = chunk.total
       if (chunk.entryToken && (start === 0 || !entryToken.value)) {
-        entryToken.value = chunk.entryToken
-        file.entryToken = chunk.entryToken
+        const nextTok =
+          start === 0
+            ? pickFresherSameObjectToken(entryToken.value, chunk.entryToken)
+            : chunk.entryToken
+        entryToken.value = nextTok
+        active.entryToken = nextTok
       }
       if (chunk.fileId && (start === 0 || !entryFileId.value)) {
         entryFileId.value = chunk.fileId
-        file.fileId = chunk.fileId
+        active.fileId = chunk.fileId
       }
     } catch (error) {
       if (version !== requestVersion || controller?.signal.aborted) return
@@ -258,21 +268,22 @@ function createFilePreview() {
       ) {
         if (file.source === 'cloud-space') {
           try {
-            const meta = await fetchCloudEntryMeta(file.id)
-            if (version !== requestVersion || currentFile.value !== file) return
+            const meta = await fetchCloudEntryMeta(currentFile.value?.id || file.id)
+            const active = currentFile.value
+            if (version !== requestVersion || !active) return
             if (meta?.size === 0) {
-              file.size = 0
+              active.size = 0
               text.value = ''
               encoding.value = 'utf-8'
               loadedBytes.value = 0
               totalBytes.value = 0
               if (meta.entryToken) {
                 entryToken.value = meta.entryToken
-                file.entryToken = meta.entryToken
+                active.entryToken = meta.entryToken
               }
               if (meta.fileId) {
                 entryFileId.value = meta.fileId
-                file.fileId = meta.fileId
+                active.fileId = meta.fileId
               }
               return
             }
@@ -280,7 +291,8 @@ function createFilePreview() {
             // Fall through to read-only empty display or error below.
           }
         } else {
-          file.size = 0
+          const active = currentFile.value
+          if (active) active.size = 0
           text.value = ''
           encoding.value = 'utf-8'
           loadedBytes.value = 0
@@ -307,18 +319,19 @@ function createFilePreview() {
       isLoading.value = true
       try {
         const pdf = await loadPdfPreview(file, MAX_BINARY_PREVIEW_BYTES, controller.signal)
-        if (version !== requestVersion || currentFile.value !== file) return
+        const active = currentFile.value
+        if (version !== requestVersion || !active) return
         if (pdf.kind === 'blob') {
           blobUrl.value = URL.createObjectURL(pdf.blob)
           contentUrl.value = blobUrl.value
           loadedBytes.value = pdf.blob.size
           totalBytes.value = pdf.blob.size
-          if (!Number.isFinite(file.size) || file.size < 0) file.size = pdf.blob.size
+          if (!Number.isFinite(active.size) || active.size < 0) active.size = pdf.blob.size
         } else {
           contentUrl.value = pdf.url
           loadedBytes.value = Math.min(1, pdf.total)
           totalBytes.value = pdf.total
-          if (!Number.isFinite(file.size) || file.size < 0) file.size = pdf.total
+          if (!Number.isFinite(active.size) || active.size < 0) active.size = pdf.total
         }
       } catch (error) {
         if (version === requestVersion && !controller.signal.aborted) setError(error)
@@ -332,11 +345,12 @@ function createFilePreview() {
     isLoading.value = true
     try {
       const blob = await fetchPreviewBlob(file, false, controller.signal)
-      if (version !== requestVersion || currentFile.value !== file) return
+      const active = currentFile.value
+      if (version !== requestVersion || !active) return
       blobUrl.value = URL.createObjectURL(blob)
       loadedBytes.value = blob.size
       totalBytes.value = blob.size
-      if (!Number.isFinite(file.size) || file.size < 0) file.size = blob.size
+      if (!Number.isFinite(active.size) || active.size < 0) active.size = blob.size
     } catch (error) {
       if (version === requestVersion && !controller?.signal.aborted) setError(error)
     } finally {
@@ -364,19 +378,20 @@ function createFilePreview() {
           const version = requestVersion
           try {
             const meta = await fetchCloudEntryMeta(file.id)
-            if (version !== requestVersion || currentFile.value !== file) return
+            const active = currentFile.value
+            if (version !== requestVersion || !active) return
             if (meta?.size !== undefined && meta.size > 0) {
-              file.size = meta.size
+              active.size = meta.size
               await loadTextChunk()
               return
             }
             if (meta?.entryToken) {
               entryToken.value = meta.entryToken
-              file.entryToken = meta.entryToken
+              active.entryToken = meta.entryToken
             }
             if (meta?.fileId) {
               entryFileId.value = meta.fileId
-              file.fileId = meta.fileId
+              active.fileId = meta.fileId
             }
           } catch {
             // Leave read-only if metadata probe fails on an empty file.
@@ -419,30 +434,31 @@ function createFilePreview() {
       const saved = expectedFileId
         ? await saveCloudPreviewContent(file.id, submittedText, token, expectedFileId)
         : await saveCloudPreviewContent(file.id, submittedText, token)
-      if (version !== requestVersion || currentFile.value !== file) return false
+      const active = currentFile.value
+      if (version !== requestVersion || !active) return false
       const encoded = new TextEncoder().encode(submittedText)
       bytes.value = encoded
       text.value = submittedText
       encoding.value = 'utf-8'
       loadedBytes.value = encoded.byteLength
       totalBytes.value = saved.size ?? encoded.byteLength
-      file.size = saved.size ?? encoded.byteLength
+      active.size = saved.size ?? encoded.byteLength
       if (saved.entry_token) {
         entryToken.value = saved.entry_token
-        file.entryToken = saved.entry_token
+        active.entryToken = saved.entry_token
       }
       if (saved.file_id) {
         entryFileId.value = saved.file_id
-        file.fileId = saved.file_id
+        active.fileId = saved.file_id
       }
       if (saved.version !== undefined) {
-        file.version = saved.version
+        active.version = saved.version
       }
       isEditing.value = false
       markdownEditTab.value = 'edit'
       return true
     } catch (error) {
-      if (version !== requestVersion || currentFile.value !== file) return false
+      if (version !== requestVersion || !currentFile.value) return false
       if (isApiClientError(error) && (error.status === 409 || error.code === 'version_conflict')) {
         conflictDetected.value = true
         saveError.value = '该文件已被其他操作更新，请先复制你的修改再重新加载最新内容。'
@@ -459,13 +475,22 @@ function createFilePreview() {
   const syncMovedCloudEntry = (oldEntry: MovedCloudEntryTarget, moved: MovedCloudEntryResult) => {
     const current = currentFile.value
     if (!matchesMovedCloudEntry(current, oldEntry, entryFileId.value)) return
+    const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId.value)
+    if (curFid && moved.file_id && curFid !== moved.file_id) return
     invalidateCloudPreviewUrl(current.id)
     if (entryFileId.value && entryFileId.value !== current.id) {
       invalidateCloudPreviewUrl(entryFileId.value)
     }
-    currentFile.value = applyMovedCloudEntry(current, moved)
-    entryToken.value = moved.entry_token || entryToken.value
-    if (moved.file_id) {
+    const prevToken = entryToken.value || current.entryToken || ''
+    const nextToken =
+      moved.entry_token && (!prevToken || sameEntryContentObject(prevToken, moved.entry_token))
+        ? moved.entry_token
+        : undefined
+    currentFile.value = applyMovedCloudEntry(current, moved, nextToken)
+    if (nextToken) {
+      entryToken.value = nextToken
+    }
+    if (!curFid && moved.file_id) {
       entryFileId.value = moved.file_id
     }
   }
@@ -486,13 +511,13 @@ function createFilePreview() {
     }
 
     const version = requestVersion
+    const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId.value)
+    const prevToken = entryToken.value || current.entryToken || ''
     const updated: PreviewFile = {
       ...current,
       path: nextPath,
-      entryToken: undefined,
     }
     currentFile.value = updated
-    entryToken.value = ''
 
     const isStillCurrent = () =>
       version === requestVersion &&
@@ -503,17 +528,28 @@ function createFilePreview() {
       if (updated.id.startsWith('f_')) {
         const meta = await fetchCloudEntryMeta(updated.id)
         if (!isStillCurrent() || !meta || !currentFile.value) return
-        currentFile.value = applyCloudEntryMetaRefresh(currentFile.value, meta)
-        if (meta.entryToken) entryToken.value = meta.entryToken
-        if (meta.fileId) entryFileId.value = meta.fileId
+        if (curFid && meta.fileId && curFid !== meta.fileId) return
+        const nextToken =
+          meta.entryToken && (!prevToken || sameEntryContentObject(prevToken, meta.entryToken))
+            ? meta.entryToken
+            : undefined
+        currentFile.value = applyCloudEntryMetaRefresh(currentFile.value, meta, nextToken)
+        if (nextToken) entryToken.value = nextToken
+        if (!curFid && meta.fileId) entryFileId.value = meta.fileId
         return
       }
       if (!resolvePathMeta) return
       const resolved = await resolvePathMeta(nextPath)
       if (!isStillCurrent() || !resolved || !currentFile.value) return
-      currentFile.value = applyResolvedCloudMetaRefresh(currentFile.value, resolved)
-      if (resolved.entry_token) entryToken.value = resolved.entry_token
-      if (resolved.file_id) entryFileId.value = resolved.file_id
+      if (curFid && resolved.file_id && curFid !== resolved.file_id) return
+      const nextToken =
+        resolved.entry_token &&
+        (!prevToken || sameEntryContentObject(prevToken, resolved.entry_token))
+          ? resolved.entry_token
+          : undefined
+      currentFile.value = applyResolvedCloudMetaRefresh(currentFile.value, resolved, nextToken)
+      if (nextToken) entryToken.value = nextToken
+      if (!curFid && resolved.file_id) entryFileId.value = resolved.file_id
     } catch {
       // Keep the moved path and active edit state intact; user can reload or retry save later.
     }

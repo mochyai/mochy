@@ -167,9 +167,13 @@ export function useComposerSpaceBrowser(options: {
 
   const selectableEntries = computed(() => visibleEntries.value.filter((entry) => !entry.is_dir))
 
+  let isRefreshing = false
+  let pageEpoch = 0
+
   const runLoad = async (targetPath: string, targetQuery: string, forceSpinner: boolean) => {
     const seq = ++requestSeq
     const epoch = cacheEpoch
+    isRefreshing = true
     isLoadingMore.value = false
     errorMessage.value = ''
     // Only show a loading placeholder when nothing is committed yet (or on explicit reload),
@@ -197,6 +201,7 @@ export function useComposerSpaceBrowser(options: {
           total: nextTotal,
         })
       }
+      pageEpoch += 1
       const changed =
         committedPath.value !== targetPath ||
         committedQuery.value !== targetQuery ||
@@ -212,23 +217,26 @@ export function useComposerSpaceBrowser(options: {
       totalCount.value = nextTotal
       errorMessage.value = ''
       isLoading.value = false
+      isRefreshing = false
     } catch (error) {
       if (seq !== requestSeq || epoch !== cacheEpoch) return
       committedPath.value = targetPath
       committedQuery.value = targetQuery
       isLoading.value = false
       isLoadingMore.value = false
+      isRefreshing = false
       errorMessage.value = normalizeApiError(error, '加载文件空间失败').message
     }
   }
 
   const loadMore = async () => {
-    if (!hasMore.value || isLoadingMore.value) return
+    if (!hasMore.value || isLoading.value || isLoadingMore.value || isRefreshing) return
     const targetPath = committedPath.value
     const targetQuery = committedQuery.value
     const offset = rawLoadedCount.value
     const seq = requestSeq
     const epoch = cacheEpoch
+    const loadEpoch = pageEpoch
     isLoadingMore.value = true
     try {
       const res = await fetchCloudFiles(
@@ -240,6 +248,8 @@ export function useComposerSpaceBrowser(options: {
       if (
         seq !== requestSeq ||
         epoch !== cacheEpoch ||
+        loadEpoch !== pageEpoch ||
+        rawLoadedCount.value !== offset ||
         committedPath.value !== targetPath ||
         committedQuery.value !== targetQuery
       ) {
@@ -295,6 +305,7 @@ export function useComposerSpaceBrowser(options: {
   const loadDirectory = (targetPath: string, targetQuery: string, forceSpinner = false) => {
     const cached = !targetQuery && !forceSpinner ? dirCache.get(targetPath) : undefined
     if (cached) {
+      pageEpoch += 1
       entries.value = cached.entries
       committedPath.value = targetPath
       committedQuery.value = ''
@@ -323,6 +334,7 @@ export function useComposerSpaceBrowser(options: {
       clearTimeout(searchTimer)
       if (!isOpen) {
         requestSeq += 1
+        isRefreshing = false
         isLoadingMore.value = false
         return
       }
@@ -351,6 +363,7 @@ export function useComposerSpaceBrowser(options: {
   onBeforeUnmount(() => {
     clearTimeout(searchTimer)
     requestSeq += 1
+    isRefreshing = false
     isLoadingMore.value = false
   })
 

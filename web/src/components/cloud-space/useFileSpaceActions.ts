@@ -147,6 +147,8 @@ export function useFileSpaceActions(options: {
       const result = await deleteWithImpact(cloudEntryKey(target), target.is_dir, {
         force: Boolean(impact && impact.total_refs > 0),
         impactToken: impact?.impact_token,
+        ...(target.path ? { path: target.path } : {}),
+        ...(!target.is_dir && target.file_id ? { fileId: target.file_id } : {}),
       })
       if (!result.ok) {
         deleteImpact.value = result.impact

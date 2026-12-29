@@ -22,6 +22,7 @@ import {
   normalizePreviewKind,
   probeEnvFileSize,
   useFilePreviewStore,
+  type PreviewFile,
 } from '@/features/file-preview'
 import { bumpFileSpaceTree } from '@/components/cloud-space/fileSpaceState'
 import { injectMenuTargetRegistry, type MenuTargetHandler } from '../messageMenu/menuTargetActions'
@@ -310,6 +311,19 @@ export function useFileDeliverableActions(options: {
   const canOpen = (item: ImageAttachment, key: string): boolean =>
     canPreview(item, key) || canDownload(item, key)
 
+  function requestPreview(file: PreviewFile) {
+    if (
+      filePreview.currentFile &&
+      filePreview.isSamePreviewTarget(file) &&
+      !filePreview.errorCode
+    ) {
+      return
+    }
+    filePreview.guardUnsaved(() => {
+      void filePreview.open(file)
+    })
+  }
+
   function preview(item: ImageAttachment, key: string) {
     if (!canPreview(item, key)) return
     errorByKey.delete(key)
@@ -325,7 +339,7 @@ export function useFileDeliverableActions(options: {
         quoteHost?.notify?.(live.reason, 'error')
         return
       }
-      void filePreview.open({
+      requestPreview({
         source: 'container',
         id: `${live.envId}:${live.absPath}`,
         containerId: live.envId,
@@ -340,7 +354,7 @@ export function useFileDeliverableActions(options: {
     }
 
     if (source === 'attachment' && item.ref && branchId.value) {
-      void filePreview.open({
+      requestPreview({
         source: 'attachment',
         id: item.ref,
         branchId: branchId.value,
@@ -357,7 +371,7 @@ export function useFileDeliverableActions(options: {
 
     const readId = spaceReadIdOf(item)
     if (readId && capabilities.cloudSpace) {
-      void filePreview.open({
+      requestPreview({
         source: 'cloud-space',
         id: readId,
         name,
@@ -512,7 +526,11 @@ export function useFileDeliverableActions(options: {
         busyAction.set(key, 'save')
         try {
           const outcome = await existing.promise
-          if (!outcome.ok && !outcome.aborted) {
+          if (outcome.ok) {
+            if (outcome.fileId) savedFileIds.set(key, outcome.fileId)
+            if (outcome.path) savedPaths.set(key, outcome.path)
+            savedKeys.add(key)
+          } else if (!outcome.aborted) {
             errorByKey.set(key, outcome.message)
           }
         } finally {

@@ -173,7 +173,7 @@ describe('useFileSpaceActions', () => {
       file_id: 'f_file_1',
       name: 'renamed.md',
       path: 'Documents/renamed.md',
-      entry_token: 'tok-moved-2',
+      entry_token: 'obj_1:2',
       version: 2,
     })
     spaceApi.moveEntry.mockResolvedValueOnce(movedFile)
@@ -185,10 +185,10 @@ describe('useFileSpaceActions', () => {
       fileId: 'f_file_1',
       name: 'renamed.md',
       path: 'Documents/renamed.md',
-      entryToken: 'tok-moved-2',
+      entryToken: 'obj_1:2',
       version: 2,
     })
-    expect(inspectorPreview.entryToken).toBe('tok-moved-2')
+    expect(inspectorPreview.entryToken).toBe('obj_1:2')
     expect(inspectorPreview.isEditing).toBe(true)
     expect(inspectorPreview.draftText).toBe('live edit')
     expect(chatPreview.currentFile).toMatchObject({
@@ -196,7 +196,7 @@ describe('useFileSpaceActions', () => {
       fileId: 'f_file_1',
       name: 'renamed.md',
       path: 'Documents/renamed.md',
-      entryToken: 'tok-moved-2',
+      entryToken: 'obj_1:2',
       version: 2,
     })
     expect(actions.moveTarget.value).toBeNull()
@@ -214,12 +214,16 @@ describe('useFileSpaceActions', () => {
     expect(inspectorPreview.currentFile.name).toBe('remote.txt')
 
     // Moving a folder invokes moveFolder and syncs open previews in both stores
+    inspectorPreview.entryToken = 'obj_nested:2'
+    inspectorPreview.entryFileId = 'f_nested_1'
     inspectorPreview.currentFile = makePreviewFile({
       id: 'f_nested_1',
       fileId: 'f_nested_1',
       name: 'nested.md',
       path: 'Documents/Drafts/nested.md',
     })
+    chatPreview.entryToken = 'obj_nested:2'
+    chatPreview.entryFileId = ''
     chatPreview.currentFile = makePreviewFile({
       id: 'b64_nested',
       fileId: undefined,
@@ -232,7 +236,7 @@ describe('useFileSpaceActions', () => {
         expires_in: 300,
         mode: 'proxy',
         file_id: 'f_nested_1',
-        entry_token: 'tok-folder-refreshed',
+        entry_token: 'obj_nested:3',
         version: 3,
       },
     } as never)
@@ -242,7 +246,7 @@ describe('useFileSpaceActions', () => {
         file_id: 'f_nested_1',
         name: 'nested.md',
         path: 'Projects/Drafts/nested.md',
-        entry_token: 'tok-folder-resolved',
+        entry_token: 'obj_nested:3',
         version: 3,
       }),
     })
@@ -256,9 +260,9 @@ describe('useFileSpaceActions', () => {
 
     await vi.waitFor(() => {
       expect(inspectorPreview.currentFile?.path).toBe('Projects/Drafts/nested.md')
-      expect(inspectorPreview.entryToken).toBe('tok-folder-refreshed')
+      expect(inspectorPreview.entryToken).toBe('obj_nested:3')
       expect(chatPreview.currentFile?.id).toBe('b64_nested_new')
-      expect(chatPreview.entryToken).toBe('tok-folder-resolved')
+      expect(chatPreview.entryToken).toBe('obj_nested:3')
     })
     getSpy.mockRestore()
 
@@ -355,6 +359,8 @@ describe('useFileSpaceActions', () => {
     expect(spaceApi.deleteWithImpact).toHaveBeenCalledWith('file-1', false, {
       force: false,
       impactToken: 'tok-old',
+      path: 'Documents/notes.md',
+      fileId: 'file-1',
     })
     expect(actions.deleteImpact.value).toEqual(conflictImpact)
     expect(actions.impactDrifted.value).toBe(true)
@@ -378,6 +384,8 @@ describe('useFileSpaceActions', () => {
     expect(spaceApi.deleteWithImpact).toHaveBeenCalledWith('file-1', false, {
       force: true,
       impactToken: 'tok-refs',
+      path: 'Documents/notes.md',
+      fileId: 'file-1',
     })
     expect(fileSpaceTreeRevision.value).toBe(1)
     expect(closeInspector).toHaveBeenCalledTimes(1)
@@ -392,6 +400,7 @@ describe('useFileSpaceActions', () => {
     expect(spaceApi.deleteWithImpact).toHaveBeenCalledWith('dir-1', true, {
       force: false,
       impactToken: undefined,
+      path: 'Documents/Drafts',
     })
     expect(closeInspector).toHaveBeenCalledTimes(1)
     expect(fileSpaceTreeRevision.value).toBe(2)

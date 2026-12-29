@@ -1,7 +1,12 @@
+import { defineComponent, h, ref } from 'vue'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { chatApiClient } from '@/shared/api/base'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { fetchBranchFiles } from '@/features/chat/api/branchFilesApi'
-import { sessionFileRows } from './sessionFiles'
+import { useFilePreviewStore } from '@/features/file-preview'
+import { sessionFileRows, useSessionFiles } from './sessionFiles'
 
 describe('sessionFiles', () => {
   beforeEach(() => vi.restoreAllMocks())
@@ -64,5 +69,51 @@ describe('sessionFiles', () => {
       ['summary.md', '交付 · 文件空间 · 512 B', false, true],
       ['gone.png', '引用 · 已删除', true, false],
     ])
+  })
+
+  it('routes openFile through filePreview.requestOpen to guard unsaved edits', () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useCapabilitiesStore().cloudSpace = true
+    const previewStore = useFilePreviewStore()
+    const requestOpen = vi.spyOn(previewStore, 'requestOpen').mockImplementation(() => {})
+
+    let api!: ReturnType<typeof useSessionFiles>
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          api = useSessionFiles({
+            conversationId: ref('branch-1'),
+            conversation: ref(undefined),
+            open: ref(false),
+            messagesCount: ref(0),
+          })
+          return () => h('div')
+        },
+      }),
+      { global: { plugins: [pinia] } }
+    )
+
+    const [row] = sessionFileRows([
+      {
+        id: 'd1',
+        file_id: 'f_d1',
+        name: 'summary.md',
+        path: 'Documents/summary.md',
+        mime: 'text/markdown',
+        size: 512,
+        source: 'delivered',
+      },
+    ])
+    api.openFile(row!)
+    expect(requestOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'cloud-space',
+        id: 'f_d1',
+        name: 'summary.md',
+        path: 'Documents/summary.md',
+      })
+    )
+    wrapper.unmount()
   })
 })

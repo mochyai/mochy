@@ -30,7 +30,7 @@ const formattedSize = computed(() => {
 function openSavedOutput() {
   const { path, environment_id: environmentId, saved_bytes: size } = props.output
   if (!path || !environmentId) return
-  void useFilePreviewStore().open({
+  useFilePreviewStore().requestOpen({
     source: 'container',
     id: `${environmentId}:${path}`,
     containerId: environmentId,

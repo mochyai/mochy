@@ -1261,4 +1261,109 @@ describe('useFileDeliverableActions', () => {
 
     wrapper.unmount()
   })
+
+  it('propagates in-flight env save results to concurrent message callers and guards unsaved preview edits', async () => {
+    const { actions, containerStore, machineStore, openSpy, wrapper } = setupActions()
+    const previewStore = useFilePreviewStore()
+    useCapabilitiesStore().cloudSpace = true
+    containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })]
+    machineStore.branchEnvs['branch-1'] = {
+      envLocked: false,
+      focusKind: 'sandbox',
+      focusMachineId: '',
+      focusEnvironmentId: 'c-1',
+      focusWorldId: 'w-1',
+      focusName: '研发工作区',
+      mountedMachineIds: [],
+      mountedWorlds: [],
+    }
+
+    const envFile: ImageAttachment = {
+      kind: 'file',
+      mimeType: 'text/plain',
+      data: '',
+      name: 'shared.txt',
+      envId: 'w-1',
+      envPath: '/workspace/shared.txt',
+      envStatus: 'online',
+    }
+    const key1 = deliverableItemKey(envFile, 0, 'msg-a')
+    const key2 = deliverableItemKey(envFile, 0, 'msg-b')
+
+    let resolveUpload!: (res: {
+      id: string
+      file_id: string
+      name: string
+      path: string
+      is_dir: boolean
+      size: number
+      content_type: string
+      created_at: string
+    }) => void
+    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
+    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['data'], { type: 'text/plain' }))
+    mocks.uploadCloudFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpload = resolve
+        })
+    )
+
+    const p1 = actions.saveToSpace(envFile, key1)
+    await flushPromises()
+    const p2 = actions.saveToSpace(envFile, key2)
+    resolveUpload({
+      id: 'enc-shared',
+      file_id: 'f_shared_1',
+      name: 'shared.txt',
+      path: 'Downloads/shared.txt',
+      is_dir: false,
+      size: 4,
+      content_type: 'text/plain',
+      created_at: '',
+    })
+    await Promise.all([p1, p2])
+
+    expect(actions.canSaveToSpace(envFile, key1)).toBe(false)
+    expect(actions.canQuote(envFile, key1)).toBe(true)
+    expect(actions.canSaveToSpace(envFile, key2)).toBe(false)
+    expect(actions.canQuote(envFile, key2)).toBe(true)
+
+    // Previewing another deliverable while an edit has unsaved changes prompts discard confirmation.
+    previewStore.currentFile = {
+      source: 'cloud-space',
+      id: 'f_editing',
+      fileId: 'f_editing',
+      name: 'draft.md',
+      path: 'Documents/draft.md',
+      size: 10,
+      contentType: 'text/markdown',
+      previewKind: 'markdown',
+      previewable: true,
+    }
+    previewStore.text = 'saved'
+    previewStore.isEditing = true
+    previewStore.draftText = 'unsaved draft'
+    openSpy.mockClear()
+
+    actions.preview(
+      {
+        kind: 'file',
+        mimeType: 'text/plain',
+        data: '',
+        name: 'other.txt',
+        fileId: 'f_other',
+        spacePath: 'Documents/other.txt',
+      },
+      'space:f_other'
+    )
+    expect(previewStore.discardConfirmOpen).toBe(true)
+    expect(openSpy).not.toHaveBeenCalled()
+
+    previewStore.confirmDiscard()
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'cloud-space', id: 'f_other', name: 'other.txt' })
+    )
+    wrapper.unmount()
+  })
 })

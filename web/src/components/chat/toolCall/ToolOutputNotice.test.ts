@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ToolOutputMeta } from '@/features/chat/types'
 import ToolOutputNotice from './ToolOutputNotice.vue'
 
-const { open } = vi.hoisted(() => ({ open: vi.fn() }))
-vi.mock('@/features/file-preview', () => ({ useFilePreviewStore: () => ({ open }) }))
+const { requestOpen } = vi.hoisted(() => ({ requestOpen: vi.fn() }))
+vi.mock('@/features/file-preview', () => ({ useFilePreviewStore: () => ({ requestOpen }) }))
 
 const output: ToolOutputMeta = {
   path: '/tmp/tool-results/session/call.txt',
@@ -16,7 +16,7 @@ const output: ToolOutputMeta = {
 }
 
 describe('ToolOutputNotice', () => {
-  beforeEach(() => open.mockReset())
+  beforeEach(() => requestOpen.mockReset())
 
   it('renders a cohesive clickable file row that opens the saved file in its original container', async () => {
     const wrapper = mount(ToolOutputNotice, { props: { output } })
@@ -28,7 +28,7 @@ describe('ToolOutputNotice', () => {
     expect(row.text()).toContain('查看')
 
     await row.trigger('click')
-    expect(open).toHaveBeenCalledWith(
+    expect(requestOpen).toHaveBeenCalledWith(
       expect.objectContaining({
         source: 'container',
         containerId: 'sandbox-original',
@@ -74,7 +74,7 @@ describe('ToolOutputNotice', () => {
     const row = wrapper.get('button[aria-label*="查看保存内容"]')
     expect(row.text()).toContain('完整结果已保存')
     await row.trigger('click')
-    expect(open).toHaveBeenCalledOnce()
+    expect(requestOpen).toHaveBeenCalledOnce()
 
     const failed = mount(ToolOutputNotice, {
       props: { output: { ...output, path: undefined, error: 'disk full' }, framed: true },

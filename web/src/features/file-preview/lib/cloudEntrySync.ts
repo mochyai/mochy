@@ -31,24 +31,47 @@ export type CloudPathMetaResolver = (
 export const normalizeCloudPath = (raw?: string | null): string =>
   (raw ?? '').replace(/^\/+|\/+$/g, '')
 
+const parseEntryToken = (token?: string): { objectId: string; version: number } => {
+  if (!token) return { objectId: '', version: 0 }
+  const sep = token.indexOf(':')
+  if (sep <= 0) return { objectId: token, version: 0 }
+  const version = Number.parseInt(token.slice(sep + 1), 10)
+  return {
+    objectId: token.slice(0, sep),
+    version: Number.isFinite(version) && version > 0 ? version : 0,
+  }
+}
+
+export const sameEntryContentObject = (a?: string, b?: string): boolean => {
+  const pa = parseEntryToken(a)
+  const pb = parseEntryToken(b)
+  return Boolean(pa.objectId && pb.objectId && pa.objectId === pb.objectId)
+}
+
+export const pickFresherSameObjectToken = (existing: string, incoming: string): string => {
+  if (!existing || !incoming) return incoming || existing
+  const pe = parseEntryToken(existing)
+  const pi = parseEntryToken(incoming)
+  if (pe.objectId && pe.objectId === pi.objectId && pe.version > pi.version) {
+    return existing
+  }
+  return incoming
+}
+
+export const resolveCloudFileId = (id?: string, fileId?: string, fallback?: string): string =>
+  fileId || fallback || (id?.startsWith('f_') ? id : '')
+
 export const isSameCloudPreviewTarget = (
   current: PreviewFile | null,
   file: PreviewFile,
   entryFileId: string
 ): boolean => {
   if (!current || current.source !== file.source) return false
+  if (current.source !== 'cloud-space') return current.id === file.id
+  const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId)
+  const nextFid = resolveCloudFileId(file.id, file.fileId)
+  if (curFid && nextFid) return curFid === nextFid
   if (current.id === file.id) return true
-  if (current.source !== 'cloud-space') return false
-  if (
-    (file.fileId &&
-      (file.fileId === current.id ||
-        file.fileId === current.fileId ||
-        file.fileId === entryFileId)) ||
-    (current.fileId && current.fileId === file.id) ||
-    (entryFileId && entryFileId === file.id)
-  ) {
-    return true
-  }
   const curPath = normalizeCloudPath(current.path)
   const nextPath = normalizeCloudPath(file.path)
   return Boolean(curPath && nextPath && curPath === nextPath)
@@ -60,16 +83,10 @@ export const matchesMovedCloudEntry = (
   entryFileId: string
 ): current is PreviewFile => {
   if (!current || current.source !== 'cloud-space') return false
+  const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId)
+  const oldFid = resolveCloudFileId(oldEntry.id, oldEntry.file_id)
+  if (curFid && oldFid) return curFid === oldFid
   if (current.id === oldEntry.id) return true
-  if (
-    oldEntry.file_id &&
-    (current.id === oldEntry.file_id || current.fileId === oldEntry.file_id)
-  ) {
-    return true
-  }
-  if (entryFileId && (entryFileId === oldEntry.id || entryFileId === oldEntry.file_id)) {
-    return true
-  }
   const curPath = normalizeCloudPath(current.path)
   const oldPath = normalizeCloudPath(oldEntry.path)
   return Boolean(oldPath) && curPath === oldPath
@@ -77,7 +94,8 @@ export const matchesMovedCloudEntry = (
 
 export const applyMovedCloudEntry = (
   current: PreviewFile,
-  moved: MovedCloudEntryResult
+  moved: MovedCloudEntryResult,
+  nextEntryToken?: string
 ): PreviewFile => {
   const nextId = current.id.startsWith('f_') ? moved.file_id || current.id : moved.id
   return {
@@ -86,7 +104,7 @@ export const applyMovedCloudEntry = (
     ...(moved.file_id ? { fileId: moved.file_id } : {}),
     name: moved.name,
     path: moved.path,
-    ...(moved.entry_token ? { entryToken: moved.entry_token } : {}),
+    ...(nextEntryToken ? { entryToken: nextEntryToken } : {}),
     ...(moved.version !== undefined ? { version: moved.version } : {}),
   }
 }
@@ -106,17 +124,19 @@ export const resolveMovedFolderFilePath = (
 
 export const applyCloudEntryMetaRefresh = (
   current: PreviewFile,
-  meta: CloudEntryMeta
+  meta: CloudEntryMeta,
+  nextEntryToken?: string
 ): PreviewFile => ({
   ...current,
   ...(meta.fileId ? { fileId: meta.fileId } : {}),
-  ...(meta.entryToken ? { entryToken: meta.entryToken } : {}),
+  ...(nextEntryToken ? { entryToken: nextEntryToken } : {}),
   ...(meta.version !== undefined ? { version: meta.version } : {}),
 })
 
 export const applyResolvedCloudMetaRefresh = (
   current: PreviewFile,
-  resolved: MovedCloudEntryMeta
+  resolved: MovedCloudEntryMeta,
+  nextEntryToken?: string
 ): PreviewFile => {
   const nextId = current.id.startsWith('f_')
     ? resolved.file_id || current.id
@@ -127,7 +147,7 @@ export const applyResolvedCloudMetaRefresh = (
     ...(resolved.file_id ? { fileId: resolved.file_id } : {}),
     ...(resolved.name ? { name: resolved.name } : {}),
     ...(resolved.path ? { path: resolved.path } : {}),
-    ...(resolved.entry_token ? { entryToken: resolved.entry_token } : {}),
+    ...(nextEntryToken ? { entryToken: nextEntryToken } : {}),
     ...(resolved.version !== undefined ? { version: resolved.version } : {}),
   }
 }
