@@ -1349,11 +1349,11 @@ describe('useFileDeliverableActions', () => {
     actions.preview(
       {
         kind: 'file',
-        mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        mimeType: 'text/markdown',
         data: '',
-        name: 'other.docx',
+        name: 'other.md',
         fileId: 'f_other',
-        spacePath: 'Documents/other.docx',
+        spacePath: 'Documents/other.md',
       },
       'space:f_other'
     )
@@ -1364,6 +1364,7 @@ describe('useFileDeliverableActions', () => {
     expect(previewStore.discardConfirmOpen).toBe(false)
     expect(previewStore.isEditing).toBe(false)
     expect(previewStore.currentFile?.id).toBe('f_other')
+    previewStore.close()
     wrapper.unmount()
   })
 })
