@@ -25,7 +25,7 @@ func recordArgs(s domain.Snapshot) ([]any, error) {
 		ref.Key, ref.Gen, a.Purpose, a.CatalogModelID, a.ChannelID, a.UpstreamModel, string(a.ThinkingLevel),
 		p.Input, p.Cached, p.CacheWrite, p.Output,
 		s.StartedAt, string(s.Status), u.Known, u.Input, u.CachedInput, u.CacheWrite, u.Output, u.Reasoning,
-		s.Late, nullTime(s.EndedAt), a.LogicalID, a.SourceID, a.SourceModel, a.SourceAttempt}, nil
+		s.Late, nullTime(s.EndedAt), a.LogicalID, a.SourceID, a.SourceModel, a.SourceAttempt, a.BalanceID}, nil
 }
 
 // scanRecord reads recordCols plus any trailing destinations and restores
@@ -44,7 +44,7 @@ func scanRecord(sc scanner, extra ...any) (*domain.UsageRecord, error) {
 		&leaseKey, &leaseGen, &purpose, &model, &channel, &upstream, &thinking,
 		&p.Input, &p.Cached, &p.CacheWrite, &p.Output,
 		&s.StartedAt, &status, &u.Known, &u.Input, &u.CachedInput, &u.CacheWrite, &u.Output, &u.Reasoning,
-		&s.Late, &ended, &s.Attribution.LogicalID, &s.Attribution.SourceID, &s.Attribution.SourceModel, &s.Attribution.SourceAttempt}, extra...)
+		&s.Late, &ended, &s.Attribution.LogicalID, &s.Attribution.SourceID, &s.Attribution.SourceModel, &s.Attribution.SourceAttempt, &s.Attribution.BalanceID}, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func scanRecord(sc scanner, extra ...any) (*domain.UsageRecord, error) {
 			ParentRunID: kernel.RunID(parent)},
 		AttemptID:      domain.AttemptIDOf(kernel.LeaseRef{Key: leaseKey, Gen: leaseGen}),
 		Purpose:        purpose,
-		CatalogModelID: model, ChannelID: channel, UpstreamModel: upstream,
+		CatalogModelID: model, ChannelID: channel, BalanceID: s.Attribution.BalanceID, UpstreamModel: upstream,
 		ThinkingLevel: kernel.ThinkingLevel(thinking),
 	}
 	if ended != nil {

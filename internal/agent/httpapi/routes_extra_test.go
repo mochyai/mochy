@@ -240,3 +240,26 @@ func TestLargeAgentPromptBody(t *testing.T) {
 		t.Fatalf("2 MiB body status = %d %s, want 201", rec.Code, rec.Body)
 	}
 }
+
+func TestDefaultConfigOmitsHiddenDefaultModel(t *testing.T) {
+	m := newMem()
+	modelCat := modelapp.NewCatalog(nil, nil, fakeModelListing{
+		entries: []modelapp.ModelEntry{{ID: "mdl_1", Key: "public-model", Name: "Public", Scope: modeldomain.OwnerScope(alice.Owner)}},
+	})
+	defaults := app.NewDefaultConfig(app.WithAgentDefaults(
+		domain.AgentDefaults{Instructions: "Be helpful."},
+		[]string{"web"}, nil,
+	))
+	h := http.NewServeMux()
+	httpapi.Register(h, httpapi.UseCases{
+		ListAgents:    app.NewListAgents(m),
+		DefaultConfig: defaults,
+		DefaultModel:  "hidden-official-model",
+		Models:        modelCat,
+	})
+	listed := call(t, h, step{name: "list agents", method: "GET", path: "/agents", status: 200}, true)
+	dc := listed["default_config"].(map[string]any)
+	if dc["model"] != "" || dc["model_key"] != nil {
+		t.Fatalf("hidden default model leaked in default_config = %v", dc)
+	}
+}

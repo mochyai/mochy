@@ -40,7 +40,7 @@ func (h handler) listAgents(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := agentsListJSON{Agents: out}
 	if h.u.DefaultConfig != nil {
-		resp.DefaultConfig = defaultConfigOut(h.u.DefaultConfig.Do(), h.u.DefaultModel, h.u.ClientGroups, entries)
+		resp.DefaultConfig = defaultConfigOut(h.u.DefaultConfig.Do(), h.u.DefaultModel, h.u.ClientGroups, entries, h.u.Models != nil)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

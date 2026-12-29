@@ -20,19 +20,28 @@ type Extension struct {
 	Build      func(context.Context, ExtensionDeps) (ExtensionRuntime, error)
 }
 type ExtensionDeps struct {
-	DB             store.DB
-	Clock          kernel.Clock
-	Credit         *usageapp.Credit
-	Debit          *usageapp.Debit
-	Channels       modelapp.MeteredChannels
-	Sender         egress.Sender
-	Queue          *workapp.Queue
-	Kinds          *workapp.Registry
-	TrustedProxies httpkit.TrustedProxies
+	DB                       store.DB
+	Clock                    kernel.Clock
+	Credit                   *usageapp.Credit
+	Debit                    *usageapp.Debit
+	Channels                 modelapp.MeteredChannels
+	DeploymentChannels       []string
+	ChannelCurrencies        map[string]string
+	ChannelBalances          map[string]string
+	AccountTimeZone          func(ctx context.Context, owner kernel.OwnerID) (string, error)
+	PositiveCreditedChannels func(ctx context.Context, sn store.Snapshot, owner kernel.OwnerID) ([]string, error)
+	Sender                   egress.Sender
+	Queue                    *workapp.Queue
+	Kinds                    *workapp.Registry
+	TrustedProxies           httpkit.TrustedProxies
 }
 type ExtensionRuntime struct {
-	Extensions  []string
-	SandboxGate envapp.SandboxGate
+	Extensions        []string
+	SandboxGate       envapp.SandboxGate
+	ChannelGate       modelapp.ChannelGate
+	OnTimeZoneChanged func(ctx context.Context, tx store.Tx, owner kernel.OwnerID, timeZone string) error
+	// WrapAuthed wraps authenticated HTTP handlers after principal resolution.
+	WrapAuthed func(http.Handler) http.Handler
 	// Both muxes are relative to /api. Register only exact method/path
 	// pairs with independent authentication on public.
 	RegisterRoutes func(authed, public *http.ServeMux)

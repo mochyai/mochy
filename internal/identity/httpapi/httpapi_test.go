@@ -90,7 +90,11 @@ func (a *accounts) Create(_ context.Context, acc domain.Account, _ domain.Accoun
 	return nil
 }
 
-func (a *accounts) Save(_ context.Context, acc domain.Account, ver uint64, _ domain.ProfileChanged) error {
+func (a *accounts) Save(ctx context.Context, acc domain.Account, ver uint64, ev domain.ProfileChanged) error {
+	return a.SaveTimeZone(ctx, acc, ver, ev, nil)
+}
+
+func (a *accounts) SaveTimeZone(ctx context.Context, acc domain.Account, ver uint64, _ domain.ProfileChanged, hook func(context.Context, store.Tx) error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.racing > 0 {
@@ -99,6 +103,11 @@ func (a *accounts) Save(_ context.Context, acc domain.Account, ver uint64, _ dom
 	}
 	if a.ver[acc.Ref()] != ver {
 		return app.ErrVersionConflict
+	}
+	if hook != nil {
+		if err := hook(ctx, nil); err != nil {
+			return err
+		}
 	}
 	a.rows[acc.Ref()], a.ver[acc.Ref()] = acc, ver+1
 	return nil

@@ -201,6 +201,17 @@ func (m *memCatalog) Get(_ context.Context, scope domain.Scope, id domain.ModelI
 	return domain.RestoreCatalogModel(s), nil
 }
 
+func (m *memCatalog) GetByKey(_ context.Context, scope domain.Scope, key string) (*domain.CatalogModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.rows {
+		if s.Scope == scope && s.ClientKey == key {
+			return domain.RestoreCatalogModel(s), nil
+		}
+	}
+	return nil, app.ErrNotFound
+}
+
 func (m *memCatalog) GetVisible(_ context.Context, owner kernel.OwnerID, id domain.ModelID) (*domain.CatalogModel, error) {
 	if err := m.saw(call{method: "GetVisible", owner: owner, arg: id}); err != nil {
 		return nil, err
@@ -345,7 +356,9 @@ func (m *memSettings) ChannelOrder(context.Context, kernel.OwnerID, []string) ([
 func (m *memSettings) SetChannelOrder(context.Context, kernel.OwnerID, []string, []string) error {
 	return nil
 }
-func (m *memSettings) ReorderModels(context.Context, kernel.OwnerID, []string) error { return nil }
+func (m *memSettings) ReorderModels(context.Context, kernel.OwnerID, []string, []string) error {
+	return nil
+}
 func (m *memSettings) ResetCatalog(context.Context, kernel.OwnerID,
 	func([]*domain.CatalogModel) ([]*domain.CatalogModel, []*domain.CatalogModel, error)) error {
 	return nil

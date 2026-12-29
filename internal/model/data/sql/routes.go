@@ -149,7 +149,7 @@ func (r *Routes) Models(ctx context.Context, owner kernel.OwnerID) ([]app.ModelE
 	err := read(ctx, r.db, func(q query.Q) error {
 		out = nil
 		rows, err := q.Query(`SELECT m.id, m.owner, m.name, m.caps, m.client_key, m.context_window, m.max_output, m.compaction_threshold, m.compaction_mode, m.reference_model, m.instructions, m.priority,
-			m.version, m.description, CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END,
+			m.version, m.description, m.user_created, CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END,
 			COALESCE(b.channel_id, ''), COALESCE(b.upstream, ''), COALESCE(b.formats, 0),
 			CASE WHEN c.state = ? THEN 1 ELSE 0 END
 			FROM model_catalog m
@@ -165,10 +165,10 @@ func (r *Routes) Models(ctx context.Context, owner kernel.OwnerID) ([]app.ModelE
 		for rows.Next() {
 			var (
 				id, rowOwner, name, caps, key, mode, ref, instr, prio, desc, ch, up string
-				window, maxOut, compaction, version, has, fs, enabled               int64
+				window, maxOut, compaction, version, userCreated, has, fs, enabled  int64
 			)
 			if err := rows.Scan(&id, &rowOwner, &name, &caps, &key, &window, &maxOut, &compaction, &mode, &ref, &instr, &prio, &version,
-				&desc, &has, &ch, &up, &fs, &enabled); err != nil {
+				&desc, &userCreated, &has, &ch, &up, &fs, &enabled); err != nil {
 				return err
 			}
 			if len(out) == 0 || out[len(out)-1].ID != domain.ModelID(id) {
@@ -196,6 +196,7 @@ func (r *Routes) Models(ctx context.Context, owner kernel.OwnerID) ([]app.ModelE
 					Instructions:        instr,
 					Priority:            domain.Priority{Enabled: p.Enabled, Order: p.Order},
 					Caps:                c,
+					UserCreated:         userCreated != 0,
 					Version:             int(version),
 				})
 			}

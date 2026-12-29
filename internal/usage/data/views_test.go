@@ -2,11 +2,13 @@ package data_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/app"
 	usagedata "github.com/mochyai/mochy/internal/usage/data"
@@ -263,5 +265,61 @@ func testViewsResetOnReadRetry(t *testing.T, db store.DB) {
 	must(t, "Requests", err)
 	if len(reqs) != 1 || reqs[0].ID != "rr-retry-1" {
 		t.Fatalf("Requests on retried read = %+v, want 1 non-duplicated row", reqs)
+	}
+}
+
+func testPositiveCreditedChannels(t *testing.T, db store.DB) {
+	ctx := t.Context()
+	u := usagedata.New(db)
+	q := app.NewPositiveCreditedChannels(u)
+	credit := app.NewCredit(usagedata.Bind, wallclock.Clock{})
+	debit := app.NewDebit(usagedata.Bind)
+	owner := kernel.OwnerID("o-pos")
+
+	// Admit-only free grant is excluded.
+	_, err := app.NewBalance(db, usagedata.Bind).Do(ctx, owner, "managed:grant", 1000)
+	must(t, "admit free", err)
+	// Credited with positive balance is included.
+	must(t, "credit pos", db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		_, err := credit.In(ctx, tx, domain.CreditSpec{ID: "c-pos", Owner: owner, ChannelID: "managed:pos", Amount: 500, Grant: 0, Reason: "topup"})
+		return err
+	}))
+	// Credited then drained to zero is excluded.
+	must(t, "credit zero", db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := credit.In(ctx, tx, domain.CreditSpec{ID: "c-zero", Owner: owner, ChannelID: "managed:zero", Amount: 200, Grant: 0, Reason: "topup"}); err != nil {
+			return err
+		}
+		_, err := debit.In(ctx, tx, owner, "managed:zero", 200)
+		return err
+	}))
+
+	got, err := q.Do(ctx, nil, owner)
+	must(t, "query nil snap", err)
+	if len(got) != 1 || got[0] != "managed:pos" {
+		t.Fatalf("got %v, want [managed:pos]", got)
+	}
+
+	// Calling inside a write Tx with sn=tx sees uncommitted credits without ErrNestedTx.
+	errRollback := errors.New("rollback")
+	txErr := db.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+		if _, err := credit.In(ctx, tx, domain.CreditSpec{ID: "c-tx", Owner: owner, ChannelID: "managed:tx", Amount: 100, Grant: 0, Reason: "topup"}); err != nil {
+			return err
+		}
+		inTxGot, err := q.Do(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+		if len(inTxGot) != 2 || inTxGot[0] != "managed:pos" || inTxGot[1] != "managed:tx" {
+			t.Fatalf("in-tx got %v, want [managed:pos managed:tx]", inTxGot)
+		}
+		return errRollback
+	})
+	if !errors.Is(txErr, errRollback) {
+		t.Fatalf("expected rollback sentinel, got %v", txErr)
+	}
+	gotAfter, err := q.Do(ctx, nil, owner)
+	must(t, "query after rollback", err)
+	if len(gotAfter) != 1 || gotAfter[0] != "managed:pos" {
+		t.Fatalf("after rollback got %v, want [managed:pos]", gotAfter)
 	}
 }

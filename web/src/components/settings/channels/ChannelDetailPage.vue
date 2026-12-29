@@ -16,7 +16,11 @@
     </nav>
 
     <section v-if="official.balance !== null" class="ms-group">
-      <BalanceCard title="渠道余额" :value="money(official.balance, 'CNY')" :low="exhausted">
+      <BalanceCard
+        title="渠道余额"
+        :value="money(official.balance, official.currency || 'CNY')"
+        :low="exhausted"
+      >
         <template v-if="ui?.balanceActions" #action>
           <component :is="ui.balanceActions" :channel-id="official.id" />
         </template>

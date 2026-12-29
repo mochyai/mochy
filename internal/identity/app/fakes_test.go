@@ -83,7 +83,11 @@ func (f *fakeAccounts) Create(_ context.Context, acc domain.Account, _ domain.Ac
 	return nil
 }
 
-func (f *fakeAccounts) Save(_ context.Context, acc domain.Account, ver uint64, e domain.ProfileChanged) error {
+func (f *fakeAccounts) Save(ctx context.Context, acc domain.Account, ver uint64, e domain.ProfileChanged) error {
+	return f.SaveTimeZone(ctx, acc, ver, e, nil)
+}
+
+func (f *fakeAccounts) SaveTimeZone(ctx context.Context, acc domain.Account, ver uint64, e domain.ProfileChanged, hook func(context.Context, store.Tx) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.saveErr != nil {
@@ -97,6 +101,11 @@ func (f *fakeAccounts) Save(_ context.Context, acc domain.Account, ver uint64, e
 	}
 	if !ok || r.ver != ver {
 		return ErrVersionConflict
+	}
+	if hook != nil {
+		if err := hook(ctx, nil); err != nil {
+			return err
+		}
 	}
 	f.rows[acc.Ref()] = accountRow{acc, ver + 1}
 	f.saves = append(f.saves, e)

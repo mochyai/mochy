@@ -169,11 +169,20 @@ func (r *Router) SwitchNow(ctx context.Context, owner kernel.OwnerID, branch ker
 			if !ok {
 				return domain.ErrUnknownChannel
 			}
+			if r.opts.System.HasChannel(domain.ChannelID(to)) {
+				allowed, err := r.opts.System.Allows(ctx, owner, to)
+				if err != nil {
+					return err
+				}
+				if !allowed {
+					return domain.ErrUnknownChannel
+				}
+			}
 		}
 		c.skip.request(from, to)
 		return nil
 	}
-	route, _, _, _, err := r.resolve(ctx, owner, model, "", "", false)
+	route, _, _, _, _, err := r.resolve(ctx, owner, model, "", "", false)
 	if err != nil && !errors.Is(err, domain.ErrNoCandidate) && !errors.Is(err, domain.ErrNoReadyCandidate) {
 		return err
 	}

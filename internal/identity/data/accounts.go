@@ -128,9 +128,15 @@ func (a *Accounts) Create(ctx context.Context, acc domain.Account, _ domain.Acco
 
 // Save writes the profile of acc when the stored version is expectedVersion
 // and publishes the pref hint for its owner in the same Tx.
-func (a *Accounts) Save(ctx context.Context, acc domain.Account, expectedVersion uint64, _ domain.ProfileChanged) error {
+func (a *Accounts) Save(ctx context.Context, acc domain.Account, expectedVersion uint64, e domain.ProfileChanged) error {
+	return a.SaveTimeZone(ctx, acc, expectedVersion, e, nil)
+}
+
+// SaveTimeZone writes acc like Save and runs hook (when non-nil) inside the
+// same write transaction with the transaction's context.
+func (a *Accounts) SaveTimeZone(ctx context.Context, acc domain.Account, expectedVersion uint64, _ domain.ProfileChanged, hook func(context.Context, store.Tx) error) error {
 	s := acc.Snapshot()
-	err := a.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+	err := a.db.InTx(ctx, func(txCtx context.Context, tx store.Tx) error {
 		res, err := query.Of(tx).Exec(`UPDATE identity_accounts
 			SET display_name = ?, avatar_kind = ?, avatar_url = '', avatar_key = ?, time_zone = ?, authority = ?, version = version + 1
 			WHERE issuer = ? AND subject = ? AND version = ?`,
@@ -148,7 +154,13 @@ func (a *Accounts) Save(ctx context.Context, acc domain.Account, expectedVersion
 		if err != nil {
 			return err
 		}
-		return a.db.Hints().Publish(tx, kernel.PrefTopic, b)
+		if err := a.db.Hints().Publish(tx, kernel.PrefTopic, b); err != nil {
+			return err
+		}
+		if hook != nil {
+			return hook(txCtx, tx)
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("identity/data: save account: %w", err)

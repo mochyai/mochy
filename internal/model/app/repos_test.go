@@ -123,6 +123,17 @@ func (f *fakeCatalog) Get(_ context.Context, scope domain.Scope, id domain.Model
 	return domain.RestoreCatalogModel(s), nil
 }
 
+func (f *fakeCatalog) GetByKey(_ context.Context, scope domain.Scope, key string) (*domain.CatalogModel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.rows {
+		if s.Scope == scope && s.ClientKey == key {
+			return domain.RestoreCatalogModel(s), nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
 func (f *fakeCatalog) GetVisible(_ context.Context, owner kernel.OwnerID, id domain.ModelID) (*domain.CatalogModel, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

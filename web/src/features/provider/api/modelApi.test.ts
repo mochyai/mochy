@@ -58,27 +58,39 @@ describe('modelApi', () => {
   })
 
   describe('fetchModels', () => {
-    it('maps native model fields to CatalogModel and filters official_only models', async () => {
+    it('maps native model fields to CatalogModel, keeping available official_only models and filtering unavailable ones', async () => {
       mockGet.mockResolvedValue({
-        data: [apiModel(), apiModel({ id: 'mdl_off', key: 'official-only', official_only: true })],
+        data: [
+          apiModel(),
+          apiModel({
+            id: 'mdl_off_unavail',
+            key: 'official-unavail',
+            official_only: true,
+            available: false,
+          }),
+          apiModel({ id: 'mdl_off', key: 'official-only', official_only: true, available: true }),
+        ],
       })
 
       const result = await fetchModels()
 
       expect(mockGet).toHaveBeenCalledWith('/api/models')
-      expect(result).toHaveLength(1)
+      expect(result).toHaveLength(2)
       const m = result[0]!
       expect(m.id).toBe('gpt-4')
       expect(m.catalogId).toBe('mdl_1')
       expect(m.version).toBe(3)
       expect(m.name).toBe('GPT-4')
       expect(m.description).toBe('Large model')
+      expect(m.officialOnly).toBeUndefined()
       expect(m.providerPriority).toEqual([
         { providerId: 'openai', apiModelId: 'gpt-4' },
         { providerId: 'azure', apiModelId: 'gpt-4' },
       ])
       expect(m.officialThinkingLevels).toEqual(['off', 'low', 'high'])
       expect(m.position).toBe(0)
+      expect(result[1]!.id).toBe('official-only')
+      expect(result[1]!.officialOnly).toBe(true)
     })
 
     it('reads the context window, and treats 0 or a missing one as unknown', async () => {
@@ -322,22 +334,37 @@ describe('modelApi', () => {
   })
 
   describe('resetModels', () => {
-    it('calls /api/catalog/reset, filters official_only, and maps to CatalogModel', async () => {
+    it('calls /api/catalog/reset and retains available official_only models', async () => {
       mockPost.mockResolvedValue({
         data: [
           apiModel({ id: 'mdl_1', key: 'default-1', position: 0 }),
-          apiModel({ id: 'mdl_off', key: 'off', official_only: true, position: 1 }),
-          apiModel({ id: 'mdl_2', key: 'default-2', position: 2 }),
+          apiModel({
+            id: 'mdl_off_unavail',
+            key: 'off-unavail',
+            official_only: true,
+            available: false,
+            position: 1,
+          }),
+          apiModel({
+            id: 'mdl_off',
+            key: 'off',
+            official_only: true,
+            available: true,
+            position: 2,
+          }),
+          apiModel({ id: 'mdl_2', key: 'default-2', position: 3 }),
         ],
       })
 
       const result = await resetModels()
 
       expect(mockPost).toHaveBeenCalledWith('/api/catalog/reset')
-      expect(result).toHaveLength(2)
+      expect(result).toHaveLength(3)
       expect(result[0]!.id).toBe('default-1')
-      expect(result[1]!.id).toBe('default-2')
-      expect(result[1]!.position).toBe(2)
+      expect(result[1]!.id).toBe('off')
+      expect(result[1]!.officialOnly).toBe(true)
+      expect(result[2]!.id).toBe('default-2')
+      expect(result[2]!.position).toBe(3)
     })
   })
 

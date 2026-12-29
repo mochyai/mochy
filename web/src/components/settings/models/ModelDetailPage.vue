@@ -75,7 +75,7 @@
       @probe="probeFromChannels"
     />
 
-    <section v-if="model" class="ms-group">
+    <section v-if="model && !model.officialOnly" class="ms-group">
       <p v-if="removeError" role="alert" class="ms-error mx-2 mb-2">{{ removeError }}</p>
       <button type="button" class="ms-btn ms-btn-lg ms-btn-danger" @click="remove">
         <Trash2 :size="16" />删除模型

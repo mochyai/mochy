@@ -1,7 +1,10 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { debounce } from '@/shared/lib/debounce'
+import { onRuntimeApiOriginChange } from '@/shared/api/base'
+import { onTimeZoneSaved } from '@/shared/api/timeZoneApi'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { onModelPrefChanged } from '@/shared/lib/modelAccessEvents'
 import { modelRefIndex, type ModelResolver } from '@/shared/lib/modelRef'
 import {
   fetchModels,
@@ -22,7 +25,7 @@ import { readJsonCache, writeJsonCache } from '@/shared/lib/storage/jsonCache'
 
 // Bump when the cached CatalogModel shape changes, so stale-schema entries written
 // by older code are discarded instead of seeding partial objects into the UI.
-export const MODEL_CATALOG_CACHE_VERSION = 6
+export const MODEL_CATALOG_CACHE_VERSION = 7
 
 export const useModelCatalogStore = defineStore('modelCatalog', () => {
   // Stale-while-revalidate: seed from last-known catalog so the UI renders
@@ -56,21 +59,30 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     { deep: true }
   )
 
+  let loadRevision = 0
+  let requested = false
   const loadFromApi = async () => {
-    const version = accountVersion
+    requested = true
+    const rev = ++loadRevision
     syncing.value = true
     try {
       const data = await fetchModels()
-      if (version !== accountVersion) return
+      if (rev !== loadRevision) return
       models.value = data
       loadFailed.value = false
     } catch (err) {
-      if (version === accountVersion) loadFailed.value = true
+      if (rev === loadRevision) loadFailed.value = true
       console.warn('Failed to load models from API:', err)
     } finally {
-      if (version === accountVersion) syncing.value = false
+      if (rev === loadRevision) syncing.value = false
     }
   }
+
+  const refreshIfLoaded = () => {
+    if (requested) void loadFromApi()
+  }
+  onScopeDispose(onTimeZoneSaved(refreshIfLoaded), true)
+  onScopeDispose(onModelPrefChanged(refreshIfLoaded), true)
 
   /** A model's own fields as a page edits them; thinkingLevels null follows the official ladder. */
   type ModelFields = {
@@ -279,9 +291,11 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     models.value = await resetModels()
   }
 
-  // Another account's models never show to the next one.
+  // Another account's or server's models never show to the next one.
   const reset = () => {
     accountVersion++
+    loadRevision++
+    requested = false
     persistCatalog.cancel()
     debouncedReorder.cancel()
     syncing.value = false
@@ -292,8 +306,10 @@ export const useModelCatalogStore = defineStore('modelCatalog', () => {
     loadFailed.value = false
   }
   const stopAccountReset = onAccountReset(reset)
+  const stopOriginReset = onRuntimeApiOriginChange(reset)
   onScopeDispose(() => {
     stopAccountReset()
+    stopOriginReset()
     persistCatalog.cancel()
     debouncedReorder.cancel()
   }, true)

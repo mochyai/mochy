@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 
@@ -41,6 +42,7 @@ type officialChannelJSON struct {
 	ID           string              `json:"id"`
 	Name         string              `json:"name"`
 	Label        string              `json:"label"`
+	Currency     string              `json:"currency,omitempty"`
 	Models       []string            `json:"models"`
 	ModelDetails []officialModelJSON `json:"model_details"`
 	Balance      *float64            `json:"balance"`
@@ -94,6 +96,7 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 			ID:           ch.Key,
 			Name:         ch.Name,
 			Label:        ch.Label,
+			Currency:     ch.Currency,
 			Models:       models,
 			ModelDetails: details,
 			Position:     ch.Position,
@@ -102,7 +105,8 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 			if h.balance == nil {
 				return 0, nil, fmt.Errorf("model: balance service not configured for %s", ch.Key)
 			}
-			micro, err := h.balance.Do(r.Context(), c.owner, ch.Key, *ch.Grant)
+			balKey := cmp.Or(ch.BalanceKey, ch.Key)
+			micro, err := h.balance.Do(r.Context(), c.owner, balKey, *ch.Grant)
 			if err != nil {
 				return 0, nil, fmt.Errorf("balance on %s: %w", ch.Key, err)
 			}

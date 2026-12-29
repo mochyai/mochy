@@ -159,3 +159,58 @@ func (e *env) hook(ctx context.Context, l kernel.LeaseRef) error {
 		return NewMarkInterrupted().Do(ctx, r, l, t0)
 	})
 }
+
+func TestBeginSharedBalanceIDAndMatchBegin(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+
+	// Pooled channel stores BalanceID on Attribution and admits against BalanceID.
+	in1 := beginIn("q-pool-1")
+	in1.Attribution.ChannelID = "managed:ch-a"
+	in1.Metered = &Metered{Grant: 500, BalanceID: "managed:shared"}
+	e.mustBegin(t, in1)
+	if s := e.snap(t, "q-pool-1"); s.Attribution.ChannelID != "managed:ch-a" || s.Attribution.BalanceID != "managed:shared" {
+		t.Fatalf("pooled record attribution = %+v", s.Attribution)
+	}
+	if got := e.db.balances["o1/managed:shared"]; got != 500 {
+		t.Fatalf("shared balance = %d, want 500", got)
+	}
+	if _, ok := e.db.balances["o1/managed:ch-a"]; ok {
+		t.Fatalf("channel-specific balance must not be created for pooled request")
+	}
+
+	// Repeating the same pooled Begin is idempotent; changing BalanceID conflicts.
+	if err := e.begin.Do(ctx, in1); err != nil {
+		t.Fatalf("idempotent repeat = %v, want nil", err)
+	}
+	mismatch := in1
+	mismatch.Metered = &Metered{Grant: 500, BalanceID: "managed:other-pool"}
+	if err := e.begin.Do(ctx, mismatch); !errors.Is(err, domain.ErrBeginConflict) {
+		t.Fatalf("BalanceID mismatch = %v, want ErrBeginConflict", err)
+	}
+	unpooledMismatch := in1
+	unpooledMismatch.Metered = &Metered{Grant: 500}
+	if err := e.begin.Do(ctx, unpooledMismatch); !errors.Is(err, domain.ErrBeginConflict) {
+		t.Fatalf("unpooled mismatch = %v, want ErrBeginConflict", err)
+	}
+
+	// Non-pooled (BalanceID == ChannelID) keeps Attribution.BalanceID empty.
+	inEq := beginIn("q-eq")
+	inEq.Attribution.ChannelID = "managed:solo"
+	inEq.Metered = &Metered{Grant: 300, BalanceID: "managed:solo"}
+	e.mustBegin(t, inEq)
+	if s := e.snap(t, "q-eq"); s.Attribution.BalanceID != "" || s.Attribution.ChargeChannel() != "managed:solo" {
+		t.Fatalf("equal BalanceID record = %+v", s.Attribution)
+	}
+	if got := e.db.balances["o1/managed:solo"]; got != 300 {
+		t.Fatalf("solo balance = %d, want 300", got)
+	}
+
+	// Invalid BalanceID is rejected before writing.
+	bad := beginIn("q-bad")
+	bad.Attribution.ChannelID = "managed:ch-a"
+	bad.Metered = &Metered{Grant: 500, BalanceID: "bad\x00pool"}
+	if err := e.begin.Do(ctx, bad); !errors.Is(err, domain.ErrInvalidAttribution) {
+		t.Fatalf("invalid BalanceID = %v, want ErrInvalidAttribution", err)
+	}
+}

@@ -5,13 +5,47 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
+
+// ChannelAccess reports which deployment channels an owner may see and use.
+// A nil Allow permits every configured deployment channel.
+type ChannelAccess struct {
+	Allow func(channelKey string) bool
+}
+
+// Allows reports whether channelKey is visible and usable under this decision.
+func (a ChannelAccess) Allows(channelKey string) bool {
+	return a.Allow == nil || a.Allow(channelKey)
+}
+
+// ChannelGate resolves an owner's deployment-channel visibility.
+type ChannelGate func(ctx context.Context, owner kernel.OwnerID) (ChannelAccess, error)
+
+// ParseCurrency normalizes an optional ISO 4217 display currency code.
+// Empty means unspecified; non-empty values must be exactly 3 ASCII letters.
+func ParseCurrency(raw string) (string, error) {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	if s == "" {
+		return "", nil
+	}
+	if len(s) != 3 {
+		return "", fmt.Errorf("invalid currency %q: want 3 ASCII letters", raw)
+	}
+	for i := range len(s) {
+		if s[i] < 'A' || s[i] > 'Z' {
+			return "", fmt.Errorf("invalid currency %q: want 3 ASCII letters", raw)
+		}
+	}
+	return s, nil
+}
 
 // SystemKeyPrefix namespaces a deployment channel's client key, and its
 // channel id, apart from an owner's providers (old managed: provider ids).
@@ -31,6 +65,7 @@ type SystemChannel struct {
 	ID                     string // the configuration's id; the client key is SystemKeyPrefix+ID
 	Name                   string // "" is ID
 	Label                  string // a short tag beside the name; "" for none
+	Currency               string // optional ISO 4217 display currency code (e.g. CNY, USD)
 	Format                 domain.Format
 	BaseURL                string
 	Key                    kernel.Secret
@@ -39,6 +74,9 @@ type SystemChannel struct {
 	// the channel on first use, which its requests are admitted against
 	// and charged to; nil is no balance (old CreditPolicy).
 	Grant *float64
+	// CreditPool, when set, shares one credit balance key (prefix+CreditPool)
+	// across multiple metered channels. Requires Grant != nil.
+	CreditPool string
 	// UserIDField, when set, is the request body field each request
 	// carries the owner's stable hash in (userHash); "" sends none.
 	UserIDField string
@@ -69,19 +107,138 @@ func (p Price) Usage() usagedomain.Price {
 // units, converted once.
 type systemEntry struct {
 	SystemChannel
-	group   *sourceGroup
-	id      domain.ChannelID
-	channel *domain.Channel
-	metered *usageapp.Metered
-	prices  map[[2]string]usagedomain.Price // by catalog client key and upstream
+	group      *sourceGroup
+	id         domain.ChannelID
+	balanceKey string
+	channel    *domain.Channel
+	metered    *usageapp.Metered
+	prices     map[[2]string]usagedomain.Price // by catalog client key and upstream
 }
 
 // SystemChannels are the deployment's channels and the key owners are
 // hashed under. The zero value has none.
 type SystemChannels struct {
-	entries []systemEntry
-	hashKey []byte
-	health  *systemHealth
+	entries          []systemEntry
+	hashKey          []byte
+	health           *systemHealth
+	gate             ChannelGate
+	officialOnly     map[string]bool
+	officialOnlyKeys []string
+}
+
+// SetGate installs the optional owner-level deployment-channel visibility gate.
+// Must be called during startup before serving traffic.
+func (s *SystemChannels) SetGate(g ChannelGate) {
+	s.gate = g
+}
+
+// SetOfficialOnly records catalog model keys introduced solely by deployment
+// channels (absent from the base catalog). Must be called before serving traffic.
+func (s *SystemChannels) SetOfficialOnly(keys []string) {
+	if len(keys) == 0 {
+		s.officialOnly = nil
+		s.officialOnlyKeys = nil
+		return
+	}
+	m := make(map[string]bool, len(keys))
+	ordered := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if !m[k] {
+			m[k] = true
+			ordered = append(ordered, k)
+		}
+	}
+	s.officialOnly = m
+	s.officialOnlyKeys = ordered
+}
+
+func (s *SystemChannels) Access(ctx context.Context, owner kernel.OwnerID) (ChannelAccess, error) {
+	if len(s.entries) == 0 || s.gate == nil {
+		return ChannelAccess{}, nil
+	}
+	return s.gate(ctx, owner)
+}
+
+func (s *SystemChannels) Allows(ctx context.Context, owner kernel.OwnerID, channelKey string) (bool, error) {
+	acc, err := s.Access(ctx, owner)
+	if err != nil {
+		return false, err
+	}
+	return acc.Allows(channelKey), nil
+}
+
+// ModelVisibleOf is the single owner of deployment-only model visibility once
+// acc has been resolved: base/user models and owner-created or owner-bound
+// models stay visible; deployment-only seed models without personal ownership
+// require a visible deployment channel serving them.
+func (s *SystemChannels) ModelVisibleOf(acc ChannelAccess, modelKey string, personal bool) bool {
+	if !s.officialOnly[modelKey] || personal {
+		return true
+	}
+	return s.servesAllowed(modelKey, acc)
+}
+
+func (s *SystemChannels) modelVisible(ctx context.Context, owner kernel.OwnerID, modelKey string, personal bool) (bool, error) {
+	if s.gate == nil || !s.officialOnly[modelKey] || personal {
+		return true, nil
+	}
+	acc, err := s.Access(ctx, owner)
+	if err != nil {
+		return false, err
+	}
+	return s.ModelVisibleOf(acc, modelKey, personal), nil
+}
+
+func (s *SystemChannels) InvolvesModel(modelKey string) bool {
+	return s.officialOnly[modelKey] || s.serves(modelKey)
+}
+
+func (s *SystemChannels) IsOfficialOnly(modelKey string) bool {
+	return s.officialOnly[modelKey]
+}
+
+// filterPriority removes hidden deployment channels from outward priority
+// projections without mutating the underlying persisted preference.
+func (s *SystemChannels) filterPriority(acc ChannelAccess, p domain.Priority) domain.Priority {
+	if len(p.Order) == 0 || s.gate == nil {
+		return p
+	}
+	var filtered []domain.BindingRef
+	for i, ref := range p.Order {
+		if s.ChannelHidden(acc, ref.Channel) {
+			if filtered == nil {
+				filtered = make([]domain.BindingRef, 0, len(p.Order)-1)
+				filtered = append(filtered, p.Order[:i]...)
+			}
+			continue
+		}
+		if filtered != nil {
+			filtered = append(filtered, ref)
+		}
+	}
+	if filtered == nil {
+		return p
+	}
+	p.Order = filtered
+	return p
+}
+
+func (s *SystemChannels) visibleKeysOf(acc ChannelAccess) []string {
+	out := make([]string, 0, len(s.entries))
+	for _, e := range s.entries {
+		if acc.Allows(string(e.id)) {
+			out = append(out, string(e.id))
+		}
+	}
+	return out
+}
+
+func (s *SystemChannels) visibleKeys(ctx context.Context, owner kernel.OwnerID) ([]string, error) {
+	acc, err := s.Access(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	return s.visibleKeysOf(acc), nil
 }
 
 // NewSystemChannels builds the deployment's channels; none is a valid,
@@ -90,8 +247,25 @@ type SystemChannels struct {
 func NewSystemChannels(cs []SystemChannel, hashKey []byte) (*SystemChannels, error) {
 	return newSystemChannels(cs, hashKey, SystemKeyPrefix)
 }
+func validateCreditPool(prefix, pool string) error {
+	if len(prefix)+len(pool) > usagedomain.MaxRequestIDLen {
+		return fmt.Errorf("credits.pool %q exceeds maximum length", pool)
+	}
+	for _, r := range pool {
+		if r == '/' || unicode.IsSpace(r) || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid credits.pool %q", pool)
+		}
+	}
+	return nil
+}
+
 func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*SystemChannels, error) {
+	type poolSpec struct {
+		grant    int64
+		currency string
+	}
 	s := &SystemChannels{hashKey: hashKey, health: newSystemHealth()}
+	pools := map[string]poolSpec{}
 	for _, sc := range cs {
 		if sc.Name == "" {
 			sc.Name = sc.ID
@@ -99,6 +273,24 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 		id := domain.ChannelID(prefix + sc.ID)
 		if sc.ID == "" || s.entry(id) != nil {
 			return nil, fmt.Errorf("empty or duplicate deployment channel ID %q", sc.ID)
+		}
+		cur, err := ParseCurrency(sc.Currency)
+		if err != nil {
+			return nil, fmt.Errorf("deployment channel %q: %w", sc.ID, err)
+		}
+		sc.Currency = cur
+		rawPool := sc.CreditPool
+		sc.CreditPool = strings.TrimSpace(rawPool)
+		if rawPool != "" && sc.CreditPool == "" {
+			return nil, fmt.Errorf("deployment channel %q: invalid credits.pool %q", sc.ID, rawPool)
+		}
+		if sc.CreditPool != "" {
+			if sc.Grant == nil {
+				return nil, fmt.Errorf("deployment channel %q: credits.pool requires credits.grant", sc.ID)
+			}
+			if err := validateCreditPool(prefix, sc.CreditPool); err != nil {
+				return nil, fmt.Errorf("deployment channel %q: %w", sc.ID, err)
+			}
 		}
 		e := systemEntry{id: id, prices: map[[2]string]usagedomain.Price{}}
 		if sc.Sources != nil {
@@ -124,7 +316,27 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 			e.channel = c
 		}
 		if sc.Grant != nil {
-			e.metered = &usageapp.Metered{Grant: usagedomain.ToMicro(*sc.Grant)}
+			grantMicro := usagedomain.ToMicro(*sc.Grant)
+			balanceKey := string(id)
+			if sc.CreditPool != "" {
+				balanceKey = prefix + sc.CreditPool
+			}
+			if prev, ok := pools[balanceKey]; ok {
+				if prev.grant != grantMicro {
+					return nil, fmt.Errorf("deployment channel %q: credits.pool %q has mismatched grant", sc.ID, balanceKey)
+				}
+				if prev.currency != sc.Currency {
+					return nil, fmt.Errorf("deployment channel %q: credits.pool %q has mismatched currency (%q vs %q)", sc.ID, balanceKey, prev.currency, sc.Currency)
+				}
+			} else {
+				pools[balanceKey] = poolSpec{grant: grantMicro, currency: sc.Currency}
+			}
+			e.balanceKey = balanceKey
+			balID := ""
+			if balanceKey != string(id) {
+				balID = balanceKey
+			}
+			e.metered = &usageapp.Metered{Grant: grantMicro, BalanceID: balID}
 		}
 		sc.Models = slices.Clone(sc.Models)
 		for i, l := range sc.Models {
@@ -158,9 +370,16 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 // bindings are the deployment's bindings of the catalog model with client
 // key model, in configuration order, with their channels.
 func (s *SystemChannels) Bindings(model string) ([]domain.ModelBinding, map[domain.ChannelID]*domain.Channel) {
+	return s.BindingsAllowed(model, ChannelAccess{})
+}
+
+func (s *SystemChannels) BindingsAllowed(model string, acc ChannelAccess) ([]domain.ModelBinding, map[domain.ChannelID]*domain.Channel) {
 	var out []domain.ModelBinding
 	var chans map[domain.ChannelID]*domain.Channel
 	for _, e := range s.entries {
+		if !acc.Allows(string(e.id)) {
+			continue
+		}
 		for _, l := range e.Models {
 			if l.Model != model {
 				continue
@@ -180,8 +399,12 @@ func (s *SystemChannels) Bindings(model string) ([]domain.ModelBinding, map[doma
 // serves reports whether a deployment channel lists the catalog model with
 // client key model.
 func (s *SystemChannels) serves(model string) bool {
+	return s.servesAllowed(model, ChannelAccess{})
+}
+
+func (s *SystemChannels) servesAllowed(model string, acc ChannelAccess) bool {
 	return slices.ContainsFunc(s.entries, func(e systemEntry) bool {
-		return slices.ContainsFunc(e.Models, func(l SystemListing) bool { return l.Model == model })
+		return acc.Allows(string(e.id)) && slices.ContainsFunc(e.Models, func(l SystemListing) bool { return l.Model == model })
 	})
 }
 
@@ -260,15 +483,35 @@ func (s *SystemChannels) entry(ch domain.ChannelID) *systemEntry {
 	return nil
 }
 
-// Metered yields channel IDs and initial micro-credit grants in configuration
-// order. Zero is a metered grant. An absent grant has no balance.
+// Metered yields metered deployment channel IDs with their initial
+// micro-credit grants in configuration order.
+// Zero is a metered grant. An absent grant has no balance.
 func (s *SystemChannels) Metered(yield func(string, int64) bool) {
 	for i := range s.entries {
 		e := &s.entries[i]
-		if e.metered != nil && e.metered.Grant >= 0 && !yield(string(e.id), e.metered.Grant) {
+		if e.metered == nil || e.metered.Grant < 0 {
+			continue
+		}
+		if !yield(string(e.id), e.metered.Grant) {
 			return
 		}
 	}
+}
+
+// BalanceKeys maps every metered deployment channel ID to its effective
+// balance key. Returns nil when no metered channels exist.
+func (s *SystemChannels) BalanceKeys() map[string]string {
+	var out map[string]string
+	for _, e := range s.entries {
+		if e.metered == nil || e.balanceKey == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[string(e.id)] = e.balanceKey
+	}
+	return out
 }
 
 // Keys are the deployment channels' client keys in configuration order.
@@ -280,9 +523,80 @@ func (s *SystemChannels) Keys() []string {
 	return out
 }
 
-// Reserved reports whether key is a deployment channel's, which an owner's
-// channel cannot take: the channel order could no longer tell them apart.
-func (s *SystemChannels) Reserved(key string) bool { return slices.Contains(s.Keys(), key) }
+func (s *SystemChannels) ModelGated() bool {
+	return s.gate != nil && len(s.officialOnly) > 0
+}
+
+func (s *SystemChannels) requireModelVisible(ctx context.Context, owner kernel.OwnerID, m *domain.CatalogModel) error {
+	visible, err := s.modelVisible(ctx, owner, m.ClientKey(), m.Personal())
+	if err != nil {
+		return err
+	}
+	if !visible {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// projectModel enforces model visibility and filters hidden deployment channels
+// from outward Priority.Order with at most one ChannelGate lookup.
+func (s *SystemChannels) projectModel(ctx context.Context, scope domain.Scope, m *domain.CatalogModel, b domain.ModelBundle) (ModelView, error) {
+	if scope.IsSystem() || s.gate == nil {
+		return modelViewOf(m, b), nil
+	}
+	needVisible := s.officialOnly[m.ClientKey()] && !m.Personal()
+	needPriority := len(m.Priority().Order) > 0
+	if !needVisible && !needPriority {
+		return modelViewOf(m, b), nil
+	}
+	acc, err := s.Access(ctx, scope.Owner())
+	if err != nil {
+		return ModelView{}, err
+	}
+	return s.projectModelWith(acc, m, b)
+}
+
+func (s *SystemChannels) projectModelWith(acc ChannelAccess, m *domain.CatalogModel, b domain.ModelBundle) (ModelView, error) {
+	if !s.ModelVisibleOf(acc, m.ClientKey(), m.Personal()) {
+		return ModelView{}, ErrNotFound
+	}
+	v := modelViewOf(m, b)
+	v.Priority = s.filterPriority(acc, v.Priority)
+	return v, nil
+}
+
+func (s *SystemChannels) ChannelHidden(acc ChannelAccess, id domain.ChannelID) bool {
+	return s.entry(id) != nil && !acc.Allows(string(id))
+}
+
+// Currencies maps each deployment channel key with a configured display
+// currency to its normalized ISO 4217 code. Returns nil when none are set.
+func (s *SystemChannels) Currencies() map[string]string {
+	var out map[string]string
+	for _, e := range s.entries {
+		if e.Currency == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[string(e.id)] = e.Currency
+	}
+	return out
+}
+
+// Reserved reports whether key belongs to a deployment channel or shared
+// balance pool, which an owner's channel cannot take. When a channel gate is
+// installed, the entire deployment prefix is reserved so callers cannot probe
+// hidden channel IDs.
+func (s *SystemChannels) Reserved(key string) bool {
+	if s.gate != nil {
+		return strings.HasPrefix(key, SystemKeyPrefix)
+	}
+	return slices.ContainsFunc(s.entries, func(e systemEntry) bool {
+		return string(e.id) == key || (e.balanceKey != "" && e.balanceKey == key)
+	})
+}
 
 // Resolve is the key of the deployment channel a RefDeploy names, as the
 // configuration holds it now; ErrCredentialNotFound when the channel is
@@ -317,9 +631,12 @@ type OfficialModel struct {
 
 // OfficialChannel is a deployment channel as an owner sees it.
 type OfficialChannel struct {
-	Key, Name, Label string
-	Models           []string        // catalog model client keys, as configured
-	ModelDetails     []OfficialModel // deduplicated by model key, in configured order
+	Key, Name, Label, Currency string
+	// BalanceKey is the effective usage balance key for a metered channel
+	// (empty for unmetered channels). Not serialized to clients.
+	BalanceKey   string
+	Models       []string        // catalog model client keys, as configured
+	ModelDetails []OfficialModel // deduplicated by model key, in configured order
 	// Grant is each owner's first balance on it in micro-credits, nil for
 	// a channel without a balance; usage's Balance reads the owner's.
 	Grant *int64
@@ -328,15 +645,19 @@ type OfficialChannel struct {
 	Position *int
 }
 
-// officials lists the deployment channels at their places in order, the
-// owner's channel order by client key.
-func (s *SystemChannels) officials(order []string, now time.Time) []OfficialChannel {
+// officials lists the deployment channels visible under acc at their places in
+// order, the owner's channel order by client key.
+func (s *SystemChannels) officials(order []string, now time.Time, acc ChannelAccess) []OfficialChannel {
 	out := make([]OfficialChannel, 0, len(s.entries))
 	for _, e := range s.entries {
+		if !acc.Allows(string(e.id)) {
+			continue
+		}
 		o := OfficialChannel{
 			Key:          string(e.id),
 			Name:         e.Name,
 			Label:        e.Label,
+			Currency:     e.Currency,
 			Models:       []string{},
 			ModelDetails: []OfficialModel{},
 		}
@@ -364,6 +685,7 @@ func (s *SystemChannels) officials(order []string, now time.Time) []OfficialChan
 		if e.metered != nil {
 			g := e.metered.Grant
 			o.Grant = &g
+			o.BalanceKey = e.balanceKey
 		}
 		out = append(out, o)
 	}

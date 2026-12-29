@@ -2,7 +2,10 @@ import { onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { fetchOfficialChannels } from '@/features/provider/api/providerApi'
 import type { OfficialChannel } from '@/features/provider/types'
+import { onRuntimeApiOriginChange } from '@/shared/api/base'
+import { onTimeZoneSaved } from '@/shared/api/timeZoneApi'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { onModelPrefChanged } from '@/shared/lib/modelAccessEvents'
 
 // The deployment's channels and this user's balance and position on each; empty
 // where the deployment configures none. Their order is saved by the provider store.
@@ -10,20 +13,43 @@ export const useOfficialChannelStore = defineStore('officialChannel', () => {
   const channels = ref<OfficialChannel[]>([])
   // A load has finished, with or without channels: until then an id may still be one.
   const loaded = ref(false)
-  let accountVersion = 0
+  let requested = false
+  let revision = 0
+
+  const reset = () => {
+    revision++
+    channels.value = []
+    loaded.value = false
+    requested = false
+  }
+
+  onScopeDispose(onAccountReset(reset), true)
+  onScopeDispose(onRuntimeApiOriginChange(reset), true)
 
   const loadFromApi = async () => {
-    const version = accountVersion
+    requested = true
+    const rev = ++revision
     try {
       const next = await fetchOfficialChannels()
-      if (version !== accountVersion) return
-      channels.value = next
+      if (rev === revision) {
+        channels.value = next
+      }
     } catch (err) {
-      console.warn('Failed to load official channels:', err)
+      if (rev === revision) {
+        console.warn('Failed to load official channels:', err)
+      }
     } finally {
-      if (version === accountVersion) loaded.value = true
+      if (rev === revision) {
+        loaded.value = true
+      }
     }
   }
+
+  const refreshIfLoaded = () => {
+    if (requested) void loadFromApi()
+  }
+  onScopeDispose(onTimeZoneSaved(refreshIfLoaded), true)
+  onScopeDispose(onModelPrefChanged(refreshIfLoaded), true)
 
   // Mirror a saved order, as the server stores it: each channel's index in `ids`.
   const applyOrder = (ids: string[]) => {
@@ -32,13 +58,6 @@ export const useOfficialChannelStore = defineStore('officialChannel', () => {
       ch.position = idx === -1 ? null : idx
     }
   }
-
-  const reset = () => {
-    accountVersion++
-    channels.value = []
-    loaded.value = false
-  }
-  onScopeDispose(onAccountReset(reset), true)
 
   return { channels, loaded, loadFromApi, applyOrder, reset }
 })

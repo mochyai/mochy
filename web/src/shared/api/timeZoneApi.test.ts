@@ -40,4 +40,22 @@ describe('timeZoneApi', () => {
     api.put.mockRejectedValue(new Error('400'))
     await expect(zones.setTimeZone('Mars/Base')).rejects.toThrow('400')
   })
+
+  it('notifies saved listeners only after a successful write and supports unsubscribe', async () => {
+    const seen: string[] = []
+    const stop = zones.onTimeZoneSaved(() => seen.push('saved'))
+
+    api.put.mockRejectedValueOnce(new Error('400'))
+    await expect(zones.setTimeZone('Mars/Base')).rejects.toThrow('400')
+    expect(seen).toEqual([])
+
+    api.put.mockResolvedValueOnce({ data: { time_zone: 'Asia/Tokyo' } })
+    await zones.setTimeZone('Asia/Tokyo')
+    expect(seen).toEqual(['saved'])
+
+    stop()
+    api.put.mockResolvedValueOnce({ data: { time_zone: 'Europe/London' } })
+    await zones.setTimeZone('Europe/London')
+    expect(seen).toEqual(['saved'])
+  })
 })

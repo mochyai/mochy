@@ -42,19 +42,39 @@ func NewRouter(routes RouteSource, states RouteRepo, sender egress.Sender, model
 // when defaults are configured; the model resolved is returned. search picks
 // each binding's first allowed format that has a built-in web search.
 func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain.ModelID, branch kernel.BranchID,
-	want kernel.ThinkingLevel, search bool) (domain.Route, RouteInputs, domain.ModelID, domain.ModelBundle, error) {
+	want kernel.ThinkingLevel, search bool) (domain.Route, RouteInputs, domain.ModelID, domain.ModelBundle, ChannelAccess, error) {
 	bundle := r.opts.Bundle()
+	var acc ChannelAccess
+	var hasAcc bool
 	if model == "" && r.opts.Defaults != nil {
+		if r.opts.System.ModelGated() && r.opts.System.IsOfficialOnly(r.opts.Defaults.DefaultModelKey()) {
+			var err error
+			if acc, err = r.opts.System.Access(ctx, owner); err != nil {
+				return domain.Route{}, RouteInputs{}, model, bundle, ChannelAccess{}, err
+			}
+			hasAcc = true
+		}
 		var err error
-		if model, err = r.opts.Defaults.DefaultModel(ctx, owner); err != nil {
-			return domain.Route{}, RouteInputs{}, model, bundle, err
+		if model, err = r.opts.Defaults.DefaultModelFor(ctx, owner, r.opts.System, acc); err != nil {
+			return domain.Route{}, RouteInputs{}, model, bundle, ChannelAccess{}, err
 		}
 	}
 	in, err := r.routes.Load(ctx, owner, model, branch)
 	if err != nil {
-		return domain.Route{}, in, model, bundle, err
+		return domain.Route{}, in, model, bundle, ChannelAccess{}, err
 	}
-	system, chans := r.opts.System.Bindings(in.Model.ClientKey())
+	needAccess := (in.Model != nil && r.opts.System.InvolvesModel(in.Model.ClientKey())) ||
+		(in.Route != nil && (r.opts.System.HasChannel(in.Route.Channel.ID) ||
+			(in.Route.Stopped != nil && r.opts.System.HasChannel(in.Route.Stopped.Channel.ID))))
+	if needAccess && !hasAcc {
+		if acc, err = r.opts.System.Access(ctx, owner); err != nil {
+			return domain.Route{}, in, model, bundle, ChannelAccess{}, err
+		}
+	}
+	if in.Model != nil && !r.opts.System.ModelVisibleOf(acc, in.Model.ClientKey(), in.Model.Personal()) {
+		return domain.Route{}, in, model, bundle, acc, ErrNotFound
+	}
+	system, chans := r.opts.System.BindingsAllowed(in.Model.ClientKey(), acc)
 	if len(chans) > 0 && in.Channels == nil {
 		in.Channels = map[domain.ChannelID]*domain.Channel{}
 	}
@@ -73,7 +93,7 @@ func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain
 			continue
 		}
 		if ready[loc], err = r.readiness(ctx, owner, loc); err != nil {
-			return domain.Route{}, in, model, bundle, err
+			return domain.Route{}, in, model, bundle, acc, err
 		}
 	}
 	groups := r.opts.System.ResolveGroups(bundle, in.Model, system, ready, owner, want, search)
@@ -83,7 +103,7 @@ func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain
 	} else {
 		route, err = domain.ResolveWithGroups(bundle, in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)
 	}
-	return route, in, model, bundle, err
+	return route, in, model, bundle, acc, err
 }
 
 // readiness is the location's verdict for both previews and calls. A browser
@@ -193,7 +213,7 @@ func promotePreview(p *Preview, at int, sticky bool, stickyRemaining time.Durati
 // skipped list, not ErrNoReadyCandidate.
 func (r *Router) Preview(ctx context.Context, owner kernel.OwnerID, model domain.ModelID,
 	branch kernel.BranchID, thinking kernel.ThinkingLevel) (Preview, error) {
-	route, in, resolvedModel, bundle, err := r.resolve(ctx, owner, model, branch, thinking, false)
+	route, in, resolvedModel, bundle, _, err := r.resolve(ctx, owner, model, branch, thinking, false)
 	var nr *domain.NoReadyError
 	if errors.As(err, &nr) {
 		t := domain.ResolveThinking(thinking, in.Model.Thinking(bundle))
@@ -245,6 +265,15 @@ func (r *Router) PendingStop(ctx context.Context, owner kernel.OwnerID, branch k
 	s, _, err := r.states.Route(ctx, owner, branch)
 	if err != nil || s == nil || s.Run != run || s.Stopped == nil {
 		return nil, err
+	}
+	if r.opts.System.HasChannel(s.Stopped.Channel.ID) {
+		allowed, err := r.opts.System.Allows(ctx, owner, string(s.Stopped.Channel.ID))
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return noChannel(domain.ErrNoReadyCandidate), nil
+		}
 	}
 	return routeStopToCallError(s.Stopped), nil
 }

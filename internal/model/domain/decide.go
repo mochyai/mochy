@@ -137,7 +137,7 @@ type Failure struct {
 // interrupt alone is not a failure, even if the request was in flight.
 func (f Failure) ChannelFault() bool {
 	return !f.Infra && f.Path == "" && !f.CallerLost && !f.Local && !f.SlowTTFT && !f.SendTimeout &&
-		f.Setup != ReasonFileUnsupported && f.Class != FailCanceled && f.Class != FailContextOverflow &&
+		f.Setup != ReasonFileUnsupported && f.Setup != ReasonChannelUnavailable && f.Class != FailCanceled && f.Class != FailContextOverflow &&
 		(!f.Skipped || f.HardTimeout || f.FaultBeforeSkip)
 }
 

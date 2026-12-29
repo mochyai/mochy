@@ -48,13 +48,25 @@ func (c Config) Bundle() domain.ModelBundle {
 	return c.Bundles.Current()
 }
 
-// ensure materialises the owner's defaults; it is a no-op without
+// ensure materialises the owner's base defaults; it is a no-op without
 // defaults or for the System scope.
 func (c Config) ensure(ctx context.Context, owner kernel.OwnerID) error {
 	if c.Defaults == nil || owner == "" {
 		return nil
 	}
-	return c.Defaults.Ensure(ctx, owner)
+	return c.Defaults.ensure(ctx, owner, c.System.ModelGated())
+}
+
+// ensureFor materialises the owner's base defaults plus any gated
+// deployment-only models currently allowed under acc.
+func (c Config) ensureFor(ctx context.Context, owner kernel.OwnerID, acc ChannelAccess) error {
+	if err := c.ensure(ctx, owner); err != nil {
+		return err
+	}
+	if c.Defaults == nil || owner == "" {
+		return nil
+	}
+	return c.Defaults.EnsureOfficial(ctx, owner, c.System, acc)
 }
 
 // Collect applies opts onto defaults and returns the resulting Config.

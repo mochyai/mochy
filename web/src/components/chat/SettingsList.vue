@@ -283,7 +283,7 @@ const sectionItems = computed<SectionItem[]>(() => {
 
 const standaloneEntry = computed(() => {
   const resolved = resolveStandalonePage(ui.value)
-  if (!resolved) return undefined
+  if (!resolved || resolved.page.hidden?.()) return undefined
   const { page } = resolved
   return {
     to: deploymentPageLocation(),

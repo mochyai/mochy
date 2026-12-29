@@ -75,6 +75,25 @@ func (r *Settings) Materialize(ctx context.Context, owner kernel.OwnerID, seed a
 	return wrote, err
 }
 
+// EnsureModels idempotently inserts any absent default models for owner under
+// lockOwner so concurrent reads or unlocks never conflict.
+func (r *Settings) EnsureModels(ctx context.Context, owner kernel.OwnerID, models []*domain.CatalogModel) error {
+	if len(models) == 0 {
+		return nil
+	}
+	return write(ctx, r.db, func(tx store.Tx) error {
+		if err := lockOwner(tx, r.db.Engine(), string(owner)); err != nil {
+			return err
+		}
+		for _, m := range models {
+			if err := insertModelIfAbsent(tx, m.Snapshot(), 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // insertChannels stores chans and the order of placed.
 func insertChannels(tx store.Tx, owner kernel.OwnerID, chans []*domain.Channel, placed []domain.ChannelID) error {
 	for _, c := range chans {

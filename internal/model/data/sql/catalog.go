@@ -26,6 +26,10 @@ func (r *Catalog) Get(ctx context.Context, scope domain.Scope, id domain.ModelID
 	return r.one(ctx, "id = ? AND owner = ?", id, ownerCol(scope))
 }
 
+func (r *Catalog) GetByKey(ctx context.Context, scope domain.Scope, key string) (*domain.CatalogModel, error) {
+	return r.one(ctx, "client_key = ? AND owner = ?", domain.ModelID(key), ownerCol(scope))
+}
+
 func (r *Catalog) GetVisible(ctx context.Context, owner kernel.OwnerID, id domain.ModelID) (*domain.CatalogModel, error) {
 	return r.one(ctx, "id = ? AND owner IN (?, '')", id, string(owner))
 }
@@ -115,9 +119,9 @@ func updateModel(tx store.Tx, s domain.CatalogModelSnapshot) error {
 	if err != nil {
 		return err
 	}
-	res, err := query.Of(tx).Exec(`UPDATE model_catalog SET name = ?, caps = ?, context_window = ?, max_output = ?, compaction_threshold = ?, compaction_mode = ?, reference_model = ?, instructions = ?, priority = ?, description = ?,
+	res, err := query.Of(tx).Exec(`UPDATE model_catalog SET name = ?, caps = ?, context_window = ?, max_output = ?, compaction_threshold = ?, compaction_mode = ?, reference_model = ?, instructions = ?, priority = ?, description = ?, user_created = ?,
 		version = ? WHERE id = ? AND owner = ? AND version = ?`,
-		s.Name, caps, s.Caps.Limits.ContextWindow, s.Caps.Limits.MaxOutput, s.CompactionThreshold, string(s.CompactionMode), s.ReferenceModel, s.Instructions, prio, s.Description, s.Version+1, string(s.ID), ownerCol(s.Scope), s.Version)
+		s.Name, caps, s.Caps.Limits.ContextWindow, s.Caps.Limits.MaxOutput, s.CompactionThreshold, string(s.CompactionMode), s.ReferenceModel, s.Instructions, prio, s.Description, boolInt(s.UserCreated), s.Version+1, string(s.ID), ownerCol(s.Scope), s.Version)
 	if err := cas(res, err, "catalog model", s.ID); err != nil {
 		return err
 	}

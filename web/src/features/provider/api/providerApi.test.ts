@@ -424,6 +424,7 @@ describe('providerApi', () => {
               id: 'managed:official',
               name: '官方渠道',
               label: '官方',
+              currency: 'CNY',
               models: ['model-a', 'model-b'],
               model_details: [
                 {
@@ -462,6 +463,7 @@ describe('providerApi', () => {
           id: 'managed:official',
           name: '官方渠道',
           label: '官方',
+          currency: 'CNY',
           models: ['model-a', 'model-b'],
           modelDetails: [
             {

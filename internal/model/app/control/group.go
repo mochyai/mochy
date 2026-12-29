@@ -28,7 +28,7 @@ func compileGroup(sc SystemChannel, hashKey []byte) (*sourceGroup, error) {
 	byID := map[string]domain.ChannelID{}
 	sources := slices.Clone(sc.Sources)
 	for i, source := range sources {
-		if source.ID == "" || source.Sources != nil || source.Retry != nil || source.Grant != nil {
+		if source.ID == "" || source.Sources != nil || source.Retry != nil || source.Grant != nil || source.Currency != "" || source.CreditPool != "" {
 			return nil, fmt.Errorf("invalid source %q of %q", source.ID, sc.ID)
 		}
 		if sources[i].Name == "" {

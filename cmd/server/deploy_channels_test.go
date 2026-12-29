@@ -36,3 +36,88 @@ func TestDeployChannelsRejectsBadConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployChannelsCreditPoolYAML(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "deploy.yaml")
+	const validYAML = `eino:
+  channels:
+    - id: ch-a
+      format: openai
+      base_url: https://a.test/v1
+      currency: usd
+      credits:
+        grant: 5
+        pool: " shared-pool "
+    - id: ch-b
+      format: openai
+      base_url: https://b.test/v1
+      currency: USD
+      credits:
+        grant: 5
+        pool: shared-pool
+`
+	if err := os.WriteFile(path, []byte(validYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := deployOfFile(path)
+	if err != nil {
+		t.Fatalf("deployOfFile valid pool = %v", err)
+	}
+	if len(cfg.Channels) != 2 || cfg.Channels[0].CreditPool != " shared-pool " || cfg.Channels[1].CreditPool != "shared-pool" {
+		t.Fatalf("channels = %+v", cfg.Channels)
+	}
+
+	for name, badYAML := range map[string]string{
+		"mismatched grant": `eino:
+  channels:
+    - id: ch-a
+      format: openai
+      base_url: https://a.test/v1
+      credits:
+        grant: 5
+        pool: shared-pool
+    - id: ch-b
+      format: openai
+      base_url: https://b.test/v1
+      credits:
+        grant: 10
+        pool: shared-pool
+`,
+		"whitespace-only pool": `eino:
+  channels:
+    - id: ch-a
+      format: openai
+      base_url: https://a.test/v1
+      credits:
+        grant: 5
+        pool: "   "
+`,
+		"mixed empty and non-empty currency": `eino:
+  channels:
+    - id: ch-a
+      format: openai
+      base_url: https://a.test/v1
+      currency: USD
+      credits:
+        grant: 5
+        pool: shared-pool
+    - id: ch-b
+      format: openai
+      base_url: https://b.test/v1
+      credits:
+        grant: 5
+        pool: shared-pool
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			badPath := filepath.Join(t.TempDir(), "bad.yaml")
+			if err := os.WriteFile(badPath, []byte(badYAML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := deployOfFile(badPath); err == nil || !strings.Contains(err.Error(), "eino.channels") {
+				t.Fatalf("deployOfFile %s = %v, want eino.channels error", name, err)
+			}
+		})
+	}
+}

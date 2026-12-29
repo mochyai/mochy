@@ -40,7 +40,7 @@ func TestRouterResolveWiresRoutingPolicy(t *testing.T) {
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true, WithSystem(sys), noBackoff)
 	e.routes.order = []domain.ChannelID{"managed:public", "own"}
 
-	route, _, _, _, err := e.router.resolve(t.Context(), owner, "m1", "", "", false)
+	route, _, _, _, _, err := e.router.resolve(t.Context(), owner, "m1", "", "", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}

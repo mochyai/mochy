@@ -46,17 +46,18 @@ func (a DeployAgent) defaults() agentdomain.AgentDefaults {
 // when set, is each owner's balance on it in credits (credits.grant);
 // UserIDField the body field each request carries the owner's hash in.
 type DeployChannel struct {
-	Formats                          []domain.Format
-	Endpoints                        domain.Endpoints
-	Params                           domain.DialectParams
-	Disabled, InlineImages           bool
-	Sources                          []DeployChannel
-	Retry                            *domain.RetryPolicy
-	ID, Name, Label, Format, BaseURL string
-	Key                              kernel.Secret
-	Models                           []DeployBinding
-	Grant                            *float64
-	UserIDField                      string
+	Formats                                    []domain.Format
+	Endpoints                                  domain.Endpoints
+	Params                                     domain.DialectParams
+	Disabled, InlineImages                     bool
+	Sources                                    []DeployChannel
+	Retry                                      *domain.RetryPolicy
+	ID, Name, Label, Currency, Format, BaseURL string
+	Key                                        kernel.Secret
+	Models                                     []DeployBinding
+	Grant                                      *float64
+	CreditPool                                 string
+	UserIDField                                string
 }
 
 // DeployBinding serves catalog model ID as APIModelID ("" is ID) at the
@@ -132,8 +133,8 @@ func systemChannels(cs []DeployChannel) ([]modelapp.SystemChannel, error) {
 		if err != nil {
 			return nil, fmt.Errorf("wire: deploy channel %q: %w", ch.ID, err)
 		}
-		sc := modelapp.SystemChannel{Formats: ch.Formats, Endpoints: ch.Endpoints, Params: ch.Params, Disabled: ch.Disabled, InlineImages: ch.InlineImages, ID: ch.ID, Name: ch.Name, Label: ch.Label, Format: f, BaseURL: ch.BaseURL, Key: ch.Key,
-			Grant: ch.Grant, UserIDField: ch.UserIDField}
+		sc := modelapp.SystemChannel{Formats: ch.Formats, Endpoints: ch.Endpoints, Params: ch.Params, Disabled: ch.Disabled, InlineImages: ch.InlineImages, ID: ch.ID, Name: ch.Name, Label: ch.Label, Currency: ch.Currency, Format: f, BaseURL: ch.BaseURL, Key: ch.Key,
+			Grant: ch.Grant, CreditPool: ch.CreditPool, UserIDField: ch.UserIDField}
 		for _, b := range ch.Models {
 			sc.Models = append(sc.Models, modelapp.SystemListing{SourceOrder: b.SourceOrder, Formats: b.Formats, Model: b.ID, Upstream: b.APIModelID,
 				Price: modelapp.Price{Input: b.Input, Cached: b.Cached, CacheWrite: b.CacheWrite, Output: b.Output}})

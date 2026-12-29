@@ -250,7 +250,7 @@ const routed = (id: string) =>
   !!catalog.getModelById(id)?.providerPriorityEnabled
 const restore = async () => {
   const builtIn = new Set(catalog.presets.map((p) => p.id))
-  const dropped = models.value.filter((m) => !builtIn.has(m.id) && !routed(m.id))
+  const dropped = models.value.filter((m) => !m.officialOnly && !builtIn.has(m.id) && !routed(m.id))
   const ok = await confirmAction({
     title: '重置模型列表？',
     body: dropped.length

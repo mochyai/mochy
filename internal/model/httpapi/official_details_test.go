@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -8,8 +9,14 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	usageapp "github.com/mochyai/mochy/internal/usage/app"
+	usagedata "github.com/mochyai/mochy/internal/usage/data"
+	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
 func TestOfficialChannelModelDetailsResponse(t *testing.T) {
@@ -191,4 +198,70 @@ func TestOfficialChannelModelDetailsResponse(t *testing.T) {
 		dup.Health.Status != "unavailable" || dup.Health.Total != 2 || dup.Health.Failed != 2 || dup.Health.MedianTTFTMs != nil {
 		t.Fatalf("dup detail = %+v", dup)
 	}
+}
+
+func TestOfficialChannelsSharedPoolBalance(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	grant := 5.0
+	sys, err := app.NewSystemChannels([]app.SystemChannel{
+		{
+			ID: "ch-a", Name: "Channel A", Currency: "USD",
+			Format: domain.FormatOpenAI, BaseURL: "https://a.example/v1",
+			Grant: &grant, CreditPool: "shared-pool",
+			Models: []app.SystemListing{{Model: "m1"}},
+		},
+		{
+			ID: "ch-b", Name: "Channel B", Currency: "USD",
+			Format: domain.FormatOpenAI, BaseURL: "https://b.example/v1",
+			Grant: &grant, CreditPool: "shared-pool",
+			Models: []app.SystemListing{{Model: "m1"}},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	matrix.One(t, []store.Migrations{usagedata.Migrations()}, func(t *testing.T, db store.DB) {
+		credit := usageapp.NewCredit(usagedata.Bind, wallclock.Clock{})
+		if err := db.InTx(t.Context(), func(ctx context.Context, tx store.Tx) error {
+			_, err := credit.In(ctx, tx, usagedomain.CreditSpec{
+				ID: "topup-1", Owner: alice.Owner, ChannelID: "managed:shared-pool",
+				Amount: usagedomain.ToMicro(3.5), Grant: usagedomain.ToMicro(grant), Reason: "topup",
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Gate hides ch-a for alice; ch-b still reports the shared pool balance (8.5).
+		sys.SetGate(func(context.Context, kernel.OwnerID) (app.ChannelAccess, error) {
+			return app.ChannelAccess{Allow: func(k string) bool { return k == "managed:ch-b" }}, nil
+		})
+		f := newFakes()
+		f.services.Balance = usageapp.NewBalance(db, usagedata.Bind)
+		f.services.Settings = app.NewSettings(f.settings,
+			app.WithCatalog(f.services.Catalog),
+			app.WithSystem(sys),
+			app.WithClock(fixedClock{now: now}),
+		)
+
+		w := do(t, f.handler(), alice, "GET", "/channels/official", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /channels/official = %d %s", w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "shared-pool") {
+			t.Fatalf("response leaked internal balance pool key: %s", w.Body.String())
+		}
+		var typed struct {
+			Channels []officialChannelJSON `json:"channels"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &typed); err != nil {
+			t.Fatal(err)
+		}
+		if len(typed.Channels) != 1 || typed.Channels[0].ID != "managed:ch-b" ||
+			typed.Channels[0].Balance == nil || *typed.Channels[0].Balance != 8.5 {
+			t.Fatalf("official channels = %+v, want ch-b with balance 8.5", typed.Channels)
+		}
+	})
 }

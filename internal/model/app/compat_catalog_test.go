@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -172,10 +173,11 @@ func TestPriorityOverride(t *testing.T) {
 		if got := first(); got != "api-1" {
 			t.Fatalf("without override first = %s", got)
 		}
-		prio := domain.Priority{Enabled: true, Order: []domain.BindingRef{{Channel: ch.ID, Upstream: "api-2"}}}
+		on := true
+		order := []domain.BindingRef{{Channel: ch.ID, Upstream: "api-2"}}
 		var err error
 		if m, err = e.catalog.UpdateModel(ctx, app.UpdateModelInput{Scope: scope, ID: m.ID, Version: m.Version,
-			Priority: &prio}); err != nil {
+			PriorityEnabled: &on, PriorityOrder: &order}); err != nil {
 			t.Fatal(err)
 		}
 		if got := first(); got != "api-2" {
@@ -208,6 +210,66 @@ func TestImageModality(t *testing.T) {
 			if err != nil || in.AcceptsImage() != c.want {
 				t.Fatalf("Capabilities(%s).In = %v %v, want accepts image %v", c.id, got.In, err, c.want)
 			}
+		}
+	})
+}
+
+func TestCreateModelClaimsHiddenOfficialSeedAndPreservesHiddenOrder(t *testing.T) {
+	t.Parallel()
+	dep := app.NewDeployment("base-a",
+		[]app.DefaultModel{{ID: "base-a", Name: "Base A"}, {ID: "base-b", Name: "Base B"}},
+		nil,
+		[]app.SystemChannel{{
+			ID: "gated", Format: domain.FormatOpenAI, BaseURL: "https://gated.example/v1",
+			Models: []app.SystemListing{{Model: "hidden-1"}, {Model: "hidden-2"}},
+		}},
+	)
+	runCompat(t, deployCfg{defaults: dep.Defaults, system: dep.Channels}, func(t *testing.T, e *compatEnv) {
+		allowed := false
+		e.system.SetOfficialOnly(dep.OfficialModels)
+		e.system.SetGate(func(context.Context, kernel.OwnerID) (app.ChannelAccess, error) {
+			return app.ChannelAccess{Allow: func(string) bool { return allowed }}, nil
+		})
+		ctx, o := t.Context(), newOwner()
+		scope := domain.OwnerScope(o)
+
+		// Un-entitled owner sees only base models.
+		list, err := e.catalog.List(ctx, o)
+		if err != nil || len(list) != 2 {
+			t.Fatalf("initial list = %+v, %v", list, err)
+		}
+
+		// Reorder visible models; hidden models stay in relative order [hidden-1, hidden-2].
+		if err := e.settings.ReorderModels(ctx, o, []string{"base-b", "base-a"}); err != nil {
+			t.Fatalf("ReorderModels = %v", err)
+		}
+
+		// Un-entitled owner can create personal BYOK model with hidden-1 key (no 409 oracle).
+		created, err := e.catalog.CreateModel(ctx, app.CreateModelInput{
+			Scope: scope, Key: "hidden-1", Name: "My Personal Hidden 1",
+		})
+		if err != nil || created.Key != "hidden-1" || created.Name != "My Personal Hidden 1" {
+			t.Fatalf("CreateModel(hidden-1) = %+v, %v", created, err)
+		}
+		// Creating hidden-1 a second time conflicts as expected for any owned model.
+		if _, err := e.catalog.CreateModel(ctx, app.CreateModelInput{
+			Scope: scope, Key: "hidden-1", Name: "Duplicate",
+		}); !errors.Is(err, app.ErrConflict) {
+			t.Fatalf("second CreateModel(hidden-1) = %v, want ErrConflict", err)
+		}
+		// Immediately visible without any channel binding yet, and deletable.
+		list, err = e.catalog.List(ctx, o)
+		if err != nil || len(list) != 3 {
+			t.Fatalf("list after CreateModel = %+v, %v", list, err)
+		}
+		if err := e.catalog.Delete(ctx, scope, created.ID, created.Version); err != nil {
+			t.Fatalf("Delete personal hidden-1 = %v", err)
+		}
+		// Later unlocking restores hidden-1 and preserves hidden-2 order.
+		allowed = true
+		list, err = e.catalog.List(ctx, o)
+		if err != nil || len(list) != 4 {
+			t.Fatalf("list after unlock = %+v, %v", list, err)
 		}
 	})
 }

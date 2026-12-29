@@ -107,10 +107,11 @@ type channelFile struct {
 	ID   string `yaml:"id"`
 	Name string `yaml:"name"`
 	// Label is a short tag shown beside the name; empty for none.
-	Label   string `yaml:"label"`
-	Format  string `yaml:"format"`
-	BaseURL string `yaml:"base_url"`
-	APIKey  string `yaml:"api_key"`
+	Label    string `yaml:"label"`
+	Currency string `yaml:"currency"`
+	Format   string `yaml:"format"`
+	BaseURL  string `yaml:"base_url"`
+	APIKey   string `yaml:"api_key"`
 	// APIKeyEnv names the variable holding the key; when set, its
 	// value replaces api_key (old conf.go).
 	APIKeyEnv string `yaml:"api_key_env"`
@@ -132,6 +133,7 @@ type channelFile struct {
 	// without it.
 	Credits *struct {
 		Grant float64 `yaml:"grant"`
+		Pool  string  `yaml:"pool"`
 	} `yaml:"credits"`
 
 	Sources []channelFile `yaml:"sources"`
@@ -286,7 +288,7 @@ func deployChannels(cs []channelFile, getenv func(string) string) ([]wire.Deploy
 		if c.APIKeyEnv != "" {
 			c.APIKey = getenv(c.APIKeyEnv)
 		}
-		ch := wire.DeployChannel{Formats: c.Formats, Endpoints: c.Endpoints, Params: c.Params, Disabled: c.Disabled, InlineImages: c.InlineImages, ID: c.ID, Name: c.Name, Label: c.Label, Format: c.Format, BaseURL: c.BaseURL,
+		ch := wire.DeployChannel{Formats: c.Formats, Endpoints: c.Endpoints, Params: c.Params, Disabled: c.Disabled, InlineImages: c.InlineImages, ID: c.ID, Name: c.Name, Label: c.Label, Currency: c.Currency, Format: c.Format, BaseURL: c.BaseURL,
 			Key: kernel.NewSecret(c.APIKey), UserIDField: c.UserIDField}
 		for _, m := range c.Models {
 			ch.Models = append(ch.Models, wire.DeployBinding{SourceOrder: m.SourceOrder, Formats: m.Formats, ID: m.ID, APIModelID: m.APIModelID, Input: m.InputPrice,
@@ -294,6 +296,7 @@ func deployChannels(cs []channelFile, getenv func(string) string) ([]wire.Deploy
 		}
 		if c.Credits != nil {
 			ch.Grant = &c.Credits.Grant
+			ch.CreditPool = c.Credits.Pool
 		}
 		if c.Sources != nil {
 			if c.APIKeyEnv != "" {

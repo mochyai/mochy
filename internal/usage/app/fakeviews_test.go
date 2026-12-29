@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/usage/domain"
 )
 
@@ -91,6 +92,10 @@ func (db *fakeDB) SiteHourly(_ context.Context, from, to time.Time) ([]SiteRow, 
 
 func (db *fakeDB) Requests(context.Context, kernel.OwnerID, Filter, Cursor, int) ([]RequestRow, Cursor, error) {
 	return nil, Cursor{}, nil
+}
+
+func (db *fakeDB) PositiveCreditedChannels(context.Context, store.Snapshot, kernel.OwnerID) ([]string, error) {
+	return nil, nil
 }
 
 type captureRequestsViews struct {

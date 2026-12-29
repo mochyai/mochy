@@ -32,7 +32,7 @@ type SettingsRepo interface {
 	ModelByKey(ctx context.Context, scope domain.Scope, key string) (*domain.CatalogModel, error)
 	ChannelOrder(ctx context.Context, owner kernel.OwnerID, system []string) ([]string, error)
 	SetChannelOrder(ctx context.Context, owner kernel.OwnerID, keys, system []string) error
-	ReorderModels(ctx context.Context, owner kernel.OwnerID, keys []string) error
+	ReorderModels(ctx context.Context, owner kernel.OwnerID, keys, hidden []string) error
 	ResetCatalog(ctx context.Context, owner kernel.OwnerID,
 		plan func(existing []*domain.CatalogModel) (keep, drop []*domain.CatalogModel, err error)) error
 	ResetChannels(ctx context.Context, owner kernel.OwnerID, chans []*domain.Channel, placed []domain.ChannelID,
@@ -92,14 +92,28 @@ func NewSettings(repo SettingsRepo, opts ...Option) *Settings {
 // ModelByKey and ChannelByKey address rows by client key; both are first
 // reads and materialise the owner's defaults.
 func (s *Settings) ModelByKey(ctx context.Context, owner kernel.OwnerID, key string) (ModelView, error) {
-	if err := s.opts.ensure(ctx, owner); err != nil {
+	var acc ChannelAccess
+	var hasAcc bool
+	if s.opts.System.ModelGated() && s.opts.System.officialOnly[key] {
+		var err error
+		if acc, err = s.opts.System.Access(ctx, owner); err != nil {
+			return ModelView{}, err
+		}
+		hasAcc = true
+		if err := s.opts.ensureFor(ctx, owner, acc); err != nil {
+			return ModelView{}, err
+		}
+	} else if err := s.opts.ensure(ctx, owner); err != nil {
 		return ModelView{}, err
 	}
 	m, err := s.repo.ModelByKey(ctx, domain.OwnerScope(owner), key)
 	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.Bundle()), nil
+	if hasAcc {
+		return s.opts.System.projectModelWith(acc, m, s.opts.Bundle())
+	}
+	return s.opts.System.projectModel(ctx, domain.OwnerScope(owner), m, s.opts.Bundle())
 }
 
 func (s *Settings) ChannelByKey(ctx context.Context, owner kernel.OwnerID, key string) (ChannelView, error) {
@@ -114,38 +128,53 @@ func (s *Settings) ChannelByKey(ctx context.Context, owner kernel.OwnerID, key s
 }
 
 // ChannelOrder is the owner's global channel order by client key, the
-// deployment channels the owner placed included.
+// visible deployment channels the owner placed included.
 func (s *Settings) ChannelOrder(ctx context.Context, owner kernel.OwnerID) ([]string, error) {
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return nil, err
 	}
-	return s.repo.ChannelOrder(ctx, owner, s.opts.System.Keys())
+	keys, err := s.opts.System.visibleKeys(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ChannelOrder(ctx, owner, keys)
 }
 
 // ReorderChannels sets the global channel order; keys must be exactly the
-// owner's channels, with any deployment channels placed among them. A
-// deployment channel left out is unplaced and goes after the owner's
+// owner's channels, with any visible deployment channels placed among them.
+// A deployment channel left out is unplaced and goes after the owner's
 // (old provider_repo.go Reorder).
 func (s *Settings) ReorderChannels(ctx context.Context, owner kernel.OwnerID, keys []string) error {
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return err
 	}
-	return s.repo.SetChannelOrder(ctx, owner, keys, s.opts.System.Keys())
+	sysKeys, err := s.opts.System.visibleKeys(ctx, owner)
+	if err != nil {
+		return err
+	}
+	return s.repo.SetChannelOrder(ctx, owner, keys, sysKeys)
 }
 
-// OfficialChannels lists the deployment's channels in configuration order
-// with where the owner placed each and the grant of each with a balance
+// OfficialChannels lists the visible deployment channels in configuration
+// order with where the owner placed each and the grant of each with a balance
 // (old OfficialChannels.List); none is an empty list. The owner's balance
 // is usage's.
 func (s *Settings) OfficialChannels(ctx context.Context, owner kernel.OwnerID) ([]OfficialChannel, error) {
 	if len(s.opts.System.entries) == 0 {
 		return []OfficialChannel{}, nil
 	}
-	order, err := s.ChannelOrder(ctx, owner)
+	if err := s.opts.ensure(ctx, owner); err != nil {
+		return nil, err
+	}
+	acc, err := s.opts.System.Access(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	return s.opts.System.officials(order, s.opts.Clock.Now()), nil
+	order, err := s.repo.ChannelOrder(ctx, owner, s.opts.System.visibleKeysOf(acc))
+	if err != nil {
+		return nil, err
+	}
+	return s.opts.System.officials(order, s.opts.Clock.Now(), acc), nil
 }
 
 // Reserved reports whether key is a deployment channel's, which an
@@ -153,12 +182,20 @@ func (s *Settings) OfficialChannels(ctx context.Context, owner kernel.OwnerID) (
 func (s *Settings) Reserved(key string) bool { return s.opts.System.Reserved(key) }
 
 // ReorderModels sets the catalog order; keys must be exactly the owner's
-// models.
+// visible models. Hidden deployment-only models are excluded from validation
+// and appended after the visible order inside the transaction.
 func (s *Settings) ReorderModels(ctx context.Context, owner kernel.OwnerID, keys []string) error {
 	if err := s.opts.ensure(ctx, owner); err != nil {
 		return err
 	}
-	return s.repo.ReorderModels(ctx, owner, keys)
+	var hidden []string
+	if s.opts.Catalog != nil {
+		var err error
+		if hidden, err = s.opts.Catalog.hiddenModelKeys(ctx, owner); err != nil {
+			return err
+		}
+	}
+	return s.repo.ReorderModels(ctx, owner, keys, hidden)
 }
 
 // ResetCatalog restores the default catalog (model rows 59, 73, 80).
@@ -169,13 +206,20 @@ func (s *Settings) ResetCatalog(ctx context.Context, owner kernel.OwnerID) error
 	if s.opts.Refresher != nil {
 		s.opts.Refresher.Refresh(ctx)
 	}
-	if err := s.opts.ensure(ctx, owner); err != nil {
+	var acc ChannelAccess
+	if s.opts.System.ModelGated() {
+		var err error
+		if acc, err = s.opts.System.Access(ctx, owner); err != nil {
+			return err
+		}
+	}
+	if err := s.opts.ensureFor(ctx, owner, acc); err != nil {
 		return err
 	}
 	var models []*domain.CatalogModel
 	if d := s.opts.Defaults; d != nil {
 		var err error
-		if models, err = d.models(domain.OwnerScope(owner)); err != nil {
+		if models, err = d.modelsFor(domain.OwnerScope(owner), s.opts.System, acc); err != nil {
 			return err
 		}
 	}

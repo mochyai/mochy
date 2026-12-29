@@ -49,14 +49,14 @@ func encodePriority(p domain.Priority) (string, error) {
 	return string(b), err
 }
 
-const modelCols = `id, owner, name, caps, client_key, context_window, max_output, compaction_threshold, compaction_mode, reference_model, instructions, priority, version, description`
+const modelCols = `id, owner, name, caps, client_key, context_window, max_output, compaction_threshold, compaction_mode, reference_model, instructions, priority, version, description, user_created`
 
 // loadModel reads the catalog row id matching where and its bindings in
 // priority order, in one statement: a model without bindings is one row
 // whose binding columns are empty and has = 0.
 func loadModel(q query.Q, id domain.ModelID, where string, args ...any) (domain.CatalogModelSnapshot, error) {
 	rows, err := q.Query(`SELECT m.id, m.owner, m.name, m.caps, m.client_key, m.context_window, m.max_output, m.compaction_threshold, m.compaction_mode, m.reference_model, m.instructions, m.priority,
-		m.version, m.description, CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END,
+		m.version, m.description, m.user_created, CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END,
 		COALESCE(b.channel_id, ''), COALESCE(b.upstream, ''), COALESCE(b.formats, 0)
 		FROM (SELECT `+modelCols+` FROM model_catalog WHERE `+where+` LIMIT 1) m
 		LEFT JOIN model_bindings b ON b.model_id = m.id ORDER BY b.pos`, args...)
@@ -65,16 +65,16 @@ func loadModel(q query.Q, id domain.ModelID, where string, args ...any) (domain.
 	}
 	defer rows.Close()
 	var (
-		s                                   domain.CatalogModelSnapshot
-		rowID, rowOwner, caps, prio, mode   string
-		window, maxOut, compaction, version int64
-		found                               bool
+		s                                                domain.CatalogModelSnapshot
+		rowID, rowOwner, caps, prio, mode                string
+		window, maxOut, compaction, version, userCreated int64
+		found                                            bool
 	)
 	for rows.Next() {
 		var has, fs int64
 		var ch, up string
 		if err := rows.Scan(&rowID, &rowOwner, &s.Name, &caps, &s.ClientKey, &window, &maxOut, &compaction, &mode, &s.ReferenceModel, &s.Instructions, &prio, &version,
-			&s.Description, &has, &ch, &up, &fs); err != nil {
+			&s.Description, &userCreated, &has, &ch, &up, &fs); err != nil {
 			return s, err
 		}
 		found = true
@@ -100,6 +100,7 @@ func loadModel(q query.Q, id domain.ModelID, where string, args ...any) (domain.
 	}
 	s.Priority = domain.Priority{Enabled: p.Enabled, Order: p.Order}
 	s.ID, s.Scope, s.Version = domain.ModelID(rowID), scopeOf(rowOwner), int(version)
+	s.UserCreated = userCreated != 0
 	s.CompactionThreshold = int(compaction)
 	s.CompactionMode = domain.CompactionMode(mode)
 	return s, nil
@@ -109,7 +110,7 @@ func loadModel(q query.Q, id domain.ModelID, where string, args ...any) (domain.
 // position and binding-priority order, in one statement.
 func loadModels(q query.Q, where string, args ...any) ([]domain.CatalogModelSnapshot, error) {
 	rows, err := q.Query(`SELECT m.id, m.owner, m.name, m.caps, m.client_key, m.context_window, m.max_output, m.compaction_threshold, m.compaction_mode, m.reference_model, m.instructions, m.priority,
-		m.version, m.description, CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END,
+		m.version, m.description, m.user_created, CASE WHEN b.model_id IS NULL THEN 0 ELSE 1 END,
 		COALESCE(b.channel_id, ''), COALESCE(b.upstream, ''), COALESCE(b.formats, 0)
 		FROM model_catalog m
 		LEFT JOIN model_bindings b ON b.model_id = m.id
@@ -123,10 +124,10 @@ func loadModels(q query.Q, where string, args ...any) ([]domain.CatalogModelSnap
 	for rows.Next() {
 		var (
 			rowID, rowOwner, name, caps, key, mode, ref, instr, prio, desc, ch, up string
-			window, maxOut, compaction, version, has, fs                           int64
+			window, maxOut, compaction, version, userCreated, has, fs              int64
 		)
 		if err := rows.Scan(&rowID, &rowOwner, &name, &caps, &key, &window, &maxOut, &compaction, &mode, &ref, &instr, &prio, &version,
-			&desc, &has, &ch, &up, &fs); err != nil {
+			&desc, &userCreated, &has, &ch, &up, &fs); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != domain.ModelID(rowID) {
@@ -150,6 +151,7 @@ func loadModels(q query.Q, where string, args ...any) ([]domain.CatalogModelSnap
 				CompactionMode:      domain.CompactionMode(mode),
 				ReferenceModel:      ref,
 				Instructions:        instr,
+				UserCreated:         userCreated != 0,
 				Priority:            domain.Priority{Enabled: p.Enabled, Order: p.Order},
 				Caps:                c,
 				Version:             int(version),
@@ -168,6 +170,16 @@ func loadModels(q query.Q, where string, args ...any) ([]domain.CatalogModelSnap
 // insertModel is create-if-absent at the given stored version, after the
 // owner's other models; a taken id or client key is a conflict.
 func insertModel(tx store.Tx, s domain.CatalogModelSnapshot, version int) error {
+	return insertModelRow(tx, s, version, true)
+}
+
+// insertModelIfAbsent inserts the model row when neither id nor client_key
+// exists yet, ignoring conflicts cleanly for idempotent seeding.
+func insertModelIfAbsent(tx store.Tx, s domain.CatalogModelSnapshot, version int) error {
+	return insertModelRow(tx, s, version, false)
+}
+
+func insertModelRow(tx store.Tx, s domain.CatalogModelSnapshot, version int, failOnConflict bool) error {
 	caps, err := encodeCaps(s.Caps)
 	if err != nil {
 		return err
@@ -181,11 +193,21 @@ func insertModel(tx store.Tx, s domain.CatalogModelSnapshot, version int) error 
 		key = string(s.ID)
 	}
 	res, err := query.Of(tx).Exec(`INSERT INTO model_catalog (`+modelCols+`, position)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(MAX(position) + 1, 0) FROM model_catalog WHERE owner = ?
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(MAX(position) + 1, 0) FROM model_catalog WHERE owner = ?
 		ON CONFLICT DO NOTHING`,
 		string(s.ID), ownerCol(s.Scope), s.Name, caps, key, s.Caps.Limits.ContextWindow, s.Caps.Limits.MaxOutput, s.CompactionThreshold,
-		string(s.CompactionMode), s.ReferenceModel, s.Instructions, prio, version, s.Description, ownerCol(s.Scope))
-	if err := cas(res, err, "catalog model", s.ID); err != nil {
+		string(s.CompactionMode), s.ReferenceModel, s.Instructions, prio, version, s.Description, boolInt(s.UserCreated), ownerCol(s.Scope))
+	if failOnConflict {
+		if err := cas(res, err, "catalog model", s.ID); err != nil {
+			return err
+		}
+		return writeBindings(tx, s.ID, s.Bindings)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
 		return err
 	}
 	return writeBindings(tx, s.ID, s.Bindings)

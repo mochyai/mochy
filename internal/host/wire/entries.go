@@ -263,7 +263,7 @@ func (s *stack) registerAgent(mux *http.ServeMux) {
 func (s *stack) registerModel(mux *http.ServeMux) {
 	m := s.Model
 	modelhttp.Register(mux, modelhttp.Services{
-		Credit:                modelapp.ManualCredit{DB: s.DB, Channels: m.Metered, Ledger: m.Ledger.Credit},
+		Credit:                modelapp.ManualCredit{DB: s.DB, Channels: m.Metered, BalanceKeys: m.System.BalanceKeys(), Ledger: m.Ledger.Credit},
 		Channels:              m.ChannelOps,
 		Catalog:               m.Models,
 		Router:                m.Router,

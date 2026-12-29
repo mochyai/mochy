@@ -84,7 +84,7 @@ func (c *call) nextOuter(ctx context.Context) (domain.Candidate, error) {
 // channel disabled meanwhile applies at once (D-model-app-28), and places
 // the round on the chain.
 func (c *call) reload(ctx context.Context) error {
-	route, in, _, bundle, err := c.r.resolve(ctx, c.spec.Owner, c.model, "", c.spec.Thinking, c.spec.Search != nil)
+	route, in, _, bundle, acc, err := c.r.resolve(ctx, c.spec.Owner, c.model, "", c.spec.Thinking, c.spec.Search != nil)
 	err = searchRouteErr(c.spec, in, err)
 	if errors.Is(err, domain.ErrNoCandidate) || errors.Is(err, domain.ErrNoReadyCandidate) {
 		return noChannel(err)
@@ -104,6 +104,10 @@ func (c *call) reload(ctx context.Context) error {
 	placed, err := c.place(&st)
 	if err != nil {
 		c.mu.Unlock()
+		var goneErr *domain.ChannelGoneError
+		if errors.As(err, &goneErr) && c.r.opts.System.ChannelHidden(acc, goneErr.Channel.ID) {
+			return noChannel(domain.ErrNoCandidate)
+		}
 		return startError(err)
 	}
 	var fb *Fallback
@@ -113,7 +117,7 @@ func (c *call) reload(ctx context.Context) error {
 		c.savedServedAt = time.Time{}
 		c.warmAt = time.Time{}
 		c.savedWarmAt = time.Time{}
-		if placed.Gone != nil {
+		if placed.Gone != nil && !c.r.opts.System.ChannelHidden(acc, placed.Gone.ID) {
 			fb = &Fallback{From: *placed.Gone, To: c.Candidates[c.At].Ref(), Reason: domain.ReasonChannelUnavailable,
 				Attempt: c.At, Err: &domain.ChannelGoneError{Channel: *placed.Gone}}
 		}

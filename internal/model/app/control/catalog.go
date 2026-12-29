@@ -70,7 +70,7 @@ func (s *Catalog) Get(ctx context.Context, scope domain.Scope, id domain.ModelID
 	if err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.Bundle()), nil
+	return s.opts.System.projectModel(ctx, scope, m, s.opts.Bundle())
 }
 
 func (s *Catalog) Create(ctx context.Context, scope domain.Scope, name string, caps domain.Capabilities) (ModelView, error) {
@@ -78,10 +78,13 @@ func (s *Catalog) Create(ctx context.Context, scope domain.Scope, name string, c
 	if err != nil {
 		return ModelView{}, err
 	}
+	if !scope.IsSystem() {
+		m.MarkUserCreated()
+	}
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.Bundle()), nil
+	return s.opts.System.projectModel(ctx, scope, m, s.opts.Bundle())
 }
 
 func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
@@ -89,6 +92,19 @@ func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.Model
 	m, err := s.models.Get(ctx, scope, id)
 	if err != nil {
 		return ModelView{}, err
+	}
+	var acc ChannelAccess
+	var hasAcc bool
+	if !scope.IsSystem() && s.opts.System.gate != nil {
+		if s.opts.System.officialOnly[m.ClientKey()] && !m.Personal() {
+			if acc, err = s.opts.System.Access(ctx, scope.Owner()); err != nil {
+				return ModelView{}, err
+			}
+			hasAcc = true
+			if !s.opts.System.ModelVisibleOf(acc, m.ClientKey(), m.Personal()) {
+				return ModelView{}, ErrNotFound
+			}
+		}
 	}
 	if m.Version() != version {
 		return ModelView{}, fmt.Errorf("%w: model %s at version %d, not %d", ErrConflict, id, m.Version(), version)
@@ -99,7 +115,10 @@ func (s *Catalog) apply(ctx context.Context, scope domain.Scope, id domain.Model
 	if err := s.models.Save(ctx, m); err != nil {
 		return ModelView{}, err
 	}
-	return modelViewOf(m, s.opts.Bundle()), nil
+	if hasAcc {
+		return s.opts.System.projectModelWith(acc, m, s.opts.Bundle())
+	}
+	return s.opts.System.projectModel(ctx, scope, m, s.opts.Bundle())
 }
 
 func (s *Catalog) UpdateCapabilities(ctx context.Context, scope domain.Scope, id domain.ModelID, version int,
@@ -131,28 +150,82 @@ func (s *Catalog) ReorderBindings(ctx context.Context, scope domain.Scope, id do
 }
 
 // Delete is idempotent; deletion has no invariant, so the repository
-// deletes by version (D-model-app-12).
+// deletes by version (D-model-app-12). Non-personal deployment-only seed
+// models cannot be deleted by owners; hidden ones are treated as absent.
 func (s *Catalog) Delete(ctx context.Context, scope domain.Scope, id domain.ModelID, version int) error {
+	var deletedKey string
+	if !scope.IsSystem() && len(s.opts.System.officialOnly) > 0 {
+		m, err := s.models.Get(ctx, scope, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if s.opts.System.officialOnly[m.ClientKey()] && !m.Personal() {
+			return nil
+		}
+		deletedKey = m.ClientKey()
+	}
 	err := s.models.Delete(ctx, scope, id, version)
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
+	if err == nil && deletedKey != "" && s.opts.Defaults != nil {
+		s.opts.Defaults.ForgetOfficial(scope.Owner(), deletedKey)
+	}
 	return err
 }
 
+// hiddenModelKeys returns deployment-only model keys currently hidden from owner.
+func (s *Catalog) hiddenModelKeys(ctx context.Context, owner kernel.OwnerID) ([]string, error) {
+	if !s.opts.System.ModelGated() {
+		return nil, nil
+	}
+	acc, err := s.opts.System.Access(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.listing.Models(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	var hidden []string
+	for _, e := range entries {
+		if !s.opts.System.ModelVisibleOf(acc, e.Key, e.Personal()) {
+			hidden = append(hidden, e.Key)
+		}
+	}
+	return hidden, nil
+}
+
 // List materialises the owner's defaults on the first read. A model a
-// deployment channel serves is available.
+// visible deployment channel serves is available; deployment-only models with
+// neither owner ownership nor a visible deployment channel are hidden.
 func (s *Catalog) List(ctx context.Context, owner kernel.OwnerID) ([]ModelEntry, error) {
-	if err := s.opts.ensure(ctx, owner); err != nil {
+	acc, err := s.opts.System.Access(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.opts.ensureFor(ctx, owner, acc); err != nil {
 		return nil, err
 	}
 	b := s.opts.Bundle()
 	es, err := s.listing.Models(ctx, owner)
-	for i, e := range es {
-		es[i].Available = e.Available || s.opts.System.serves(e.Key)
-		es[i].Caps = b.EffectiveCapabilities(e.Key, e.Caps)
+	if err != nil {
+		return nil, err
 	}
-	return es, err
+	out := make([]ModelEntry, 0, len(es))
+	for _, e := range es {
+		if !s.opts.System.ModelVisibleOf(acc, e.Key, e.Personal()) {
+			continue
+		}
+		e.Available = e.Available || s.opts.System.servesAllowed(e.Key, acc)
+		e.Priority = s.opts.System.filterPriority(acc, e.Priority)
+		e.Caps = b.EffectiveCapabilities(e.Key, e.Caps)
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // RunModelKey resolves a persisted run's model for display. Current runs
@@ -193,6 +266,9 @@ func (s *Catalog) Keys(ctx context.Context, ids []domain.ModelID) (map[domain.Mo
 func (s *Catalog) Capabilities(ctx context.Context, owner kernel.OwnerID, id domain.ModelID) (Capabilities, error) {
 	m, err := s.models.GetVisible(ctx, owner, id)
 	if err != nil {
+		return Capabilities{}, err
+	}
+	if err := s.opts.System.requireModelVisible(ctx, owner, m); err != nil {
 		return Capabilities{}, err
 	}
 	b := s.opts.Bundle()

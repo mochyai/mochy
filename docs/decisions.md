@@ -546,10 +546,11 @@
   电脑单独执行不查准入，需要展示已挂载工作区时按当前权限过滤。终端随 25 秒心跳、预览随 30 秒授权检查复核沙箱准入。
   停止进程仍可清理，监控跳过受限周期。历史工具卡只读当前状态，新拒绝事件由账号状态层统一刷新。
   新增账表在回滚后保留。
-
 ## 退出 eino 改用纯标准库 `internal/llm`，工具展示元数据扁平化
 
 - **选了什么**：① 删除 `github.com/cloudwego/eino` 与 `github.com/eino-contrib/jsonschema` 依赖，引入纯标准库 L0 包 `internal/llm`（零内部依赖、零第三方依赖，纳入 `archtest` 的 `pureLanguage`），承载消息、工具契约、有序 JSON Schema、模型接口与泛型流管道。`model/app` 的 `Router.RunInternal` 改为原生循环，`ModelFailover` 为本包原生类型，各协议行删除 eino 回调桩；删除 `docs/knowledge/eino.md`（先将“流式用量已返回、下一帧读取失败”条目迁入 `docs/knowledge/model-protocols.md`），并在 `archtest` 的 `rule3` 中对生产与测试代码硬禁止 `github.com/cloudwego/eino` 和 `github.com/eino-contrib`。② 工具展示元数据取消 `tool_display` 嵌套和线上的 `kind` 字段，改为扁平顶层同级键（`command`、`grep`、`glob`、`tree`、`delete`、`read`、`web_search`、`skill`），Profile 3 的 `metadata["mochy.display"]` 信封结构保持不变；共享编码与预算裁剪收口到 `internal/tool/display.go`（`MaxDisplayBytes`、`EncodedLen`、`FitDisplayPrefix`、`SetDisplay`、`EncodeDisplay`）。
 - **没选什么**：继续保留 eino 仅作类型库或留在 `model/app`、`toolrt` 中；在 `tool_display` 下继续保留嵌套和冗余 `kind`；改写 Profile 3 外层信封格式。
 - **为什么**：各协议行早已迁至各家官方 SDK，运行循环也已自驱，保留 eino 只剩下类型别名、死回调桩与数十个间接依赖（含 sonic 等），而 `eino-contrib/jsonschema` 同样已被 `internal/llm` 的有序 schema 取代。工具展示键扁平化后与 `background_task`、`sandbox_locked` 同级，消除多余嵌套和重复类型判别，前后端共用单一结构契约。
 - **何时重新考虑**：需要引入跨厂商统一编排标准接口，或工具展示元数据需要多态嵌套结构时再单独评估；历史数据与线上协议兼容仍由 `msg/wire` 黄金测试、`internal/host/wire/tool_snapshots_golden_test.go`（30 个工具快照字节级锁）与 `internal/run/sse/streams_test.go` 守住。
+
+- 部署渠道扩展接缝保持领域中立：部署渠道支持可选 3 位大写 ISO 4217 展示币种 `currency`（禁止写在聚合内部来源上，经 `ExtensionDeps.ChannelCurrencies` 与 `GET /api/channels/official` 透传）；`ExtensionDeps` 提供 `DeploymentChannels`、`AccountTimeZone` 与 `PositiveCreditedChannels`（同一套可移植 SQL 查出余额大于 0 且有入账记录的渠道）；`ExtensionRuntime` 提供 `ChannelGate`（按账号过滤官方渠道列表且先过滤再查余额、避免触发隐藏渠道首次赠额；按需补种当前可见部署专属模型，并通过可回滚的 `model_catalog.user_created` 列区分用户自建个人模型与部署种子行，避免未授权用户创建同名个人模型时触发 409 探测；统一过滤对外投影中的 `Priority.Order`、Agent `default_config`、隐藏旧路由切换通知、`ChannelGoneError` 与 `CallStop`，纯个人路由跳过门禁，每次上游尝试前复核；安装 `ChannelGate` 时保留整个 `managed:` 前缀防枚举）、`OnTimeZoneChanged`（仅在时区实际变更时于同一数据库写事务内回调，失败整体回滚）与 `WrapAuthed`（挂在鉴权中间件之后并透传原始 `ResponseWriter` 能力）。前端经 `onTimeZoneSaved` 与 `onModelPrefChanged`（`pref-changed` 的 `model`/`*` 主题）刷新官方渠道与模型目录，保留服务端返回且可用的部署专属模型并禁止删除，`DeploymentStandalonePage.hidden` 控制导航入口显隐。

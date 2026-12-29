@@ -1,5 +1,6 @@
 import { useAgentStore } from '@/features/agent/stores/agentStore'
 import { onRuntimeApiOriginChange } from '@/shared/api/base'
+import { notifyModelPrefChanged } from '@/shared/lib/modelAccessEvents'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { onMounted, onScopeDispose, readonly, ref, type Ref } from 'vue'
 import { streamActivity, type ActivityUpdate } from '../api/activityApi'
@@ -104,6 +105,9 @@ export function useConversationActivity() {
         (topic) => {
           if (disposed || controller !== current || current.signal.aborted) return
           void preferences.reloadPreferenceTopic(topic)
+          if (topic === 'model' || topic === '*') {
+            notifyModelPrefChanged()
+          }
         },
         () => {
           if (disposed || controller !== current || current.signal.aborted) return

@@ -32,6 +32,10 @@ type Accounts interface {
 	Create(ctx context.Context, acc domain.Account, e domain.AccountRegistered) error
 	// Save returns ErrVersionConflict when the stored version is not expectedVersion.
 	Save(ctx context.Context, acc domain.Account, expectedVersion uint64, e domain.ProfileChanged) error
+	// SaveTimeZone saves acc and invokes hook (when non-nil) inside the same
+	// write transaction after the update and preference hint succeed, passing
+	// the transaction's context. Returning an error rolls back the transaction.
+	SaveTimeZone(ctx context.Context, acc domain.Account, expectedVersion uint64, e domain.ProfileChanged, hook func(context.Context, store.Tx) error) error
 }
 
 // SessionStore keeps the deployment's sessions by the SHA-256 of their

@@ -52,6 +52,9 @@ func (r failingModelDefaultsRepo) Materialized(context.Context, kernel.OwnerID) 
 func (r failingModelDefaultsRepo) Materialize(context.Context, kernel.OwnerID, modelapp.Seed) (bool, error) {
 	return false, nil
 }
+func (r failingModelDefaultsRepo) EnsureModels(context.Context, kernel.OwnerID, []*modeldomain.CatalogModel) error {
+	return nil
+}
 func (r failingModelDefaultsRepo) ModelByKey(context.Context, modeldomain.Scope, string) (*modeldomain.CatalogModel, error) {
 	return nil, r.err
 }

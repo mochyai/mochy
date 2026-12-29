@@ -1,13 +1,44 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useOfficialChannelStore } from './officialChannelStore'
 import { officialChannelExhausted, type OfficialChannel } from '../types'
 
 const mockFetchOfficialChannels = vi.fn()
+const resetListeners: (() => void)[] = []
+const originListeners: (() => void)[] = []
+const timeZoneListeners: (() => void)[] = []
 
 vi.mock('@/features/provider/api/providerApi', () => ({
   fetchOfficialChannels: () => mockFetchOfficialChannels(),
 }))
+vi.mock('@/shared/lib/accountReset', () => ({
+  onAccountReset: (cb: () => void) => {
+    resetListeners.push(cb)
+    return () => {
+      const idx = resetListeners.indexOf(cb)
+      if (idx >= 0) resetListeners.splice(idx, 1)
+    }
+  },
+}))
+vi.mock('@/shared/api/timeZoneApi', () => ({
+  onTimeZoneSaved: (cb: () => void) => {
+    timeZoneListeners.push(cb)
+    return () => {
+      const idx = timeZoneListeners.indexOf(cb)
+      if (idx >= 0) timeZoneListeners.splice(idx, 1)
+    }
+  },
+}))
+vi.mock('@/shared/api/base', () => ({
+  onRuntimeApiOriginChange: (cb: () => void) => {
+    originListeners.push(cb)
+    return () => {
+      const idx = originListeners.indexOf(cb)
+      if (idx >= 0) originListeners.splice(idx, 1)
+    }
+  },
+}))
+
+import { useOfficialChannelStore } from './officialChannelStore'
 
 const channel = (overrides: Partial<OfficialChannel> = {}): OfficialChannel => ({
   id: 'managed:official',
@@ -21,6 +52,9 @@ const channel = (overrides: Partial<OfficialChannel> = {}): OfficialChannel => (
 
 describe('useOfficialChannelStore', () => {
   beforeEach(() => {
+    resetListeners.length = 0
+    originListeners.length = 0
+    timeZoneListeners.length = 0
     setActivePinia(createPinia())
     vi.clearAllMocks()
   })
@@ -69,6 +103,65 @@ describe('useOfficialChannelStore', () => {
 
       expect(store.channels).toEqual([channel()])
       warn.mockRestore()
+    })
+
+    it('drops stale responses when a newer request or account reset happens first', async () => {
+      let resolveFirst!: (rows: OfficialChannel[]) => void
+      let resolveSecond!: (rows: OfficialChannel[]) => void
+      mockFetchOfficialChannels
+        .mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+        .mockImplementationOnce(() => new Promise((r) => (resolveSecond = r)))
+
+      const store = useOfficialChannelStore()
+      const p1 = store.loadFromApi()
+      const p2 = store.loadFromApi()
+
+      resolveSecond([channel({ id: 'managed:new', currency: 'USD' })])
+      await p2
+      resolveFirst([channel({ id: 'managed:old', currency: 'CNY' })])
+      await p1
+
+      expect(store.channels.map((c) => c.id)).toEqual(['managed:new'])
+      expect(store.channels[0]?.currency).toBe('USD')
+      expect(store.loaded).toBe(true)
+
+      resetListeners.forEach((cb) => cb())
+      expect(store.channels).toEqual([])
+      expect(store.loaded).toBe(false)
+    })
+
+    it('clears state on runtime API origin change', async () => {
+      mockFetchOfficialChannels.mockResolvedValue([channel({ id: 'managed:old' })])
+      const store = useOfficialChannelStore()
+      await store.loadFromApi()
+      expect(store.channels).toHaveLength(1)
+
+      originListeners.forEach((cb) => cb())
+      expect(store.channels).toEqual([])
+      expect(store.loaded).toBe(false)
+    })
+
+    it('reloads channels after a time zone save once loading has started', async () => {
+      let resolveFirst!: (rows: OfficialChannel[]) => void
+      mockFetchOfficialChannels.mockImplementationOnce(() => new Promise((r) => (resolveFirst = r)))
+      const store = useOfficialChannelStore()
+
+      timeZoneListeners.forEach((cb) => cb())
+      expect(mockFetchOfficialChannels).not.toHaveBeenCalled()
+
+      const first = store.loadFromApi()
+      expect(mockFetchOfficialChannels).toHaveBeenCalledTimes(1)
+
+      mockFetchOfficialChannels.mockResolvedValueOnce([channel({ id: 'managed:after' })])
+      timeZoneListeners.forEach((cb) => cb())
+      expect(mockFetchOfficialChannels).toHaveBeenCalledTimes(2)
+
+      // Stale response from before the time-zone save must not overwrite the fresh list.
+      resolveFirst([channel({ id: 'managed:before' })])
+      await first
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.channels.map((c) => c.id)).toEqual(['managed:after'])
     })
   })
 

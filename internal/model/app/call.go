@@ -22,6 +22,9 @@ var (
 	errNoNextCandidate = errors.New("model: no next candidate")
 	// errSkipped is a retry wait or a call the user cut short to switch.
 	errSkipped = errors.New("channel skipped by the user")
+	// errChannelHidden marks a mid-run denial by the deployment channel gate so
+	// failover suppresses user-facing notices naming the hidden channel.
+	errChannelHidden = errors.New("model: channel hidden")
 )
 
 // call is the channel chain of one Bound: every wrapper and the failover
@@ -52,6 +55,7 @@ type call struct {
 	verdict             domain.Decision
 	dest                int
 	destUser            bool // dest is the provider a switch named
+	hiddenSwitch        bool // current switch originated from a hidden-channel denial
 	claimed             bool // the branch's row holds this run's chain
 	higherHopSkipped    bool // a bound machine hop ahead of Candidates[0] was skipped
 	servedAt            time.Time
@@ -96,12 +100,15 @@ func (c *call) mediaCtx() media.CallContext {
 // cannot start, unavailable when the branch's channel is gone with nothing
 // else to call.
 func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
-	route, in, model, bundle, err := r.resolve(ctx, spec.Owner, spec.Model, spec.Branch, spec.Thinking, spec.Search != nil)
+	route, in, model, bundle, acc, err := r.resolve(ctx, spec.Owner, spec.Model, spec.Branch, spec.Thinking, spec.Search != nil)
 	err = searchRouteErr(spec, in, err)
 	if err != nil && !errors.Is(err, domain.ErrNoCandidate) && !errors.Is(err, domain.ErrNoReadyCandidate) {
 		return Bound{}, err
 	}
 	if spec.Run != "" && in.Route != nil && in.Route.Run == spec.Run && in.Route.Stopped != nil {
+		if r.opts.System.ChannelHidden(acc, in.Route.Stopped.Channel.ID) {
+			return Bound{}, noChannel(domain.ErrNoReadyCandidate)
+		}
 		return Bound{}, routeStopToCallError(in.Route.Stopped)
 	}
 	var effCaps domain.Capabilities
@@ -118,7 +125,15 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 	st, serr := c.place(in.Route)
 	var goneErr *domain.ChannelGoneError
 	switch {
-	case errors.As(serr, &goneErr) || serr != nil && err == nil:
+	case errors.As(serr, &goneErr):
+		if r.opts.System.ChannelHidden(acc, goneErr.Channel.ID) {
+			if err != nil {
+				return Bound{}, noChannel(err)
+			}
+			return Bound{}, noChannel(domain.ErrNoCandidate)
+		}
+		return Bound{}, startError(serr)
+	case serr != nil && err == nil:
 		return Bound{}, startError(serr)
 	case err != nil:
 		return Bound{}, noChannel(err)
@@ -161,7 +176,7 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 	if err := c.restoreInner(in.Route); err != nil {
 		return Bound{}, err
 	}
-	if st.Gone != nil {
+	if st.Gone != nil && !r.opts.System.ChannelHidden(acc, st.Gone.ID) {
 		c.notifySwitch(Fallback{From: *st.Gone, To: c.Candidates[c.At].Ref(), Reason: domain.ReasonChannelUnavailable,
 			Attempt: c.At, Err: &domain.ChannelGoneError{Channel: *st.Gone}})
 	}
@@ -199,7 +214,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 	var skippedLeaf *domain.Candidate
 	var fromInnerStop, innerUpstreamFail bool
 	if c.inner != nil {
-		sourceFailure := !f.SlowTTFT && !f.HardTimeout && f.Setup != domain.ReasonCreditsExhausted
+		sourceFailure := !f.SlowTTFT && !f.HardTimeout && f.Setup != domain.ReasonCreditsExhausted && f.Setup != domain.ReasonChannelUnavailable
 		switch {
 		case !f.Skipped && sourceFailure:
 			src := c.sourceID(public, cand)
@@ -311,7 +326,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		c.machineRetry = false
 		c.machineRecovering = false
 	}
-	c.verdict, c.dest, c.destUser, c.quiet, c.retryBudget = d, dest, user, d.Quiet, d.Budget
+	c.verdict, c.dest, c.destUser, c.hiddenSwitch, c.quiet, c.retryBudget = d, dest, user, errors.Is(logErr, errChannelHidden), d.Quiet, d.Budget
 	if d.Inline {
 		c.media.Refuse(cand.Channel)
 	}
@@ -323,6 +338,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		maps.Copy(c.Spent, path)
 	}
 	var save *domain.RouteState
+	hiddenStop := errors.Is(logErr, errChannelHidden)
 	if canSalvage && (d.Verdict == domain.Retry || d.Verdict == domain.Switch || d.Verdict == domain.Stop) {
 		c.verdict = domain.Decision{}
 		switch d.Verdict {
@@ -332,12 +348,23 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		case domain.Switch:
 			fb := c.advanceLocked(d)
 			s := c.routeState()
-			c.salvage = &Salvage{Split: split, NextRoute: &s, Fallback: &fb}
+			var fbPtr *Fallback
+			if !hiddenStop {
+				fbPtr = &fb
+			}
+			c.salvage = &Salvage{Split: split, NextRoute: &s, Fallback: fbPtr}
 		case domain.Stop:
-			stopCE := withCallStop(err, f, d.Stop, cand, now)
-			s := c.stopRouteStateLocked(d, cand, callErrorToRouteStop(stopCE))
-			c.salvage = &Salvage{Split: split, NextRoute: &s, StopErr: stopCE}
-			err = stopCE
+			if hiddenStop {
+				stopCE := noChannel(domain.ErrNoReadyCandidate)
+				s := c.stopRouteStateLocked(d, cand, nil)
+				c.salvage = &Salvage{Split: split, NextRoute: &s, StopErr: stopCE}
+				err = stopCE
+			} else {
+				stopCE := withCallStop(err, f, d.Stop, cand, now)
+				s := c.stopRouteStateLocked(d, cand, callErrorToRouteStop(stopCE))
+				c.salvage = &Salvage{Split: split, NextRoute: &s, StopErr: stopCE}
+				err = stopCE
+			}
 		}
 	} else if d.Verdict == domain.Stop {
 		// A run that stops on failure must not stay sticky to the failed
@@ -346,11 +373,15 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		// by hand with channels left it does not, and continuing stays on it.
 		s := c.stopRouteStateLocked(d, cand, nil)
 		save = &s
-		var ce *CallError
-		if errors.As(err, &ce) {
-			cp := *ce
-			cp.Stop = &CallStop{Kind: d.Stop, Channel: cand.Ref(), At: now}
-			err = &cp
+		if hiddenStop {
+			err = noChannel(domain.ErrNoReadyCandidate)
+		} else {
+			var ce *CallError
+			if errors.As(err, &ce) {
+				cp := *ce
+				cp.Stop = &CallStop{Kind: d.Stop, Channel: cand.Ref(), At: now}
+				err = &cp
+			}
 		}
 	}
 	recordFail := (giveUp || d.Verdict == domain.End) &&
@@ -404,15 +435,23 @@ func (c *call) failoverModel(ctx context.Context, _ uint, _ error) (llm.BaseChat
 	c.verdict = domain.Decision{}
 	var fb *Fallback
 	var save domain.RouteState
+	var switched bool
 	if d.Verdict == domain.Switch {
+		hidden := c.hiddenSwitch
+		c.hiddenSwitch = false
 		f := c.advanceLocked(d)
-		fb, save = &f, c.routeState()
+		save, switched = c.routeState(), true
+		if !hidden {
+			fb = &f
+		}
 	}
 	c.pending = true
 	tools := c.tools
 	c.mu.Unlock()
 	if fb != nil {
 		c.notifySwitch(*fb)
+	}
+	if switched {
 		c.saveRoute(ctx, save)
 	}
 	return &candidateModel{c: c, tools: tools}, nil
