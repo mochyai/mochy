@@ -228,13 +228,22 @@ export interface SessionMessageImagePart {
   base64data?: string
   url?: string
   mime_type?: string
-  extra?: { s3_key?: string; ref?: string; quoted_ref?: string }
+  extra?: { s3_key?: string; ref?: string; quoted_ref?: string; file_id?: string; size?: number }
+}
+
+export interface SessionMessageFilePart {
+  url?: string
+  mime_type?: string
+  name?: string
+  size?: number
+  extra?: { s3_key?: string; file_id?: string }
 }
 
 export interface SessionMessageInputPart {
   type: string
   text?: string
   image?: SessionMessageImagePart
+  file?: SessionMessageFilePart
 }
 
 export interface SessionMessageOutputPart {
@@ -486,6 +495,14 @@ export interface InboxSnapshotResponse {
 export type InboxDelivery = 'next_call' | 'run_end'
 export type InboxDeliveryRequest = InboxDelivery | 'now'
 
+export interface InboxEntryAttachment {
+  key?: string
+  file_id?: string
+  name?: string
+  mime_type?: string
+  size?: number
+}
+
 // Live view of a delivered or withdrawn inbox item (CUSTOM inbox_delivered / inbox_withdrawn).
 export interface InboxEntry {
   content_at?: number
@@ -498,6 +515,8 @@ export interface InboxEntry {
   files?: string[]
   // Aligned with files: the attachment a file quotes, '' for an upload.
   quoted_refs?: string[]
+  attachments?: InboxEntryAttachment[]
+  part_order?: Array<'image' | 'file'>
 }
 
 export interface QueuedTurnResponse extends QueuedMessageResponse {

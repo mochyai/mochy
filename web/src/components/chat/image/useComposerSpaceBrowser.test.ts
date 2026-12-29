@@ -453,4 +453,229 @@ describe('useComposerSpaceBrowser', () => {
     await vi.advanceTimersByTimeAsync(250)
     expect(fetchCloudFilesMock).toHaveBeenCalledTimes(callsBeforeUnmount)
   })
+
+  it('paginates incrementally past 100 folders and files with .agents filtered using raw offset', async () => {
+    // Page 1 returns 100 raw items: 1 .agents folder (filtered out) + 60 folders + 39 files.
+    const page1: CloudFile[] = [
+      makeEntry({ id: 'dir-agents', name: '.agents', path: '.agents', is_dir: true }),
+      ...Array.from({ length: 60 }, (_, i) =>
+        makeEntry({
+          id: `dir-${i}`,
+          name: `Folder-${String(i).padStart(3, '0')}`,
+          path: `Folder-${String(i).padStart(3, '0')}`,
+          is_dir: true,
+        })
+      ),
+      ...Array.from({ length: 39 }, (_, i) =>
+        makeEntry({
+          id: `file-${i}`,
+          file_id: `fid-${i}`,
+          name: `doc-${String(i).padStart(3, '0')}.txt`,
+          path: `doc-${String(i).padStart(3, '0')}.txt`,
+          content_type: 'text/plain',
+        })
+      ),
+    ]
+    // Page 2 returns 25 raw items (including 1 duplicate key and 1 .agents entry) -> total 125.
+    const page2: CloudFile[] = [
+      makeEntry({
+        id: 'file-38',
+        file_id: 'fid-38',
+        name: 'doc-038.txt',
+        path: 'doc-038.txt',
+        content_type: 'text/plain',
+      }),
+      makeEntry({
+        id: 'agents-sub',
+        name: '.agents/config.json',
+        path: '.agents/config.json',
+        content_type: 'application/json',
+      }),
+      ...Array.from({ length: 5 }, (_, i) =>
+        makeEntry({
+          id: `dir-${60 + i}`,
+          name: `Folder-${String(60 + i).padStart(3, '0')}`,
+          path: `Folder-${String(60 + i).padStart(3, '0')}`,
+          is_dir: true,
+        })
+      ),
+      ...Array.from({ length: 18 }, (_, i) =>
+        makeEntry({
+          id: `file-${39 + i}`,
+          file_id: `fid-${39 + i}`,
+          name: `doc-${String(39 + i).padStart(3, '0')}.txt`,
+          path: `doc-${String(39 + i).padStart(3, '0')}.txt`,
+          content_type: 'text/plain',
+        })
+      ),
+    ]
+
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse(page1, { total: 125, offset: 0 }))
+    const { wrapper, browser } = mountBrowser({ open: true })
+    await flushPromises()
+
+    expect(browser.folderEntries.value).toHaveLength(60)
+    expect(browser.fileEntries.value).toHaveLength(39)
+    expect(browser.hasMore.value).toBe(true)
+    expect(browser.isLoadingMore.value).toBe(false)
+
+    // In-flight loadMore deduplicates concurrent calls and requests raw offset 100 (not 99).
+    let resolvePage2!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolvePage2 = resolve
+        })
+    )
+    const p1 = browser.loadMore()
+    const p2 = browser.loadMore()
+    expect(browser.isLoadingMore.value).toBe(true)
+    expect(fetchCloudFilesMock).toHaveBeenLastCalledWith(undefined, 100, 100, '')
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(2)
+
+    resolvePage2(makeListResponse(page2, { total: 125, offset: 100 }))
+    await Promise.all([p1, p2])
+
+    expect(browser.isLoadingMore.value).toBe(false)
+    expect(browser.hasMore.value).toBe(false)
+    expect(browser.folderEntries.value).toHaveLength(65)
+    expect(browser.fileEntries.value).toHaveLength(57)
+
+    // No-op once hasMore is false.
+    await browser.loadMore()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('does not falsely report hasMore when 100 raw items include a filtered .agents entry and total is 100', async () => {
+    const exact100: CloudFile[] = [
+      makeEntry({ id: 'dir-agents', name: '.agents', path: '.agents', is_dir: true }),
+      ...Array.from({ length: 99 }, (_, i) =>
+        makeEntry({
+          id: `f-${i}`,
+          file_id: `fid-${i}`,
+          name: `f-${i}.txt`,
+          path: `f-${i}.txt`,
+          content_type: 'text/plain',
+        })
+      ),
+    ]
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse(exact100, { total: 100, offset: 0 }))
+    const { wrapper, browser } = mountBrowser({ open: true })
+    await flushPromises()
+
+    expect(browser.fileEntries.value).toHaveLength(99)
+    expect(browser.hasMore.value).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('supports search pagination, stops on empty page, recovers from loadMore error, and ignores stale pages', async () => {
+    vi.useFakeTimers()
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse([], { total: 0 }))
+    const { wrapper, open, browser } = mountBrowser({ open: true })
+    await flushPromises()
+
+    // Search returning first page with total > 100
+    const searchPage1 = Array.from({ length: 100 }, (_, i) =>
+      makeEntry({
+        id: `s-${i}`,
+        file_id: `sf-${i}`,
+        name: `match-${i}.txt`,
+        path: `sub/match-${i}.txt`,
+        content_type: 'text/plain',
+      })
+    )
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse(searchPage1, { total: 150, offset: 0 })
+    )
+    browser.searchQuery.value = 'match'
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(180)
+    await flushPromises()
+    expect(browser.hasMore.value).toBe(true)
+
+    // Network error during loadMore keeps loaded items and allows retry
+    fetchCloudFilesMock.mockRejectedValueOnce(new Error('temporary failure'))
+    await browser.loadMore()
+    expect(browser.isLoadingMore.value).toBe(false)
+    expect(browser.errorMessage.value).toBe('')
+    expect(browser.fileEntries.value).toHaveLength(100)
+    expect(browser.hasMore.value).toBe(true)
+
+    // Empty page from server stops hasMore cleanly
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse([], { total: 150, offset: 100 }))
+    await browser.loadMore()
+    expect(fetchCloudFilesMock).toHaveBeenLastCalledWith('match', 100, 100, undefined)
+    expect(browser.hasMore.value).toBe(false)
+
+    // Navigating into a folder while loadMore is in flight ignores the stale page response
+    const folderPage1 = Array.from({ length: 100 }, (_, i) =>
+      makeEntry({
+        id: `d1-${i}`,
+        file_id: `d1f-${i}`,
+        name: `item-${i}.txt`,
+        path: `DirA/item-${i}.txt`,
+        content_type: 'text/plain',
+      })
+    )
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse(folderPage1, { total: 140, offset: 0 })
+    )
+    browser.enterFolder('DirA')
+    await flushPromises()
+    expect(browser.hasMore.value).toBe(true)
+
+    let resolveStaleMore!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolveStaleMore = resolve
+        })
+    )
+    const staleMore = browser.loadMore()
+    expect(browser.isLoadingMore.value).toBe(true)
+
+    // Switch folder while loadMore is pending
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([makeEntry({ id: 'b-1', name: 'b.txt', path: 'DirB/b.txt' })], { total: 1 })
+    )
+    browser.enterFolder('DirB')
+    await flushPromises()
+    expect(browser.isLoadingMore.value).toBe(false)
+
+    resolveStaleMore(
+      makeListResponse([makeEntry({ id: 'stale-1', name: 'stale.txt', path: 'DirA/stale.txt' })], {
+        total: 140,
+        offset: 100,
+      })
+    )
+    await staleMore
+    expect(browser.committedPath.value).toBe('DirB')
+    expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['b.txt'])
+
+    // Empty page in directory mode also stops hasMore and updates dirCache
+    const dirWithEmptySecondPage = Array.from({ length: 100 }, (_, i) =>
+      makeEntry({
+        id: `empty-dir-${i}`,
+        file_id: `ed-${i}`,
+        name: `e-${i}.txt`,
+        path: `DirC/e-${i}.txt`,
+        content_type: 'text/plain',
+      })
+    )
+    fetchCloudFilesMock
+      .mockResolvedValueOnce(makeListResponse(dirWithEmptySecondPage, { total: 120, offset: 0 }))
+      .mockResolvedValueOnce(makeListResponse([], { total: 120, offset: 100 }))
+    browser.enterFolder('DirC')
+    await flushPromises()
+    expect(browser.hasMore.value).toBe(true)
+    await browser.loadMore()
+    expect(browser.hasMore.value).toBe(false)
+
+    // Closing resets isLoadingMore cleanly
+    open.value = false
+    await nextTick()
+    expect(browser.isLoadingMore.value).toBe(false)
+    wrapper.unmount()
+  })
 })

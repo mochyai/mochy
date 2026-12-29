@@ -591,6 +591,150 @@ describe('session inbox', () => {
     )
   })
 
+  it('normalizes mixed images and files in exact part_order from native inbox snapshot', async () => {
+    runOperation()
+    vi.mocked(chatApiClient.get).mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            item: 'item-4',
+            branch: 'b1',
+            seq: 4,
+            deliver: 'next_call',
+            status: 'queued',
+            key: 'sub-mixed',
+            message: {
+              text: 'check order',
+              images: [
+                {
+                  key: 'u/img-1.png',
+                  url: 'https://signed/img-1',
+                  mime_type: 'image/png',
+                  file_id: 'f-img-1',
+                  size: 2048,
+                },
+                {
+                  key: 'u/img-2.jpg',
+                  url: 'https://signed/img-2',
+                  mime_type: 'image/jpeg',
+                  quoted_ref: 'attachment:/n1/0',
+                },
+              ],
+              files: [
+                {
+                  key: 'u/spec.pdf',
+                  file_id: 'f-spec',
+                  name: 'spec.pdf',
+                  mime_type: 'application/pdf',
+                  size: 8192,
+                },
+                {
+                  file_id: 'f-readme',
+                  name: 'README.md',
+                  mime_type: 'text/markdown',
+                  size: 512,
+                },
+              ],
+              part_order: ['file', 'image', 'file', 'image'],
+            },
+          },
+          {
+            item: 'item-5',
+            branch: 'b1',
+            seq: 5,
+            deliver: 'run_end',
+            status: 'queued',
+            message: {
+              text: '',
+              files: [
+                {
+                  key: 'u/only.csv',
+                  name: 'only.csv',
+                  mime_type: 'text/csv',
+                  size: 64,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    await expect(fetchSessionInbox('b1')).resolves.toEqual({
+      items: [
+        {
+          id: 4,
+          item: 'item-4',
+          deliver: 'next_call',
+          status: 'pending',
+          submission_id: 'sub-mixed',
+          message: {
+            role: 'user',
+            content: '',
+            user_input_multi_content: [
+              { type: 'text', text: 'check order' },
+              {
+                type: 'file_url',
+                file: {
+                  name: 'spec.pdf',
+                  mime_type: 'application/pdf',
+                  size: 8192,
+                  extra: { s3_key: 'u/spec.pdf', file_id: 'f-spec' },
+                },
+              },
+              {
+                type: 'image_url',
+                image: {
+                  url: 'https://signed/img-1',
+                  mime_type: 'image/png',
+                  extra: { s3_key: 'u/img-1.png', file_id: 'f-img-1', size: 2048 },
+                },
+              },
+              {
+                type: 'file_url',
+                file: {
+                  name: 'README.md',
+                  mime_type: 'text/markdown',
+                  size: 512,
+                  extra: { file_id: 'f-readme' },
+                },
+              },
+              {
+                type: 'image_url',
+                image: {
+                  url: 'https://signed/img-2',
+                  mime_type: 'image/jpeg',
+                  extra: { s3_key: 'u/img-2.jpg', quoted_ref: 'attachment:/n1/0' },
+                },
+              },
+            ],
+          },
+        },
+        {
+          id: 5,
+          item: 'item-5',
+          deliver: 'run_end',
+          status: 'pending',
+          message: {
+            role: 'user',
+            content: '',
+            user_input_multi_content: [
+              {
+                type: 'file_url',
+                file: {
+                  name: 'only.csv',
+                  mime_type: 'text/csv',
+                  size: 64,
+                  extra: { s3_key: 'u/only.csv' },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+  })
+
   it("carries the server's isolation of a queued turn", async () => {
     runOperation()
     const item = { branch: 'b1', status: 'queued', message: { text: 'x' } }

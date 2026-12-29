@@ -319,6 +319,66 @@ describe('composer images', () => {
       expect(revokeObjectURL).toHaveBeenCalledTimes(1)
     })
 
+    it('allows attaching both a historical snapshot (s3Key + fileId) and the live File Space entry (fileId only)', () => {
+      const composer = useComposerAttachments({
+        maxImages: () => 4,
+        allowAnyFile: () => true,
+      })
+
+      const snapshot: SpacePickedAttachment = {
+        fileId: 'file-1',
+        s3Key: 'u/snap-1/spec.pdf',
+        name: 'spec.pdf',
+        mimeType: 'application/pdf',
+        size: 1024,
+        kind: 'file',
+      }
+      const liveEntry: SpacePickedAttachment = {
+        fileId: 'file-1',
+        name: 'spec.pdf',
+        mimeType: 'application/pdf',
+        size: 2048,
+        kind: 'file',
+        spacePath: 'Documents/spec.pdf',
+      }
+      const snapshot2: SpacePickedAttachment = {
+        fileId: 'file-1',
+        s3Key: 'u/snap-2/spec.pdf',
+        name: 'spec.pdf',
+        mimeType: 'application/pdf',
+        size: 1536,
+        kind: 'file',
+      }
+
+      // Snapshot first, then live entry with the same fileId: both allowed.
+      expect(composer.addSpaceAttachments([snapshot])).toEqual({ added: 1, duplicate: false })
+      expect(composer.addSpaceAttachments([liveEntry])).toEqual({ added: 1, duplicate: false })
+      // Re-adding the same live entry or the same snapshot is deduped.
+      expect(composer.addSpaceAttachments([liveEntry])).toEqual({ added: 0, duplicate: true })
+      expect(composer.addSpaceAttachments([snapshot])).toEqual({ added: 0, duplicate: true })
+      // Another distinct historical snapshot of the same fileId (different s3Key) is also allowed.
+      expect(composer.addSpaceAttachments([snapshot2])).toEqual({ added: 1, duplicate: false })
+      expect(composer.selectedImages.value.map((a) => [a.fileId, a.s3Key])).toEqual([
+        ['file-1', 'u/snap-1/spec.pdf'],
+        ['file-1', undefined],
+        ['file-1', 'u/snap-2/spec.pdf'],
+      ])
+
+      // Reverse order: live entry first, then historical snapshot with the same fileId.
+      const reverse = useComposerAttachments({
+        maxImages: () => 4,
+        allowAnyFile: () => true,
+      })
+      expect(reverse.addSpaceAttachments([liveEntry])).toEqual({ added: 1, duplicate: false })
+      expect(reverse.addSpaceAttachments([snapshot])).toEqual({ added: 1, duplicate: false })
+      expect(reverse.addSpaceAttachments([liveEntry])).toEqual({ added: 0, duplicate: true })
+      expect(reverse.addSpaceAttachments([snapshot])).toEqual({ added: 0, duplicate: true })
+      expect(reverse.selectedImages.value.map((a) => [a.fileId, a.s3Key])).toEqual([
+        ['file-1', undefined],
+        ['file-1', 'u/snap-1/spec.pdf'],
+      ])
+    })
+
     it('formats attachment sizes and upload progress labels', () => {
       expect(formatImageSize(512)).toBe('512 B')
       expect(formatImageSize(2048)).toBe('2.0 KB')

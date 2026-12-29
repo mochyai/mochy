@@ -334,4 +334,83 @@ describe('extractUserAttachments', () => {
     expect(attachments.map((a) => a.quotedRef)).toEqual([undefined, 'attachment:/n9/2'])
     expect(attachments[0]).not.toHaveProperty('quotedRef')
   })
+
+  it('preserves mixed image_url and file_url order along with fileId and size metadata', () => {
+    const attachments = extractUserAttachments({
+      role: 'user',
+      content: '',
+      user_input_multi_content: [
+        { type: 'text', text: 'mixed' },
+        {
+          type: 'file_url',
+          file: {
+            name: 'brief.pdf',
+            mime_type: 'application/pdf',
+            size: 4096,
+            extra: { s3_key: 'u/brief.pdf', file_id: 'f-brief' },
+          },
+        },
+        {
+          type: 'image_url',
+          image: {
+            url: '/api/blob/img',
+            mime_type: 'image/png',
+            extra: { s3_key: 'u/img.png', file_id: 'f-img', size: 1024 },
+          },
+        },
+        {
+          type: 'file_url',
+          file: {
+            name: 'raw.bin',
+            url: '/api/blob/raw',
+            extra: { file_id: 'f-raw' },
+          },
+        },
+        {
+          type: 'image_url',
+          image: {
+            mime_type: 'image/webp',
+            extra: { file_id: 'f-live-img' },
+          },
+        },
+        // Empty parts without any backing reference are skipped.
+        { type: 'file_url', file: { name: 'empty.txt' } },
+      ],
+    })
+
+    expect(attachments).toEqual([
+      {
+        kind: 'file',
+        mimeType: 'application/pdf',
+        data: '',
+        name: 'brief.pdf',
+        size: 4096,
+        s3Key: 'u/brief.pdf',
+        fileId: 'f-brief',
+      },
+      {
+        mimeType: 'image/png',
+        data: '',
+        url: '/api/blob/img',
+        s3Key: 'u/img.png',
+        fileId: 'f-img',
+        size: 1024,
+      },
+      {
+        kind: 'file',
+        mimeType: 'application/octet-stream',
+        data: '',
+        name: 'raw.bin',
+        url: '/api/blob/raw',
+        fileId: 'f-raw',
+      },
+      {
+        mimeType: 'image/webp',
+        data: '',
+        url: undefined,
+        s3Key: undefined,
+        fileId: 'f-live-img',
+      },
+    ])
+  })
 })

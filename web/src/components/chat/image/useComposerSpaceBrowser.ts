@@ -19,9 +19,17 @@ import { buildPickedAttachment, type SpacePickedAttachment } from './useComposer
 
 const isAgentsEntry = (entry: CloudFile): boolean => isAgentsSpacePath(entry.path)
 
+const PAGE_SIZE = 100
 const MAX_DIR_CACHE = 64
 const SEARCH_DEBOUNCE_MS = 180
-const dirCache = new Map<string, CloudFile[]>()
+
+interface DirCacheEntry {
+  entries: CloudFile[]
+  rawLoaded: number
+  total: number
+}
+
+const dirCache = new Map<string, DirCacheEntry>()
 let rootPrefetchPromise: Promise<void> | null = null
 let cacheEpoch = 0
 
@@ -33,14 +41,14 @@ function clearDirCache() {
 
 onAccountReset(clearDirCache)
 
-function writeDirCache(path: string, files: CloudFile[]) {
+function writeDirCache(path: string, entry: DirCacheEntry) {
   if (dirCache.has(path)) {
     dirCache.delete(path)
   } else if (dirCache.size >= MAX_DIR_CACHE) {
     const oldest = dirCache.keys().next().value
     if (oldest !== undefined) dirCache.delete(oldest)
   }
-  dirCache.set(path, files)
+  dirCache.set(path, entry)
 }
 
 function entriesSignature(files: CloudFile[]): string {
@@ -55,13 +63,18 @@ function entriesSignature(files: CloudFile[]): string {
 export function primeComposerSpaceRoot(): void {
   if (dirCache.has('') || rootPrefetchPromise) return
   const epoch = cacheEpoch
-  rootPrefetchPromise = fetchCloudFiles(undefined, 100, 0, '')
+  rootPrefetchPromise = fetchCloudFiles(undefined, PAGE_SIZE, 0, '')
     .then((res) => {
       if (epoch !== cacheEpoch) return
-      writeDirCache(
-        '',
-        (res.files ?? []).filter((entry) => !isAgentsEntry(entry))
-      )
+      const rawFiles = res.files ?? []
+      const nextFiles = rawFiles.filter((entry) => !isAgentsEntry(entry))
+      const nextTotal =
+        typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
+      writeDirCache('', {
+        entries: nextFiles,
+        rawLoaded: rawFiles.length,
+        total: nextTotal,
+      })
     })
     .catch(() => {
       // Silent prefetch; opening the popover runs the normal load path and surfaces errors.
@@ -94,18 +107,29 @@ export function useComposerSpaceBrowser(options: {
   allowAnyFile: () => boolean
   maxImages: () => number
 }) {
+  const initialCache = dirCache.get('')
   const currentPath = ref('')
   const searchQuery = ref('')
   const committedPath = ref('')
   const committedQuery = ref('')
-  const entries = ref<CloudFile[]>(dirCache.get('') ?? [])
-  const totalCount = ref(0)
-  const hasCommitted = ref(dirCache.has(''))
+  const entries = ref<CloudFile[]>(initialCache?.entries ?? [])
+  const rawLoadedCount = ref(initialCache?.rawLoaded ?? 0)
+  const totalCount = ref(initialCache?.total ?? 0)
+  const hasCommitted = ref(Boolean(initialCache))
   const isLoading = ref(false)
+  const isLoadingMore = ref(false)
   const errorMessage = ref('')
   let requestSeq = 0
   let suppressSearchWatch = false
   let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+  const hasMore = computed(
+    () =>
+      hasCommitted.value &&
+      !isLoading.value &&
+      !errorMessage.value &&
+      rawLoadedCount.value < totalCount.value
+  )
 
   const breadcrumbs = computed(() => {
     const clean = currentPath.value.replace(/^\/+|\/+$/g, '')
@@ -146,6 +170,7 @@ export function useComposerSpaceBrowser(options: {
   const runLoad = async (targetPath: string, targetQuery: string, forceSpinner: boolean) => {
     const seq = ++requestSeq
     const epoch = cacheEpoch
+    isLoadingMore.value = false
     errorMessage.value = ''
     // Only show a loading placeholder when nothing is committed yet (or on explicit reload),
     // keeping the current list height steady until the next view resolves.
@@ -156,15 +181,22 @@ export function useComposerSpaceBrowser(options: {
     try {
       const res = await fetchCloudFiles(
         targetQuery || undefined,
-        100,
+        PAGE_SIZE,
         0,
         targetQuery ? undefined : targetPath
       )
       if (seq !== requestSeq || epoch !== cacheEpoch) return
-      const nextFiles = (res.files ?? []).filter((entry) => !isAgentsEntry(entry))
-      if (!targetQuery) writeDirCache(targetPath, nextFiles)
+      const rawFiles = res.files ?? []
+      const nextFiles = rawFiles.filter((entry) => !isAgentsEntry(entry))
       const nextTotal =
         typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
+      if (!targetQuery) {
+        writeDirCache(targetPath, {
+          entries: nextFiles,
+          rawLoaded: rawFiles.length,
+          total: nextTotal,
+        })
+      }
       const changed =
         committedPath.value !== targetPath ||
         committedQuery.value !== targetQuery ||
@@ -176,6 +208,7 @@ export function useComposerSpaceBrowser(options: {
         committedQuery.value = targetQuery
         hasCommitted.value = true
       }
+      rawLoadedCount.value = rawFiles.length
       totalCount.value = nextTotal
       errorMessage.value = ''
       isLoading.value = false
@@ -184,19 +217,92 @@ export function useComposerSpaceBrowser(options: {
       committedPath.value = targetPath
       committedQuery.value = targetQuery
       isLoading.value = false
+      isLoadingMore.value = false
       errorMessage.value = normalizeApiError(error, '加载文件空间失败').message
+    }
+  }
+
+  const loadMore = async () => {
+    if (!hasMore.value || isLoadingMore.value) return
+    const targetPath = committedPath.value
+    const targetQuery = committedQuery.value
+    const offset = rawLoadedCount.value
+    const seq = requestSeq
+    const epoch = cacheEpoch
+    isLoadingMore.value = true
+    try {
+      const res = await fetchCloudFiles(
+        targetQuery || undefined,
+        PAGE_SIZE,
+        offset,
+        targetQuery ? undefined : targetPath
+      )
+      if (
+        seq !== requestSeq ||
+        epoch !== cacheEpoch ||
+        committedPath.value !== targetPath ||
+        committedQuery.value !== targetQuery
+      ) {
+        return
+      }
+      const rawFiles = res.files ?? []
+      if (rawFiles.length === 0) {
+        totalCount.value = rawLoadedCount.value
+        if (!targetQuery) {
+          writeDirCache(targetPath, {
+            entries: entries.value,
+            rawLoaded: rawLoadedCount.value,
+            total: totalCount.value,
+          })
+        }
+        return
+      }
+      // Advance by raw page count before .agents filtering so the next server offset stays aligned.
+      const nextRawLoaded = offset + rawFiles.length
+      const nextTotal =
+        typeof res.total === 'number' && Number.isFinite(res.total)
+          ? res.total
+          : Math.max(totalCount.value, nextRawLoaded)
+      const seen = new Set(entries.value.map((entry) => cloudEntryKey(entry) || entry.path))
+      const appended: CloudFile[] = []
+      for (const entry of rawFiles) {
+        if (isAgentsEntry(entry)) continue
+        const key = cloudEntryKey(entry) || entry.path
+        if (seen.has(key)) continue
+        seen.add(key)
+        appended.push(entry)
+      }
+      const merged = appended.length > 0 ? [...entries.value, ...appended] : entries.value
+      entries.value = merged
+      rawLoadedCount.value = nextRawLoaded
+      totalCount.value = nextTotal
+      if (!targetQuery) {
+        writeDirCache(targetPath, {
+          entries: merged,
+          rawLoaded: nextRawLoaded,
+          total: nextTotal,
+        })
+      }
+    } catch {
+      // Keep already-loaded entries visible so the user can retry pagination.
+    } finally {
+      if (seq === requestSeq) {
+        isLoadingMore.value = false
+      }
     }
   }
 
   const loadDirectory = (targetPath: string, targetQuery: string, forceSpinner = false) => {
     const cached = !targetQuery && !forceSpinner ? dirCache.get(targetPath) : undefined
     if (cached) {
-      entries.value = cached
+      entries.value = cached.entries
       committedPath.value = targetPath
       committedQuery.value = ''
-      totalCount.value = cached.length
+      rawLoadedCount.value = cached.rawLoaded
+      totalCount.value = cached.total
       hasCommitted.value = true
       isLoading.value = false
+      isLoadingMore.value = false
       errorMessage.value = ''
       void runLoad(targetPath, '', false)
       return
@@ -217,6 +323,7 @@ export function useComposerSpaceBrowser(options: {
       clearTimeout(searchTimer)
       if (!isOpen) {
         requestSeq += 1
+        isLoadingMore.value = false
         return
       }
       loadDirectory(currentPath.value, searchQuery.value.trim(), false)
@@ -244,6 +351,7 @@ export function useComposerSpaceBrowser(options: {
   onBeforeUnmount(() => {
     clearTimeout(searchTimer)
     requestSeq += 1
+    isLoadingMore.value = false
   })
 
   const enterFolder = (path: string) => {
@@ -273,8 +381,11 @@ export function useComposerSpaceBrowser(options: {
     selectableEntries,
     totalCount,
     isLoading,
+    isLoadingMore,
+    hasMore,
     errorMessage,
     enterFolder,
+    loadMore,
     reload: () => loadDirectory(currentPath.value, searchQuery.value.trim(), true),
   }
 }
