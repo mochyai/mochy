@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -188,5 +189,95 @@ func testBalanceImplausibleReportRefused(t *testing.T, db store.DB) {
 	must(t, "late finish", u.finish.Do(ctx, app.FinishInput{RequestID: "imp-1", Usage: known(3, 2)}))
 	if b := balance(t, db, "o-imp", "managed:ds", 0); b != grant-5*10_000 {
 		t.Fatalf("balance %d, want %d: 5 tokens at 10_000 micro-credits each", b, grant-5*10_000)
+	}
+}
+
+// Two channels sharing a BalanceID admit and deduct against one usage_balances
+// row while preserving distinct channel_id attribution on records, OwnerHourly,
+// and ListRequests. Legacy/non-pooled rows with balance_id=” charge channel_id.
+func testBalanceSharedPool(t *testing.T, db store.DB) {
+	u := wire(db)
+	ctx := t.Context()
+	ref := acquire(t, db, "pool/lease")
+	const owner = "o-pool"
+	const poolKey = "managed:shared-pool"
+	const grant = int64(250)
+
+	// First request on ch-a grants 250 on managed:shared-pool and spends 100.
+	a1 := attr(owner, ref)
+	a1.ChannelID, a1.Price = "managed:ch-a", tenPerToken
+	must(t, "begin a1", u.begin.Do(ctx, app.BeginInput{
+		RequestID: "pool-1", Lease: ref, Attribution: a1,
+		Metered: &app.Metered{Grant: grant, BalanceID: poolKey},
+	}))
+	must(t, "finish a1", u.finish.Do(ctx, app.FinishInput{RequestID: "pool-1", Usage: known(10, 0)}))
+	if b := balance(t, db, owner, poolKey, 0); b != 150 {
+		t.Fatalf("pool balance after a1 = %d, want 150", b)
+	}
+
+	// Second request on ch-b shares the same pool row and spends 160 -> balance -10.
+	a2 := attr(owner, ref)
+	a2.ChannelID, a2.Price = "managed:ch-b", tenPerToken
+	must(t, "begin a2", u.begin.Do(ctx, app.BeginInput{
+		RequestID: "pool-2", Lease: ref, Attribution: a2,
+		Metered: &app.Metered{Grant: grant, BalanceID: poolKey},
+	}))
+	must(t, "finish a2", u.finish.Do(ctx, app.FinishInput{RequestID: "pool-2", Usage: known(16, 0)}))
+	if b := balance(t, db, owner, poolKey, 0); b != -10 {
+		t.Fatalf("pool balance after a2 = %d, want -10", b)
+	}
+
+	// Third request on ch-a is refused because the shared pool is exhausted.
+	a3 := attr(owner, ref)
+	a3.ChannelID, a3.Price = "managed:ch-a", tenPerToken
+	wantErr(t, "exhausted pool", u.begin.Do(ctx, app.BeginInput{
+		RequestID: "pool-3", Lease: ref, Attribution: a3,
+		Metered: &app.Metered{Grant: grant, BalanceID: poolKey},
+	}), domain.ErrCreditsExhausted)
+
+	// MatchBegin detects BalanceID mismatch on SQL-loaded records.
+	wantErr(t, "balance id conflict", u.begin.Do(ctx, app.BeginInput{
+		RequestID: "pool-1", Lease: ref, Attribution: a1,
+		Metered: &app.Metered{Grant: grant, BalanceID: "managed:other-pool"},
+	}), domain.ErrBeginConflict)
+
+	// Stored records preserve distinct ChannelID and BalanceID.
+	rec1, _ := get(t, db, "pool-1")
+	rec2, _ := get(t, db, "pool-2")
+	if rec1.Attribution().ChannelID != "managed:ch-a" || rec1.Attribution().BalanceID != poolKey {
+		t.Fatalf("rec1 attribution = %+v", rec1.Attribution())
+	}
+	if rec2.Attribution().ChannelID != "managed:ch-b" || rec2.Attribution().BalanceID != poolKey {
+		t.Fatalf("rec2 attribution = %+v", rec2.Attribution())
+	}
+
+	// OwnerHourly and ListRequests preserve actual serving channel_id.
+	rows := hourly(t, u.st, owner)
+	if len(rows) != 2 || rows[0].ChannelID != "managed:ch-a" || rows[0].Tokens.Input != 10 ||
+		rows[1].ChannelID != "managed:ch-b" || rows[1].Tokens.Input != 16 {
+		t.Fatalf("hourly rows = %+v, want distinct ch-a (10) and ch-b (16)", rows)
+	}
+	reqsA, _, err := app.NewListRequests(u.st).Do(ctx, owner, app.Filter{
+		From: t0.Add(-time.Hour), To: t0.Add(time.Hour), ChannelID: "managed:ch-a",
+	}, app.Cursor{}, 10)
+	must(t, "list ch-a", err)
+	if len(reqsA) != 1 || reqsA[0].ID != "pool-1" || reqsA[0].Attribution.ChannelID != "managed:ch-a" {
+		t.Fatalf("list ch-a = %+v", reqsA)
+	}
+
+	// Non-pooled/legacy row keeps balance_id='' and charges channel_id.
+	leg := attr(owner, ref)
+	leg.ChannelID, leg.Price = "managed:legacy", tenPerToken
+	must(t, "begin legacy", u.begin.Do(ctx, app.BeginInput{
+		RequestID: "pool-legacy", Lease: ref, Attribution: leg,
+		Metered: &app.Metered{Grant: 100},
+	}))
+	must(t, "finish legacy", u.finish.Do(ctx, app.FinishInput{RequestID: "pool-legacy", Usage: known(3, 0)}))
+	recLeg, _ := get(t, db, "pool-legacy")
+	if recLeg.Attribution().BalanceID != "" {
+		t.Fatalf("legacy balance_id = %q, want empty", recLeg.Attribution().BalanceID)
+	}
+	if b := balance(t, db, owner, "managed:legacy", 0); b != 70 {
+		t.Fatalf("legacy balance = %d, want 70", b)
 	}
 }

@@ -154,3 +154,47 @@ func TestFinishRetriesTransientConflicts(t *testing.T) {
 		}
 	})
 }
+
+func TestFinishChargesSharedPoolAndLegacyEmptyBalanceID(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	price := domain.Price{Input: 10 * domain.MicroCredits}
+
+	// Two distinct channels share one pool balance.
+	for _, tc := range []struct {
+		id  domain.RequestID
+		ch  string
+		tok int64
+	}{
+		{"p1", "managed:ch-a", 10},
+		{"p2", "managed:ch-b", 15},
+	} {
+		in := beginIn(tc.id)
+		in.Attribution.ChannelID = tc.ch
+		in.Attribution.Price = price
+		in.Metered = &Metered{Grant: 500, BalanceID: "managed:pool"}
+		e.mustBegin(t, in)
+		if err := e.finish.Do(ctx, finishIn(tc.id, domain.TokenUsage{Known: true, Input: tc.tok}, nil)); err != nil {
+			t.Fatalf("finish %s: %v", tc.id, err)
+		}
+	}
+	if got := e.db.balances["o1/managed:pool"]; got != 500-250 {
+		t.Fatalf("shared pool balance = %d, want 250", got)
+	}
+
+	// Legacy/non-pooled row with BalanceID == "" charges ChannelID.
+	leg := beginIn("legacy-1")
+	leg.Attribution.ChannelID = "managed:legacy"
+	leg.Attribution.Price = price
+	leg.Metered = &Metered{Grant: 400}
+	e.mustBegin(t, leg)
+	if s := e.snap(t, "legacy-1"); s.Attribution.BalanceID != "" {
+		t.Fatalf("legacy BalanceID = %q, want empty", s.Attribution.BalanceID)
+	}
+	if err := e.finish.Do(ctx, finishIn("legacy-1", domain.TokenUsage{Known: true, Input: 5}, nil)); err != nil {
+		t.Fatalf("finish legacy: %v", err)
+	}
+	if got := e.db.balances["o1/managed:legacy"]; got != 350 {
+		t.Fatalf("legacy balance = %d, want 350", got)
+	}
+}

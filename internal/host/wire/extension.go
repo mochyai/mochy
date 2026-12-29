@@ -27,6 +27,7 @@ type ExtensionDeps struct {
 	Channels                 modelapp.MeteredChannels
 	DeploymentChannels       []string
 	ChannelCurrencies        map[string]string
+	ChannelBalances          map[string]string
 	AccountTimeZone          func(ctx context.Context, owner kernel.OwnerID) (string, error)
 	PositiveCreditedChannels func(ctx context.Context, sn store.Snapshot, owner kernel.OwnerID) ([]string, error)
 	Sender                   egress.Sender

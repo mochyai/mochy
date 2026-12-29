@@ -21,8 +21,12 @@ type BeginInput struct {
 }
 
 // Metered is a channel with a balance per owner: Grant micro-credits on
-// the owner's first read.
-type Metered struct{ Grant int64 }
+// the owner's first read. BalanceID, when non-empty and different from
+// Attribution.ChannelID, points admission and charging at a shared balance key.
+type Metered struct {
+	Grant     int64
+	BalanceID string
+}
 
 // Begin records a request before it is sent. It commits only while Lease
 // is current, so every Begin either commits before the attempt-end hook
@@ -44,6 +48,9 @@ func NewBegin(t Transactor, b Binder, c kernel.Clock) *Begin {
 func (b *Begin) Do(ctx context.Context, in BeginInput) error {
 	attr := in.Attribution
 	attr.AttemptID = domain.AttemptIDOf(in.Lease)
+	if in.Metered != nil && in.Metered.BalanceID != "" && in.Metered.BalanceID != attr.ChannelID {
+		attr.BalanceID = in.Metered.BalanceID
+	}
 	rec, ch, err := domain.Begin(in.RequestID, attr, b.clock.Now())
 	if err != nil {
 		return err
@@ -81,7 +88,7 @@ func admit(ctx context.Context, b Balances, a domain.Attribution, m *Metered) er
 	if m == nil {
 		return nil
 	}
-	balance, err := b.Admit(ctx, a.Owner, a.ChannelID, m.Grant)
+	balance, err := b.Admit(ctx, a.Owner, a.ChargeChannel(), m.Grant)
 	if err != nil {
 		return err
 	}

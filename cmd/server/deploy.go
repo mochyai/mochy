@@ -133,6 +133,7 @@ type channelFile struct {
 	// without it.
 	Credits *struct {
 		Grant float64 `yaml:"grant"`
+		Pool  string  `yaml:"pool"`
 	} `yaml:"credits"`
 
 	Sources []channelFile `yaml:"sources"`
@@ -295,6 +296,7 @@ func deployChannels(cs []channelFile, getenv func(string) string) ([]wire.Deploy
 		}
 		if c.Credits != nil {
 			ch.Grant = &c.Credits.Grant
+			ch.CreditPool = c.Credits.Pool
 		}
 		if c.Sources != nil {
 			if c.APIKeyEnv != "" {

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 
@@ -104,7 +105,8 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 			if h.balance == nil {
 				return 0, nil, fmt.Errorf("model: balance service not configured for %s", ch.Key)
 			}
-			micro, err := h.balance.Do(r.Context(), c.owner, ch.Key, *ch.Grant)
+			balKey := cmp.Or(ch.BalanceKey, ch.Key)
+			micro, err := h.balance.Do(r.Context(), c.owner, balKey, *ch.Grant)
 			if err != nil {
 				return 0, nil, fmt.Errorf("balance on %s: %w", ch.Key, err)
 			}

@@ -662,7 +662,7 @@ func TestPureBYOKRoutingSkipsChannelGate(t *testing.T) {
 	gateCalls := 0
 	sys.SetGate(func(_ context.Context, _ kernel.OwnerID) (ChannelAccess, error) {
 		gateCalls++
-		return ChannelAccess{}, errors.New("audience store down")
+		return ChannelAccess{}, errors.New("channel gate unavailable")
 	})
 	e := newBindEnv(t)
 	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, e.usage.log(), true, WithSystem(sys), noBackoff)
@@ -702,6 +702,231 @@ func TestHiddenStickySystemChannelDoesNotLeakChannelGoneError(t *testing.T) {
 	var gone *domain.ChannelGoneError
 	if errors.As(err, &gone) || strings.Contains(err.Error(), "managed:secret") || strings.Contains(err.Error(), "Secret Channel") {
 		t.Fatalf("Bind leaked hidden channel via ChannelGoneError: %v", err)
+	}
+}
+
+func TestSystemChannelCreditPoolValidationAndMetadata(t *testing.T) {
+	t.Parallel()
+	const base = "https://example.invalid/v1"
+	grant10 := 10.0
+	grant20 := 20.0
+
+	// Rejects invalid pool configs.
+	for _, tc := range []struct {
+		name string
+		cs   []SystemChannel
+	}{
+		{
+			name: "pool without grant",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, CreditPool: "shared"},
+			},
+		},
+		{
+			name: "whitespace-only pool",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "   "},
+			},
+		},
+		{
+			name: "pool with slash",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "a/b"},
+			},
+		},
+		{
+			name: "pool with whitespace",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "a b"},
+			},
+		},
+		{
+			name: "pool with control char",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "a\x00b"},
+			},
+		},
+		{
+			name: "pool with del char",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "a\x7fb"},
+			},
+		},
+		{
+			name: "pool too long",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: strings.Repeat("p", 125)},
+			},
+		},
+		{
+			name: "mismatched grants on same pool",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared"},
+				{ID: "b", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant20, CreditPool: "shared"},
+			},
+		},
+		{
+			name: "mismatched grant against direct channel with same key",
+			cs: []SystemChannel{
+				{ID: "shared", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10},
+				{ID: "b", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant20, CreditPool: "shared"},
+			},
+		},
+		{
+			name: "mismatched currencies on same pool",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared", Currency: "USD"},
+				{ID: "b", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared", Currency: "CNY"},
+			},
+		},
+		{
+			name: "mismatched currencies with empty first entry",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared"},
+				{ID: "b", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared", Currency: "USD"},
+			},
+		},
+		{
+			name: "mismatched currencies with empty second entry",
+			cs: []SystemChannel{
+				{ID: "a", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared", Currency: "USD"},
+				{ID: "b", Format: domain.FormatOpenAI, BaseURL: base, Grant: &grant10, CreditPool: "shared"},
+			},
+		},
+		{
+			name: "aggregate source with credit pool",
+			cs: []SystemChannel{
+				{
+					ID:     "agg",
+					Models: []SystemListing{{Model: "m1"}},
+					Sources: []SystemChannel{
+						{ID: "s1", Format: domain.FormatOpenAI, BaseURL: base, CreditPool: "shared", Models: []SystemListing{{Model: "m1"}}},
+					},
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewSystemChannels(tc.cs, nil); err == nil {
+				t.Fatalf("%s: expected error, got nil", tc.name)
+			}
+		})
+	}
+
+	// Valid pooled configuration.
+	sys, err := NewSystemChannels([]SystemChannel{
+		{
+			ID: "ch-a", Format: domain.FormatOpenAI, BaseURL: base,
+			Grant: &grant10, CreditPool: " shared ", Currency: "usd",
+			Models: []SystemListing{{Model: "m1"}},
+		},
+		{
+			ID: "ch-b", Format: domain.FormatOpenAI, BaseURL: base,
+			Grant: &grant10, CreditPool: "shared", Currency: "USD",
+			Models: []SystemListing{{Model: "m1"}},
+		},
+		{
+			ID: "solo", Format: domain.FormatOpenAI, BaseURL: base,
+			Grant: &grant20, Currency: "CNY",
+			Models: []SystemListing{{Model: "m1"}},
+		},
+		{
+			ID: "free", Format: domain.FormatOpenAI, BaseURL: base,
+			Models: []SystemListing{{Model: "m1"}},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("valid pool config failed: %v", err)
+	}
+
+	// Reserved includes pool key even when gate is nil.
+	for _, key := range []string{"managed:ch-a", "managed:ch-b", "managed:shared", "managed:solo", "managed:free"} {
+		if !sys.Reserved(key) {
+			t.Errorf("Reserved(%q) = false, want true", key)
+		}
+	}
+	if sys.Reserved("managed:unconfigured") {
+		t.Errorf("Reserved(unconfigured) = true, want false")
+	}
+
+	// Terms sets BalanceID to pool key for pooled channels, and "" for solo channel.
+	if _, m := sys.Terms("managed:ch-a", "m1", "m1"); m == nil || m.Grant != usagedomain.ToMicro(10) || m.BalanceID != "managed:shared" {
+		t.Fatalf("ch-a terms = %+v", m)
+	}
+	if _, m := sys.Terms("managed:ch-b", "m1", "m1"); m == nil || m.Grant != usagedomain.ToMicro(10) || m.BalanceID != "managed:shared" {
+		t.Fatalf("ch-b terms = %+v", m)
+	}
+	if _, m := sys.Terms("managed:solo", "m1", "m1"); m == nil || m.Grant != usagedomain.ToMicro(20) || m.BalanceID != "" {
+		t.Fatalf("solo terms = %+v", m)
+	}
+
+	// Metered yields only real metered deployment channels, never synthetic pool keys.
+	var meteredIDs []string
+	for id := range sys.Metered {
+		meteredIDs = append(meteredIDs, id)
+	}
+	if !slices.Equal(meteredIDs, []string{"managed:ch-a", "managed:ch-b", "managed:solo"}) {
+		t.Fatalf("Metered = %v, want [managed:ch-a managed:ch-b managed:solo]", meteredIDs)
+	}
+
+	// BalanceKeys maps only real metered deployment channels to their effective balance key.
+	gotKeys := sys.BalanceKeys()
+	wantKeys := map[string]string{
+		"managed:ch-a": "managed:shared",
+		"managed:ch-b": "managed:shared",
+		"managed:solo": "managed:solo",
+	}
+	if len(gotKeys) != len(wantKeys) {
+		t.Fatalf("BalanceKeys = %v, want %v", gotKeys, wantKeys)
+	}
+	for k, w := range wantKeys {
+		if gotKeys[k] != w {
+			t.Errorf("BalanceKeys[%q] = %q, want %q", k, gotKeys[k], w)
+		}
+	}
+	if _, ok := gotKeys["managed:shared"]; ok {
+		t.Fatalf("BalanceKeys must not include synthetic pool key: %v", gotKeys)
+	}
+
+	// Currencies maps only real deployment channels, never synthetic pool keys.
+	gotCur := sys.Currencies()
+	wantCur := map[string]string{
+		"managed:ch-a": "USD",
+		"managed:ch-b": "USD",
+		"managed:solo": "CNY",
+	}
+	if len(gotCur) != len(wantCur) {
+		t.Fatalf("Currencies = %v, want %v", gotCur, wantCur)
+	}
+	for k, w := range wantCur {
+		if gotCur[k] != w {
+			t.Errorf("Currencies[%q] = %q, want %q", k, gotCur[k], w)
+		}
+	}
+	if _, ok := gotCur["managed:shared"]; ok {
+		t.Fatalf("Currencies must not include synthetic pool key: %v", gotCur)
+	}
+
+	// OfficialChannels populates BalanceKey on metered channels only.
+	offs, err := NewSettings(&gateTestSettingsRepo{}, WithSystem(sys), WithClock(wallclock.Clock{})).OfficialChannels(t.Context(), owner)
+	if err != nil || len(offs) != 4 {
+		t.Fatalf("OfficialChannels = %+v, err=%v", offs, err)
+	}
+	if offs[0].BalanceKey != "managed:shared" || offs[1].BalanceKey != "managed:shared" ||
+		offs[2].BalanceKey != "managed:solo" || offs[3].BalanceKey != "" {
+		t.Fatalf("OfficialChannels balance keys = [%q %q %q %q]",
+			offs[0].BalanceKey, offs[1].BalanceKey, offs[2].BalanceKey, offs[3].BalanceKey)
+	}
+
+	// Unmetered deployment returns nil BalanceKeys.
+	unmetered, err := NewSystemChannels([]SystemChannel{
+		{ID: "free", Format: domain.FormatOpenAI, BaseURL: base},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := unmetered.BalanceKeys(); got != nil {
+		t.Fatalf("unmetered BalanceKeys = %v, want nil", got)
 	}
 }
 

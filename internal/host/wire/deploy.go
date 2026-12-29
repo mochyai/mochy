@@ -56,6 +56,7 @@ type DeployChannel struct {
 	Key                                        kernel.Secret
 	Models                                     []DeployBinding
 	Grant                                      *float64
+	CreditPool                                 string
 	UserIDField                                string
 }
 
@@ -133,7 +134,7 @@ func systemChannels(cs []DeployChannel) ([]modelapp.SystemChannel, error) {
 			return nil, fmt.Errorf("wire: deploy channel %q: %w", ch.ID, err)
 		}
 		sc := modelapp.SystemChannel{Formats: ch.Formats, Endpoints: ch.Endpoints, Params: ch.Params, Disabled: ch.Disabled, InlineImages: ch.InlineImages, ID: ch.ID, Name: ch.Name, Label: ch.Label, Currency: ch.Currency, Format: f, BaseURL: ch.BaseURL, Key: ch.Key,
-			Grant: ch.Grant, UserIDField: ch.UserIDField}
+			Grant: ch.Grant, CreditPool: ch.CreditPool, UserIDField: ch.UserIDField}
 		for _, b := range ch.Models {
 			sc.Models = append(sc.Models, modelapp.SystemListing{SourceOrder: b.SourceOrder, Formats: b.Formats, Model: b.ID, Upstream: b.APIModelID,
 				Price: modelapp.Price{Input: b.Input, Cached: b.Cached, CacheWrite: b.CacheWrite, Output: b.Output}})

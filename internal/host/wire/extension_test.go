@@ -62,24 +62,32 @@ func TestExtensionChannelAccessSeams(t *testing.T) {
 		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
 		var (
 			depKeys       []string
+			depMetered    []string
 			depCurrencies map[string]string
+			depBalances   map[string]string
 			gotTZ         bool
 			gotCredited   bool
 		)
+		grant := 2.0
 		opt := Options{
 			Deploy: &DeployConfig{
 				Channels: []DeployChannel{
-					{ID: "free", Format: "openai", BaseURL: "https://free.example/v1", Currency: "USD", Models: []DeployBinding{{ID: "chat"}}},
+					{ID: "free", Format: "openai", BaseURL: "https://free.example/v1", Currency: "USD", Grant: &grant, CreditPool: "shared", Models: []DeployBinding{{ID: "chat"}}},
+					{ID: "alt", Format: "openai", BaseURL: "https://alt.example/v1", Currency: "USD", Grant: &grant, CreditPool: "shared", Models: []DeployBinding{{ID: "chat"}}},
 				},
 			},
 			Extension: Extension{Build: func(_ context.Context, d ExtensionDeps) (ExtensionRuntime, error) {
 				depKeys = d.DeploymentChannels
+				for id := range d.Channels {
+					depMetered = append(depMetered, id)
+				}
 				depCurrencies = d.ChannelCurrencies
+				depBalances = d.ChannelBalances
 				gotTZ = d.AccountTimeZone != nil
 				gotCredited = d.PositiveCreditedChannels != nil
 				return ExtensionRuntime{
 					ChannelGate: func(_ context.Context, owner kernel.OwnerID) (modelapp.ChannelAccess, error) {
-						return modelapp.ChannelAccess{Allow: func(string) bool { return owner == "allowed" }}, nil
+						return modelapp.ChannelAccess{Allow: func(k string) bool { return owner == "allowed" && k == "managed:free" }}, nil
 					},
 					OnTimeZoneChanged: func(context.Context, store.Tx, kernel.OwnerID, string) error { return nil },
 					WrapAuthed: func(next http.Handler) http.Handler {
@@ -95,8 +103,12 @@ func TestExtensionChannelAccessSeams(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.releaseBlob()
-		if !slices.Equal(depKeys, []string{"managed:free"}) || depCurrencies["managed:free"] != "USD" || !gotTZ || !gotCredited {
-			t.Fatalf("deps = keys:%v currencies:%v tz:%v credited:%v", depKeys, depCurrencies, gotTZ, gotCredited)
+		if !slices.Equal(depKeys, []string{"managed:free", "managed:alt"}) ||
+			!slices.Equal(depMetered, []string{"managed:free", "managed:alt"}) ||
+			len(depCurrencies) != 2 || depCurrencies["managed:free"] != "USD" || depCurrencies["managed:alt"] != "USD" ||
+			len(depBalances) != 2 || depBalances["managed:free"] != "managed:shared" || depBalances["managed:alt"] != "managed:shared" ||
+			!gotTZ || !gotCredited {
+			t.Fatalf("deps = keys:%v metered:%v currencies:%v balances:%v tz:%v credited:%v", depKeys, depMetered, depCurrencies, depBalances, gotTZ, gotCredited)
 		}
 		if off, err := s.Model.Settings.OfficialChannels(t.Context(), "blocked"); err != nil || len(off) != 0 {
 			t.Fatalf("blocked official channels = %+v, %v", off, err)

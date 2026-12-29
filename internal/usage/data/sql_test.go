@@ -49,6 +49,7 @@ func TestRepository(t *testing.T) {
 			{"BalanceAdmission", testBalanceAdmission},
 			{"BalanceLateFinishCharged", testBalanceLateFinishCharged},
 			{"BalanceImplausibleReportRefused", testBalanceImplausibleReportRefused},
+			{"BalanceSharedPool", testBalanceSharedPool},
 			{"PositiveCreditedChannels", testPositiveCreditedChannels},
 		} {
 			t.Run(c.name, func(t *testing.T) { c.fn(t, db) })

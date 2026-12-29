@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
@@ -73,6 +74,9 @@ type SystemChannel struct {
 	// the channel on first use, which its requests are admitted against
 	// and charged to; nil is no balance (old CreditPolicy).
 	Grant *float64
+	// CreditPool, when set, shares one credit balance key (prefix+CreditPool)
+	// across multiple metered channels. Requires Grant != nil.
+	CreditPool string
 	// UserIDField, when set, is the request body field each request
 	// carries the owner's stable hash in (userHash); "" sends none.
 	UserIDField string
@@ -103,11 +107,12 @@ func (p Price) Usage() usagedomain.Price {
 // units, converted once.
 type systemEntry struct {
 	SystemChannel
-	group   *sourceGroup
-	id      domain.ChannelID
-	channel *domain.Channel
-	metered *usageapp.Metered
-	prices  map[[2]string]usagedomain.Price // by catalog client key and upstream
+	group      *sourceGroup
+	id         domain.ChannelID
+	balanceKey string
+	channel    *domain.Channel
+	metered    *usageapp.Metered
+	prices     map[[2]string]usagedomain.Price // by catalog client key and upstream
 }
 
 // SystemChannels are the deployment's channels and the key owners are
@@ -242,8 +247,25 @@ func (s *SystemChannels) visibleKeys(ctx context.Context, owner kernel.OwnerID) 
 func NewSystemChannels(cs []SystemChannel, hashKey []byte) (*SystemChannels, error) {
 	return newSystemChannels(cs, hashKey, SystemKeyPrefix)
 }
+func validateCreditPool(prefix, pool string) error {
+	if len(prefix)+len(pool) > usagedomain.MaxRequestIDLen {
+		return fmt.Errorf("credits.pool %q exceeds maximum length", pool)
+	}
+	for _, r := range pool {
+		if r == '/' || unicode.IsSpace(r) || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid credits.pool %q", pool)
+		}
+	}
+	return nil
+}
+
 func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*SystemChannels, error) {
+	type poolSpec struct {
+		grant    int64
+		currency string
+	}
 	s := &SystemChannels{hashKey: hashKey, health: newSystemHealth()}
+	pools := map[string]poolSpec{}
 	for _, sc := range cs {
 		if sc.Name == "" {
 			sc.Name = sc.ID
@@ -257,6 +279,19 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 			return nil, fmt.Errorf("deployment channel %q: %w", sc.ID, err)
 		}
 		sc.Currency = cur
+		rawPool := sc.CreditPool
+		sc.CreditPool = strings.TrimSpace(rawPool)
+		if rawPool != "" && sc.CreditPool == "" {
+			return nil, fmt.Errorf("deployment channel %q: invalid credits.pool %q", sc.ID, rawPool)
+		}
+		if sc.CreditPool != "" {
+			if sc.Grant == nil {
+				return nil, fmt.Errorf("deployment channel %q: credits.pool requires credits.grant", sc.ID)
+			}
+			if err := validateCreditPool(prefix, sc.CreditPool); err != nil {
+				return nil, fmt.Errorf("deployment channel %q: %w", sc.ID, err)
+			}
+		}
 		e := systemEntry{id: id, prices: map[[2]string]usagedomain.Price{}}
 		if sc.Sources != nil {
 			if len(sc.Sources) == 0 {
@@ -281,7 +316,27 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 			e.channel = c
 		}
 		if sc.Grant != nil {
-			e.metered = &usageapp.Metered{Grant: usagedomain.ToMicro(*sc.Grant)}
+			grantMicro := usagedomain.ToMicro(*sc.Grant)
+			balanceKey := string(id)
+			if sc.CreditPool != "" {
+				balanceKey = prefix + sc.CreditPool
+			}
+			if prev, ok := pools[balanceKey]; ok {
+				if prev.grant != grantMicro {
+					return nil, fmt.Errorf("deployment channel %q: credits.pool %q has mismatched grant", sc.ID, balanceKey)
+				}
+				if prev.currency != sc.Currency {
+					return nil, fmt.Errorf("deployment channel %q: credits.pool %q has mismatched currency (%q vs %q)", sc.ID, balanceKey, prev.currency, sc.Currency)
+				}
+			} else {
+				pools[balanceKey] = poolSpec{grant: grantMicro, currency: sc.Currency}
+			}
+			e.balanceKey = balanceKey
+			balID := ""
+			if balanceKey != string(id) {
+				balID = balanceKey
+			}
+			e.metered = &usageapp.Metered{Grant: grantMicro, BalanceID: balID}
 		}
 		sc.Models = slices.Clone(sc.Models)
 		for i, l := range sc.Models {
@@ -428,15 +483,35 @@ func (s *SystemChannels) entry(ch domain.ChannelID) *systemEntry {
 	return nil
 }
 
-// Metered yields channel IDs and initial micro-credit grants in configuration
-// order. Zero is a metered grant. An absent grant has no balance.
+// Metered yields metered deployment channel IDs with their initial
+// micro-credit grants in configuration order.
+// Zero is a metered grant. An absent grant has no balance.
 func (s *SystemChannels) Metered(yield func(string, int64) bool) {
 	for i := range s.entries {
 		e := &s.entries[i]
-		if e.metered != nil && e.metered.Grant >= 0 && !yield(string(e.id), e.metered.Grant) {
+		if e.metered == nil || e.metered.Grant < 0 {
+			continue
+		}
+		if !yield(string(e.id), e.metered.Grant) {
 			return
 		}
 	}
+}
+
+// BalanceKeys maps every metered deployment channel ID to its effective
+// balance key. Returns nil when no metered channels exist.
+func (s *SystemChannels) BalanceKeys() map[string]string {
+	var out map[string]string
+	for _, e := range s.entries {
+		if e.metered == nil || e.balanceKey == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[string(e.id)] = e.balanceKey
+	}
+	return out
 }
 
 // Keys are the deployment channels' client keys in configuration order.
@@ -510,14 +585,17 @@ func (s *SystemChannels) Currencies() map[string]string {
 	return out
 }
 
-// Reserved reports whether key belongs to a deployment channel, which an
-// owner's channel cannot take. When a channel gate is installed, the entire
-// deployment prefix is reserved so callers cannot probe hidden channel IDs.
+// Reserved reports whether key belongs to a deployment channel or shared
+// balance pool, which an owner's channel cannot take. When a channel gate is
+// installed, the entire deployment prefix is reserved so callers cannot probe
+// hidden channel IDs.
 func (s *SystemChannels) Reserved(key string) bool {
 	if s.gate != nil {
 		return strings.HasPrefix(key, SystemKeyPrefix)
 	}
-	return s.entry(domain.ChannelID(key)) != nil
+	return slices.ContainsFunc(s.entries, func(e systemEntry) bool {
+		return string(e.id) == key || (e.balanceKey != "" && e.balanceKey == key)
+	})
 }
 
 // Resolve is the key of the deployment channel a RefDeploy names, as the
@@ -554,8 +632,11 @@ type OfficialModel struct {
 // OfficialChannel is a deployment channel as an owner sees it.
 type OfficialChannel struct {
 	Key, Name, Label, Currency string
-	Models                     []string        // catalog model client keys, as configured
-	ModelDetails               []OfficialModel // deduplicated by model key, in configured order
+	// BalanceKey is the effective usage balance key for a metered channel
+	// (empty for unmetered channels). Not serialized to clients.
+	BalanceKey   string
+	Models       []string        // catalog model client keys, as configured
+	ModelDetails []OfficialModel // deduplicated by model key, in configured order
 	// Grant is each owner's first balance on it in micro-credits, nil for
 	// a channel without a balance; usage's Balance reads the owner's.
 	Grant *int64
@@ -604,6 +685,7 @@ func (s *SystemChannels) officials(order []string, now time.Time, acc ChannelAcc
 		if e.metered != nil {
 			g := e.metered.Grant
 			o.Grant = &g
+			o.BalanceKey = e.balanceKey
 		}
 		out = append(out, o)
 	}

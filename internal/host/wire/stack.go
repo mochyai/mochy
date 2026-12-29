@@ -259,6 +259,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 			DB: db, Clock: s.Clock, Channels: s.Model.Metered,
 			DeploymentChannels:       s.Model.System.Keys(),
 			ChannelCurrencies:        s.Model.System.Currencies(),
+			ChannelBalances:          s.Model.System.BalanceKeys(),
 			AccountTimeZone:          s.Profiles.TimeZone,
 			PositiveCreditedChannels: posCredited.Do,
 			Credit:                   s.Model.Ledger.Credit, Debit: s.Model.Ledger.Debit,

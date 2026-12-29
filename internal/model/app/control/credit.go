@@ -28,15 +28,19 @@ func (channels MeteredChannels) Grant(id string) (int64, bool) {
 
 // ManualCredit derives the initial grant from the deployment, never the caller.
 type ManualCredit struct {
-	DB       store.DB
-	Channels MeteredChannels
-	Ledger   *usageapp.Credit
+	DB          store.DB
+	Channels    MeteredChannels
+	BalanceKeys map[string]string
+	Ledger      *usageapp.Credit
 }
 
 func (c ManualCredit) Apply(ctx context.Context, in usage.CreditSpec) (usageapp.CreditResult, error) {
 	grant, ok := c.Channels.Grant(in.ChannelID)
 	if !ok {
 		return usageapp.CreditResult{}, domain.ErrNoBalance
+	}
+	if target := c.BalanceKeys[in.ChannelID]; target != "" {
+		in.ChannelID = target
 	}
 	in.Grant = grant
 	var result usageapp.CreditResult

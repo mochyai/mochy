@@ -4,6 +4,7 @@
 package domain
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -83,11 +84,18 @@ type Attribution struct {
 	Purpose                          string
 	CatalogModelID                   string
 	ChannelID                        string
-	UpstreamModel                    string
-	ThinkingLevel                    kernel.ThinkingLevel
+	// BalanceID is the optional credit balance key charged for this request;
+	// empty charges ChannelID.
+	BalanceID     string
+	UpstreamModel string
+	ThinkingLevel kernel.ThinkingLevel
 	// Price is what the request costs on its channel, frozen here.
 	Price Price
 }
+
+// ChargeChannel returns the balance key admitted and charged for this request:
+// BalanceID when set, otherwise ChannelID.
+func (a Attribution) ChargeChannel() string { return cmp.Or(a.BalanceID, a.ChannelID) }
 
 // Validate checks the required fields, the lineage shape and the AttemptID.
 func (a Attribution) Validate() error {
@@ -98,6 +106,16 @@ func (a Attribution) Validate() error {
 	} {
 		if f.v == "" {
 			return fmt.Errorf("%w: missing %s", ErrInvalidAttribution, f.name)
+		}
+	}
+	if a.BalanceID != "" {
+		if len(a.BalanceID) > MaxRequestIDLen {
+			return fmt.Errorf("%w: balance id length %d", ErrInvalidAttribution, len(a.BalanceID))
+		}
+		for i := range len(a.BalanceID) {
+			if a.BalanceID[i] < 0x20 || a.BalanceID[i] == 0x7f {
+				return fmt.Errorf("%w: invalid balance id", ErrInvalidAttribution)
+			}
 		}
 	}
 	if _, ok := a.AttemptID.Lease(); !ok {

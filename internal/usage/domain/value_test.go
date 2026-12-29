@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,12 @@ func TestAttributionValidate(t *testing.T) {
 		{"no tree no run", func(a *Attribution) { a.TreeID, a.BranchID, a.Lineage = "", "", Lineage{} }, true},
 		{"no thinking level", func(a *Attribution) { a.ThinkingLevel = "" }, true},
 		{"child run", func(a *Attribution) { a.Lineage = Lineage{RunID: "r2", RootRunID: "r1", ParentRunID: "r1"} }, true},
+		{"valid balance id", func(a *Attribution) { a.BalanceID = "managed:pool-1" }, true},
+		{"max len balance id", func(a *Attribution) { a.BalanceID = strings.Repeat("a", MaxRequestIDLen) }, true},
+		{"too long balance id", func(a *Attribution) { a.BalanceID = strings.Repeat("a", MaxRequestIDLen+1) }, false},
+		{"nul balance id", func(a *Attribution) { a.BalanceID = "pool\x00x" }, false},
+		{"ctrl balance id", func(a *Attribution) { a.BalanceID = "pool\nx" }, false},
+		{"del balance id", func(a *Attribution) { a.BalanceID = "pool\x7fx" }, false},
 		{"missing owner", func(a *Attribution) { a.Owner = "" }, false},
 		{"missing purpose", func(a *Attribution) { a.Purpose = "" }, false},
 		{"missing model", func(a *Attribution) { a.CatalogModelID = "" }, false},
@@ -84,6 +91,17 @@ func TestTokenUsageValidate(t *testing.T) {
 		if tt.ok != (err == nil) || (err != nil && !errors.Is(err, ErrInvalidUsage)) {
 			t.Errorf("%+v: Validate() = %v, want ok=%v", tt.u, err, tt.ok)
 		}
+	}
+}
+
+func TestAttributionChargeChannel(t *testing.T) {
+	a := validAttr()
+	if got := a.ChargeChannel(); got != "c1" {
+		t.Fatalf("empty BalanceID: ChargeChannel() = %q, want c1", got)
+	}
+	a.BalanceID = "managed:pool"
+	if got := a.ChargeChannel(); got != "managed:pool" {
+		t.Fatalf("set BalanceID: ChargeChannel() = %q, want managed:pool", got)
 	}
 }
 

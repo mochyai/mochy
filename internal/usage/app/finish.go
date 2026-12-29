@@ -61,7 +61,7 @@ func (f *Finish) Do(ctx context.Context, in FinishInput) error {
 				return err
 			}
 			if c := t.Charge(); c != 0 {
-				return r.Balances().Charge(ctx, t.Attribution.Owner, t.Attribution.ChannelID, c)
+				return r.Balances().Charge(ctx, t.Attribution.Owner, t.Attribution.ChargeChannel(), c)
 			}
 			return nil
 		})
