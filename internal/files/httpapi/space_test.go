@@ -2,8 +2,11 @@ package httpapi_test
 
 import (
 	"bytes"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -382,6 +385,158 @@ func TestCloudSpaceUnicodeUploadRenameAndPreview(t *testing.T) {
 		gbkContent := f.do("u1", http.MethodGet, "/cloud-space/files/"+gbkFile.ID+"/content", nil, "")
 		if gbkContent.Code != http.StatusOK || gbkContent.Header().Get("Content-Type") != "text/plain; charset=gb18030" {
 			t.Fatalf("gbk straddle content = %d %q, want 200 text/plain; charset=gb18030", gbkContent.Code, gbkContent.Header().Get("Content-Type"))
+		}
+
+		// Deep 900B Chinese directory + 40-char Chinese .txt with conflict=rename collisions stays <= MaxPathLen.
+		seg := strings.Repeat("目", 75) // 225B
+		deepDir := strings.Join([]string{seg, seg, seg, seg}, "/")
+		name40 := strings.Repeat("文", 40) + ".txt"
+		var deepPaths []string
+		for i := range 2 {
+			rec := f.doMultipartFields("u1", "/cloud-space/files", map[string]string{
+				"path":     deepDir,
+				"conflict": "rename",
+			}, name40, "text/plain", []byte("deep"))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("deep chinese conflict=rename %d = %d %s", i, rec.Code, rec.Body.String())
+			}
+			got := decodeJSON[cloudFileJSON](t, rec)
+			if len(got.Path) > domain.MaxPathLen || !utf8.ValidString(got.Path) || !strings.HasSuffix(got.Name, ".txt") {
+				t.Fatalf("deep chinese upload %d = %+v (len=%d)", i, got, len(got.Path))
+			}
+			deepPaths = append(deepPaths, got.Path)
+		}
+		if deepPaths[0] == deepPaths[1] {
+			t.Fatalf("deep chinese conflict=rename collided: %v", deepPaths)
+		}
+	})
+}
+
+func TestCloudSpaceMultipartOverwritePreservesFilenameAndRejectsInvalid(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 1<<20, 1<<20)
+
+		uploadExact := func(dir, filename string, data []byte) *httptest.ResponseRecorder {
+			t.Helper()
+			var buf bytes.Buffer
+			mw := multipart.NewWriter(&buf)
+			if dir != "" {
+				if err := mw.WriteField("path", dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			hdr := make(textproto.MIMEHeader)
+			hdr.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
+				"name":     "file",
+				"filename": filename,
+			}))
+			hdr.Set("Content-Type", "text/plain")
+			fw, err := mw.CreatePart(hdr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fw.Write(data); err != nil {
+				t.Fatal(err)
+			}
+			if err := mw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return f.do("u1", http.MethodPost, "/cloud-space/files", &buf, mw.FormDataContentType())
+		}
+
+		// Seed report.txt, b.txt, and file under Documents.
+		reportRec := uploadExact("Documents", "report.txt", []byte("orig-report"))
+		bRec := uploadExact("Documents", "b.txt", []byte("orig-b"))
+		fileRec := uploadExact("Documents", "file", []byte("orig-file"))
+		if reportRec.Code != http.StatusCreated || bRec.Code != http.StatusCreated || fileRec.Code != http.StatusCreated {
+			t.Fatalf("seed uploads failed: %d %d %d", reportRec.Code, bRec.Code, fileRec.Code)
+		}
+		reportFile := decodeJSON[cloudFileJSON](t, reportRec)
+		bFile := decodeJSON[cloudFileJSON](t, bRec)
+		plainFile := decodeJSON[cloudFileJSON](t, fileRec)
+
+		// Uploading backup\report.txt in overwrite mode must NOT overwrite report.txt.
+		bsRec := uploadExact("Documents", `backup\report.txt`, []byte("backslash-data"))
+		if bsRec.Code != http.StatusCreated {
+			t.Fatalf("upload backslash name = %d %s", bsRec.Code, bsRec.Body.String())
+		}
+		bsFile := decodeJSON[cloudFileJSON](t, bsRec)
+		if bsFile.Name != `backup\report.txt` || bsFile.Path != `Documents/backup\report.txt` {
+			t.Fatalf("backslash upload = %+v", bsFile)
+		}
+		gotReport := f.do("u1", http.MethodGet, "/cloud-space/files/"+reportFile.ID+"/content", nil, "")
+		if gotReport.Code != http.StatusOK || gotReport.Body.String() != "orig-report" {
+			t.Fatalf("report.txt after backslash upload = %d %q, want orig-report", gotReport.Code, gotReport.Body.String())
+		}
+
+		// a/b.txt, .., and >255B names must return 400 invalid_path and leave existing files intact.
+		for _, badName := range []string{
+			"a/b.txt",
+			"..",
+			strings.Repeat("x", domain.MaxSegmentLen+1),
+		} {
+			rec := uploadExact("Documents", badName, []byte("clobber"))
+			errBody := decodeJSON[map[string]string](t, rec)
+			if rec.Code != http.StatusBadRequest || errBody["error"] != "invalid_path" {
+				t.Fatalf("bad overwrite filename %q = %d %v, want 400 invalid_path", badName, rec.Code, errBody)
+			}
+		}
+		if r := f.do("u1", http.MethodGet, "/cloud-space/files/"+bFile.ID+"/content", nil, ""); r.Code != http.StatusOK || r.Body.String() != "orig-b" {
+			t.Fatalf("b.txt clobbered = %d %q", r.Code, r.Body.String())
+		}
+		if r := f.do("u1", http.MethodGet, "/cloud-space/files/"+plainFile.ID+"/content", nil, ""); r.Code != http.StatusOK || r.Body.String() != "orig-file" {
+			t.Fatalf("file clobbered = %d %q", r.Code, r.Body.String())
+		}
+	})
+}
+
+func TestCloudSpaceDeleteImpactDriftHTTPWithoutForce(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 1<<20, 1<<20)
+
+		// 1. 0-ref file edited after impact check -> 409 delete_impact_changed with force=false.
+		upRec := f.doMultipart("u1", "/cloud-space/files", "Documents", "doc.txt", "text/plain", []byte("v1"))
+		if upRec.Code != http.StatusCreated {
+			t.Fatalf("upload = %d %s", upRec.Code, upRec.Body.String())
+		}
+		created := decodeJSON[struct {
+			ID     string `json:"id"`
+			FileID string `json:"file_id"`
+		}](t, upRec)
+		impRec := f.do("u1", http.MethodGet, "/cloud-space/entries/"+created.FileID+"/delete-impact", nil, "")
+		if impRec.Code != http.StatusOK {
+			t.Fatalf("delete-impact = %d %s", impRec.Code, impRec.Body.String())
+		}
+		imp := decodeJSON[struct {
+			ImpactToken string `json:"impact_token"`
+		}](t, impRec)
+		if r := f.doMultipart("u1", "/cloud-space/files", "Documents", "doc.txt", "text/plain", []byte("v2")); r.Code != http.StatusCreated {
+			t.Fatalf("edit doc.txt = %d %s", r.Code, r.Body.String())
+		}
+		staleDel := f.do("u1", http.MethodDelete, "/cloud-space/entries/"+created.FileID+"?impact_token="+url.QueryEscape(imp.ImpactToken), nil, "")
+		staleErr := decodeJSON[map[string]any](t, staleDel)
+		if staleDel.Code != http.StatusConflict || staleErr["error"] != "delete_impact_changed" {
+			t.Fatalf("stale file delete = %d %v, want 409 delete_impact_changed", staleDel.Code, staleErr)
+		}
+
+		// 2. 0-ref folder with new file uploaded after impact check -> 409 delete_impact_changed with force=false.
+		folderID := encodeKeyID("u/u1/Documents/")
+		dirImpRec := f.do("u1", http.MethodGet, "/cloud-space/folders/"+folderID+"/delete-impact", nil, "")
+		if dirImpRec.Code != http.StatusOK {
+			t.Fatalf("folder delete-impact = %d %s", dirImpRec.Code, dirImpRec.Body.String())
+		}
+		dirImp := decodeJSON[struct {
+			ImpactToken string `json:"impact_token"`
+		}](t, dirImpRec)
+		if r := f.doMultipart("u1", "/cloud-space/files", "Documents", "extra.txt", "text/plain", []byte("extra")); r.Code != http.StatusCreated {
+			t.Fatalf("upload extra.txt = %d %s", r.Code, r.Body.String())
+		}
+		staleDirDel := f.do("u1", http.MethodDelete, "/cloud-space/folders/"+folderID+"?impact_token="+url.QueryEscape(dirImp.ImpactToken), nil, "")
+		staleDirErr := decodeJSON[map[string]any](t, staleDirDel)
+		if staleDirDel.Code != http.StatusConflict || staleDirErr["error"] != "delete_impact_changed" {
+			t.Fatalf("stale folder delete = %d %v, want 409 delete_impact_changed", staleDirDel.Code, staleDirErr)
 		}
 	})
 }

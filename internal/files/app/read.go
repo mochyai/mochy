@@ -40,6 +40,20 @@ func (u *ReadEntry) Do(ctx context.Context, a domain.Actor, p domain.Path, offse
 	return e.View(), rc, nil
 }
 
+// DoByFileID resolves id directly and streams a span of the entry without
+// an intermediate path lookup.
+func (u *ReadEntry) DoByFileID(ctx context.Context, a domain.Actor, id domain.FileID, offset, length int64) (domain.EntryView, io.ReadCloser, error) {
+	e, err := readableEntryByFileID(ctx, u.tx, u.cfg, a, id)
+	if err != nil {
+		return domain.EntryView{}, nil, err
+	}
+	rc, err := open(ctx, u.blobs, e.Key(), offset, length, u.cfg.policy.ReadDeadline)
+	if err != nil {
+		return domain.EntryView{}, nil, err
+	}
+	return e.View(), rc, nil
+}
+
 // EntryURL signs a download of an entry named after its last segment.
 type EntryURL struct {
 	tx    txRepos
@@ -70,11 +84,46 @@ func (u *EntryURL) Do(ctx context.Context, a domain.Actor, p domain.Path) (Signe
 	return s, e.View(), nil
 }
 
+// DoByFileID resolves id directly and signs a download URL for its current
+// entry without an intermediate path lookup.
+func (u *EntryURL) DoByFileID(ctx context.Context, a domain.Actor, id domain.FileID) (Signed, domain.EntryView, error) {
+	e, err := readableEntryByFileID(ctx, u.tx, u.cfg, a, id)
+	if err != nil {
+		return Signed{}, domain.EntryView{}, err
+	}
+	s, err := u.blobs.SignedURL(ctx, e.Key(), blob.SignOpts{
+		Method:     http.MethodGet,
+		TTL:        u.cfg.policy.SignGetTTL,
+		Filename:   e.Path().Base(),
+		Attachment: true,
+	})
+	if err != nil {
+		return Signed{}, domain.EntryView{}, err
+	}
+	return s, e.View(), nil
+}
+
 func readableEntry(ctx context.Context, at txRepos, cfg Config, a domain.Actor, p domain.Path) (domain.SpaceEntry, error) {
 	var e domain.SpaceEntry
 	err := at.read(ctx, func(s Store) (err error) {
 		e = domain.SpaceEntry{}
 		e, err = s.Entry(a.Owner, p)
+		return err
+	})
+	if err != nil {
+		return domain.SpaceEntry{}, err
+	}
+	return e, e.Readable(a, cfg.grants)
+}
+
+func readableEntryByFileID(ctx context.Context, at txRepos, cfg Config, a domain.Actor, id domain.FileID) (domain.SpaceEntry, error) {
+	if !domain.IsFileID(string(id)) {
+		return domain.SpaceEntry{}, domain.ErrNotFound
+	}
+	var e domain.SpaceEntry
+	err := at.read(ctx, func(s Store) (err error) {
+		e = domain.SpaceEntry{}
+		e, err = s.EntryByFileID(a.Owner, id)
 		return err
 	})
 	if err != nil {

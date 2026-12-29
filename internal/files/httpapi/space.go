@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 )
@@ -187,7 +188,11 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 	if conflict == "rename" {
 		ev, err = d.space.PutStreamUnique(r.Context(), p.Owner, dirPath, f.filename, f.body, f.mediaType, nil)
 	} else {
-		rel := domain.NormalizeSpaceFilename(f.filename)
+		if f.filename == "" || strings.Contains(f.filename, "/") {
+			writeError(w, http.StatusBadRequest, "invalid_path", "invalid filename")
+			return
+		}
+		rel := f.filename
 		if !dirPath.IsRoot() {
 			rel = dirPath.String() + "/" + rel
 		}
@@ -293,11 +298,21 @@ func (d *deps) spaceDownloadURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fp, ok := d.resolveFilePath(w, r, p)
-	if !ok {
-		return
+	rawID := r.PathValue("id")
+	var (
+		s   app.Signed
+		ev  domain.EntryView
+		err error
+	)
+	if domain.IsFileID(rawID) {
+		s, ev, err = d.space.URLByFileID(r.Context(), p.Owner, domain.FileID(rawID))
+	} else {
+		fp, ok := d.filePath(w, r, p)
+		if !ok {
+			return
+		}
+		s, ev, err = d.space.URL(r.Context(), p.Owner, fp)
 	}
-	s, ev, err := d.space.URL(r.Context(), p.Owner, fp)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		writeError(w, http.StatusNotFound, "file_not_found", "file not found")
@@ -309,12 +324,13 @@ func (d *deps) spaceDownloadURL(w http.ResponseWriter, r *http.Request) {
 	}
 	ct := ev.MediaType
 	if ct == "" {
-		ct = domain.PreviewFromName(fp.Base()).ContentType
+		ct = domain.PreviewFromName(ev.Path.Base()).ContentType
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"url":          s.URL,
 		"expires_in":   d.expiresIn(s),
 		"mode":         transferMode(d.space.PublicURLReachable(), s.URL),
+		"file_id":      string(ev.FileID),
 		"entry_token":  string(ev.Token),
 		"version":      ev.Version,
 		"size":         ev.Size,
@@ -326,28 +342,34 @@ var errChanged = errors.New("file changed while preparing preview; retry the req
 
 // fileContent streams a cloud-space file for inline preview or attachment
 // download (download=1), supporting a single byte range and verifying that the
-// entry token does not change between sniff and body read.
+// entry token and file ID do not change between sniff and body read.
 func (d *deps) fileContent(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(w, r)
 	if !ok {
 		return
 	}
-	var fp domain.Path
+	var (
+		fileID domain.FileID
+		fp     domain.Path
+		v      domain.EntryView
+		err    error
+	)
 	rawID := r.PathValue("id")
 	if domain.IsFileID(rawID) {
-		ev, err := d.space.StatByFileID(r.Context(), p.Owner, domain.FileID(rawID))
+		fileID = domain.FileID(rawID)
+		v, err = d.space.StatByFileID(r.Context(), p.Owner, fileID)
 		if err != nil {
 			d.readError(w, r, err)
 			return
 		}
-		fp = ev.Path
+		fp = v.Path
 	} else {
-		rel, err := decodeKey(p.Owner, rawID)
+		rel, derr := decodeKey(p.Owner, rawID)
 		switch {
-		case errors.Is(err, errBadID):
-			writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
+		case errors.Is(derr, errBadID):
+			writeError(w, http.StatusBadRequest, "invalid_path", derr.Error())
 			return
-		case err != nil:
+		case derr != nil:
 			writeError(w, http.StatusForbidden, "forbidden", "access denied")
 			return
 		}
@@ -357,13 +379,13 @@ func (d *deps) fileContent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnsupportedMediaType, "unsupported_file_node", "folders cannot be previewed")
 			return
 		}
+		v, err = d.space.Stat(r.Context(), p.Owner, fp)
+		if err != nil {
+			d.readError(w, r, err)
+			return
+		}
 	}
-	v, err := d.space.Stat(r.Context(), p.Owner, fp)
-	if err != nil {
-		d.readError(w, r, err)
-		return
-	}
-	sample, err := d.sample(r, p.Owner, fp, v)
+	sample, err := d.sample(r, p.Owner, fileID, fp, v)
 	if err != nil {
 		d.readError(w, r, err)
 		return
@@ -393,18 +415,29 @@ func (d *deps) fileContent(w http.ResponseWriter, r *http.Request) {
 	if v.Token != "" {
 		h.Set("X-Entry-Token", string(v.Token))
 	}
+	if v.FileID != "" {
+		h.Set("X-File-Id", string(v.FileID))
+	}
 	if rg.Length == 0 {
 		setContentHeaders(h, contentType, disposition, fp.Base(), 0)
 		w.WriteHeader(rg.Status)
 		return
 	}
-	again, body, err := d.space.Read(r.Context(), p.Owner, fp, rg.Offset, rg.Length)
+	var (
+		again domain.EntryView
+		body  io.ReadCloser
+	)
+	if fileID != "" {
+		again, body, err = d.space.ReadByFileID(r.Context(), p.Owner, fileID, rg.Offset, rg.Length)
+	} else {
+		again, body, err = d.space.Read(r.Context(), p.Owner, fp, rg.Offset, rg.Length)
+	}
 	if err != nil {
 		d.readError(w, r, err)
 		return
 	}
 	defer body.Close()
-	if again.Token != v.Token {
+	if again.Token != v.Token || again.FileID != v.FileID {
 		d.readError(w, r, errChanged)
 		return
 	}
@@ -418,16 +451,25 @@ func (d *deps) fileContent(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *deps) sample(r *http.Request, owner kernel.OwnerID, fp domain.Path, v domain.EntryView) ([]byte, error) {
+func (d *deps) sample(r *http.Request, owner kernel.OwnerID, fileID domain.FileID, fp domain.Path, v domain.EntryView) ([]byte, error) {
 	if v.Size == 0 {
 		return nil, nil
 	}
-	got, rc, err := d.space.Read(r.Context(), owner, fp, 0, min(v.Size, sniffBytes))
+	var (
+		got domain.EntryView
+		rc  io.ReadCloser
+		err error
+	)
+	if fileID != "" {
+		got, rc, err = d.space.ReadByFileID(r.Context(), owner, fileID, 0, min(v.Size, sniffBytes))
+	} else {
+		got, rc, err = d.space.Read(r.Context(), owner, fp, 0, min(v.Size, sniffBytes))
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	if got.Token != v.Token {
+	if got.Token != v.Token || got.FileID != v.FileID {
 		return nil, errChanged
 	}
 	return io.ReadAll(rc)

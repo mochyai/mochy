@@ -110,7 +110,9 @@ func (u *ReclaimObject) Do(ctx context.Context, owner kernel.OwnerID, id domain.
 }
 
 func (u *ReclaimObject) reclaimDraft(tx store.Tx, s Store, owner kernel.OwnerID, o *domain.Object, v *Version, act *domain.ReclaimAction) error {
-	if o.State() != domain.Committed || o.Use() != domain.UseAttachment {
+	isDraftAttachment := o.Use() == domain.UseAttachment && o.State() == domain.Committed
+	isSharedEntry := o.Use() == domain.UseEntry && o.Live() && o.AttachmentShared(o.Key())
+	if !isDraftAttachment && !isSharedEntry {
 		*act = domain.ReclaimAction{Kind: domain.Keep}
 		return nil
 	}
@@ -134,13 +136,15 @@ func (u *ReclaimObject) reclaimDraft(tx store.Tx, s Store, owner kernel.OwnerID,
 		*act = domain.ReclaimAction{Kind: domain.Keep}
 		return nil
 	}
-	revoked, err := s.HasRevokedRefForObject(owner, o.ID())
-	if err != nil {
-		return err
-	}
-	if revoked {
-		*act = domain.ReclaimAction{Kind: domain.Keep}
-		return nil
+	if isDraftAttachment {
+		revoked, err := s.HasRevokedRefForObject(owner, o.ID())
+		if err != nil {
+			return err
+		}
+		if revoked {
+			*act = domain.ReclaimAction{Kind: domain.Keep}
+			return nil
+		}
 	}
 	o.Release()
 	if err := s.Apply(Changes{

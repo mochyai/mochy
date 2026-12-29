@@ -191,7 +191,7 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 				candidates = append(candidates, pl.CandidateRelease...)
 			}
 			if len(candidates) > 0 {
-				if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
+				if err := s.cfg.releaseReplacedCandidates(tx, st, owner, candidates, now); err != nil {
 					return err
 				}
 			}

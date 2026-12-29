@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -296,8 +297,14 @@ func (d *deps) readMultipartFile(w http.ResponseWriter, r *http.Request) (multip
 	if ct == "" {
 		ct = http.DetectContentType(sniff)
 	}
+	filename := header.Filename
+	if _, params, perr := mime.ParseMediaType(header.Header.Get("Content-Disposition")); perr == nil {
+		if raw := params["filename"]; raw != "" {
+			filename = raw
+		}
+	}
 	return multipartFile{
-		filename:  header.Filename,
+		filename:  filename,
 		dir:       r.FormValue("path"),
 		idemKey:   strings.TrimSpace(r.FormValue("idem_key")),
 		mediaType: ct,

@@ -190,5 +190,53 @@ func TestKeyAccessFailClosedStagingAndObjectKeys(t *testing.T) {
 		if _, err := ka.Do(f.ctx, user.Owner, lkKey); !errors.Is(err, domain.ErrForbiddenKey) {
 			t.Errorf("replaced v1 key %q = %v, want ErrForbiddenKey", lkKey, err)
 		}
+
+		// 8. Replacing a File Space entry after ShareFileIDs keeps the shared
+		// UseEntry object live during DraftOrphanTTL for KeyAccess and
+		// BindConversationUploadsInTx while a queued turn awaits delivery.
+		queuedV1 := f.mustWrite(user, "docs/queued.txt", "queued-v1", "")
+		queuedKey := domain.ObjectKey(user.Owner, queuedV1.ObjectID)
+		if err := shareInTx(app.FileShareTarget{FileID: queuedV1.FileID, ObjectID: queuedV1.ObjectID}); err != nil {
+			t.Fatalf("ShareFileIDs(queuedV1): %v", err)
+		}
+		// Edit the space file before the queued turn binds its reference.
+		queuedV2 := f.mustWrite(user, "docs/queued.txt", "queued-v2", queuedV1.Token)
+		if queuedV2.ObjectID == queuedV1.ObjectID {
+			t.Fatalf("expected new object on edit: v1=%+v v2=%+v", queuedV1, queuedV2)
+		}
+		if obj, _, ok := f.object(user.Owner, queuedV1.ObjectID); !ok || !obj.Live() {
+			t.Fatalf("shared queuedV1 object after edit = %+v (ok=%v), want Live", obj.Snapshot(), ok)
+		}
+		if _, ok := f.reclaim(queuedV1.ObjectID, app.StageDraft); !ok {
+			t.Fatal("expected StageDraft reclaim scheduled for replaced shared UseEntry")
+		}
+		if got, err := ka.Do(f.ctx, user.Owner, queuedKey); err != nil || got.ID != queuedV1.ObjectID {
+			t.Fatalf("KeyAccess after edit of shared UseEntry = %+v, %v; want %s", got, err, queuedV1.ObjectID)
+		}
+		// Queued turn now delivers and binds queuedV1 via BindConversationUploadsInTx.
+		var bound []app.BoundUpload
+		if err := f.db.InTx(f.ctx, func(txCtx context.Context, tx store.Tx) error {
+			var berr error
+			bound, berr = sp.Refs().BindConversationUploadsInTx(txCtx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-queued",
+				BranchID: "b-queued",
+				Items: []app.UploadBindItem{{
+					ObjectID:  queuedV1.ObjectID,
+					Key:       queuedKey,
+					FileID:    queuedV1.FileID,
+					Name:      "queued.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-queued",
+					PartIndex: 0,
+				}},
+			})
+			return berr
+		}); err != nil {
+			t.Fatalf("BindConversationUploadsInTx(queuedV1): %v", err)
+		}
+		if len(bound) != 1 || bound[0].ObjectID != queuedV1.ObjectID {
+			t.Fatalf("bound queuedV1 = %+v, want object %s", bound, queuedV1.ObjectID)
+		}
 	})
 }

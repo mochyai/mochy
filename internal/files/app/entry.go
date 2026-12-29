@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -204,7 +205,7 @@ func publishEntryInTx(
 		return err
 	}
 	if len(candidates) > 0 {
-		if err := cfg.releaseCandidates(tx, s, owner, candidates, clock.Now()); err != nil {
+		if err := cfg.releaseReplacedCandidates(tx, s, owner, candidates, clock.Now()); err != nil {
 			return err
 		}
 	}
@@ -253,8 +254,11 @@ func (u *WriteEntry) Prepare(ctx context.Context, r WriteRequest) (*PreparedEntr
 // transaction, then atomically selects the first unoccupied path under
 // LockOwnerNamespace before publishing.
 func (u *WriteEntry) doUnique(ctx context.Context, r WriteRequest, dir domain.Path, filename string) (domain.EntryView, error) {
-	clean := domain.SpaceFilename(filename)
-	initialTarget, err := joinDirFilename(dir, clean)
+	initialName, err := domain.SpaceFilenameInDir(dir, filename, "")
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	initialTarget, err := joinDirFilename(dir, initialName)
 	if err != nil {
 		return domain.EntryView{}, err
 	}
@@ -273,7 +277,7 @@ func (u *WriteEntry) doUnique(ctx context.Context, r WriteRequest, dir domain.Pa
 		var view domain.EntryView
 		if err := publishEntryInTx(txCtx, tx, u.tx.b, u.cfg, u.clock, r.Actor.Owner, staged.gates, staged.boundEpoch,
 			func(st Store) (Changes, []domain.ObjectID, error) {
-				targetPath, err := pickUniquePath(st, r.Actor.Owner, dir, clean, 1)
+				targetPath, err := pickUniquePath(st, r.Actor.Owner, dir, filename, 1)
 				if err != nil {
 					return Changes{}, nil, err
 				}
@@ -318,11 +322,14 @@ func joinDirFilename(dir domain.Path, name string) (domain.Path, error) {
 // "stem (startSuffix).ext", "stem (startSuffix+1).ext", ... up to 1000,
 // falling back to a unique object-id suffix.
 func pickUniquePath(s Store, owner kernel.OwnerID, dir domain.Path, filename string, startSuffix int) (domain.Path, error) {
-	clean := domain.SpaceFilename(filename)
 	for n := startSuffix - 1; n <= 1000; n++ {
-		name := clean
+		suffix := ""
 		if n >= startSuffix {
-			name = domain.SpaceFilenameWithSuffix(clean, fmt.Sprintf(" (%d)", n))
+			suffix = fmt.Sprintf(" (%d)", n)
+		}
+		name, err := domain.SpaceFilenameInDir(dir, filename, suffix)
+		if err != nil {
+			return domain.Path{}, err
 		}
 		p, err := joinDirFilename(dir, name)
 		if err != nil {
@@ -336,7 +343,11 @@ func pickUniquePath(s Store, owner kernel.OwnerID, dir domain.Path, filename str
 			return domain.Path{}, err
 		}
 	}
-	return joinDirFilename(dir, domain.SpaceFilenameWithSuffix(clean, "-"+string(domain.NewObjectID())))
+	fallback, err := domain.SpaceFilenameInDir(dir, filename, "-"+string(domain.NewObjectID()))
+	if err != nil {
+		return domain.Path{}, err
+	}
+	return joinDirFilename(dir, fallback)
 }
 
 // DeleteEntry removes an entry and releases its object when unreferenced.
@@ -406,14 +417,17 @@ func (u *DeleteEntry) DeleteInWithFileID(ctx context.Context, tx store.Tx, a dom
 	if err := s.Apply(ch); err != nil {
 		return err
 	}
+	candidates := slices.Clone(pl.CandidateRelease)
 	if fid := cur.entry.FileID(); fid != "" {
-		if err := s.RevokeReferencesByFiles(a.Owner, []domain.FileID{fid}, now); err != nil {
+		revokedObjIDs, err := s.RevokeReferencesByFiles(a.Owner, []domain.FileID{fid}, now)
+		if err != nil {
 			return err
 		}
+		candidates = append(candidates, revokedObjIDs...)
 		owner := a.Owner
 		tx.OnCommit(func() { u.cfg.invalidateOwnerURLs(owner) })
 	}
-	if err := u.cfg.releaseCandidates(tx, s, a.Owner, pl.CandidateRelease, now); err != nil {
+	if err := u.cfg.releaseCandidates(tx, s, a.Owner, candidates, now); err != nil {
 		return err
 	}
 	return u.cfg.afterMutateGates(ctx, tx, a.Owner, gates)

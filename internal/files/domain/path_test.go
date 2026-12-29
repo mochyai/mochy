@@ -156,17 +156,17 @@ func TestSpaceFilename(t *testing.T) {
 		}
 	}
 
-	// SpaceFilenameWithSuffix inserts suffixes before short extensions while
+	// SpaceFilenameInDir at root inserts suffixes before short extensions while
 	// keeping dotfiles intact and respecting MaxSegmentLen on UTF-8 boundaries.
-	if got := SpaceFilenameWithSuffix("测试报告.pdf", " (1)"); got != "测试报告 (1).pdf" {
-		t.Fatalf("SpaceFilenameWithSuffix(zh pdf) = %q", got)
+	if got, err := SpaceFilenameInDir(Path{}, "测试报告.pdf", " (1)"); err != nil || got != "测试报告 (1).pdf" {
+		t.Fatalf("SpaceFilenameInDir(root, zh pdf) = %q, %v", got, err)
 	}
-	if got := SpaceFilenameWithSuffix(".gitignore", " (1)"); got != ".gitignore (1)" {
-		t.Fatalf("SpaceFilenameWithSuffix(dotfile) = %q", got)
+	if got, err := SpaceFilenameInDir(Path{}, ".gitignore", " (1)"); err != nil || got != ".gitignore (1)" {
+		t.Fatalf("SpaceFilenameInDir(root, dotfile) = %q, %v", got, err)
 	}
-	longWithSuffix := SpaceFilenameWithSuffix(strings.Repeat("中", 90)+".pdf", " (1)")
-	if len(longWithSuffix) > MaxSegmentLen || !strings.HasSuffix(longWithSuffix, " (1).pdf") {
-		t.Fatalf("SpaceFilenameWithSuffix(long zh pdf) = %q (len=%d)", longWithSuffix, len(longWithSuffix))
+	longWithSuffix, err := SpaceFilenameInDir(Path{}, strings.Repeat("中", 90)+".pdf", " (1)")
+	if err != nil || len(longWithSuffix) > MaxSegmentLen || !strings.HasSuffix(longWithSuffix, " (1).pdf") {
+		t.Fatalf("SpaceFilenameInDir(root, long zh pdf) = %q (len=%d, err=%v)", longWithSuffix, len(longWithSuffix), err)
 	}
 	if _, err := ParsePath(longWithSuffix); err != nil {
 		t.Fatalf("ParsePath(%q): %v", longWithSuffix, err)
@@ -203,5 +203,53 @@ func TestSpaceFilename(t *testing.T) {
 		if _, err := ParsePath(got); !errors.Is(err, ErrInvalidPath) {
 			t.Fatalf("ParsePath(NormalizeSpaceFilename(len=%d)) = %v, want ErrInvalidPath", len(oversized), err)
 		}
+	}
+}
+
+func TestSpaceFilenameInDir(t *testing.T) {
+	// Build a ~900-byte Chinese directory path (4 segments * 75 chars * 3 bytes + 3 slashes = 903B).
+	seg := strings.Repeat("目", 75) // 225B
+	deepDir := mustPath(t, strings.Join([]string{seg, seg, seg, seg}, "/"))
+	if len(deepDir.String()) != 903 {
+		t.Fatalf("deepDir len = %d, want 903", len(deepDir.String()))
+	}
+	name40 := strings.Repeat("文", 40) + ".txt" // 124B; 903 + 1 + 124 = 1028B > 1024B
+	for _, suffix := range []string{"", " (1)", " (2)", "-" + string(NewObjectID())} {
+		got, err := SpaceFilenameInDir(deepDir, name40, suffix)
+		if err != nil {
+			t.Fatalf("SpaceFilenameInDir(deepDir, %q) err = %v", suffix, err)
+		}
+		full := deepDir.String() + "/" + got
+		if len(full) > MaxPathLen {
+			t.Fatalf("full path len %d > %d (%q)", len(full), MaxPathLen, full)
+		}
+		if _, err := ParsePath(full); err != nil {
+			t.Fatalf("ParsePath(%q): %v", full, err)
+		}
+		if !strings.HasSuffix(got, suffix+".txt") {
+			t.Fatalf("got %q, want suffix %q + .txt", got, suffix)
+		}
+	}
+
+	// When extension + suffix does not fit in remaining budget, drop extension cleanly.
+	tightDir := mustPath(t, strings.Repeat(strings.Repeat("a", 250)+"/", 4)+strings.Repeat("b", 13)) // 1017B -> 6B left
+	gotNoExt, err := SpaceFilenameInDir(tightDir, "report.txt", " (1)")
+	if err != nil {
+		t.Fatalf("SpaceFilenameInDir(tightDir) err = %v", err)
+	}
+	if len(tightDir.String())+1+len(gotNoExt) > MaxPathLen || !strings.HasSuffix(gotNoExt, " (1)") {
+		t.Fatalf("gotNoExt = %q (total=%d)", gotNoExt, len(tightDir.String())+1+len(gotNoExt))
+	}
+
+	// Multi-byte stem that cannot fit even 1 rune falls back to truncated "file".
+	tinyDir := mustPath(t, strings.Repeat(strings.Repeat("a", 250)+"/", 4)+strings.Repeat("b", 17)) // 1021B -> 2B left
+	gotFallback, err := SpaceFilenameInDir(tinyDir, "中", "")
+	if err != nil || gotFallback != "fi" {
+		t.Fatalf("SpaceFilenameInDir(tinyDir, 中) = %q, %v; want fi, nil", gotFallback, err)
+	}
+
+	// Suffix >= remaining budget returns ErrInvalidPath.
+	if _, err := SpaceFilenameInDir(tinyDir, "a.txt", " (1)"); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("SpaceFilenameInDir(tinyDir, suffix too large) = %v, want ErrInvalidPath", err)
 	}
 }

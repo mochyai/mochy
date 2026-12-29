@@ -195,10 +195,17 @@ func (o *Object) commit(obs *Observed, now time.Time) error {
 }
 
 // SetDraftExpiry records the orphan reclaim deadline on a committed draft
-// attachment so StageDraft reclaim never releases it before DraftOrphanTTL.
+// attachment or a live attachment-shared UseEntry object so StageDraft reclaim
+// never releases it before DraftOrphanTTL.
 func (o *Object) SetDraftExpiry(at time.Time) {
 	if o.state == Committed && o.use == UseAttachment {
 		o.expiresAt = at
+		return
+	}
+	if o.use == UseEntry && o.Live() && o.AttachmentShared(o.Key()) {
+		if o.expiresAt.IsZero() || at.After(o.expiresAt) {
+			o.expiresAt = at
+		}
 	}
 }
 

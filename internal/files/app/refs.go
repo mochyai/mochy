@@ -206,7 +206,27 @@ func (r *RefService) BindConversationUploadsInTx(ctx context.Context, tx store.T
 		fid := it.FileID
 		var boundPath domain.Path
 		if fid != "" {
-			if existing, err := s.EntryByFileID(req.Owner, fid); err == nil {
+			existing, err := s.EntryByFileID(req.Owner, fid)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return nil, err
+			}
+			entryFound := err == nil
+			if it.Key != "" || it.ObjectID != "" {
+				valid := entryFound && existing.Object() == o.ID()
+				if !valid {
+					hasRef, herr := s.HasActiveRefForFileObject(req.Owner, fid, o.ID())
+					if herr != nil {
+						return nil, herr
+					}
+					valid = hasRef
+				}
+				if !valid {
+					fid = ""
+					boundPath = domain.Path{}
+				} else if entryFound {
+					boundPath = existing.Path()
+				}
+			} else if entryFound {
 				boundPath = existing.Path()
 			}
 		}
@@ -309,14 +329,18 @@ func resolveBindObject(s Store, owner kernel.OwnerID, it UploadBindItem) (domain
 	return domain.Object{}, false, nil
 }
 
+const minSessionFolderFilenameBudget = 48
+
 func (r *RefService) ensureSessionFolderInTx(s Store, owner kernel.OwnerID, treeID kernel.TreeID, now time.Time) (domain.Path, error) {
 	if sf, ok, err := s.SessionFolder(owner, treeID); err != nil {
 		return domain.Path{}, err
-	} else if ok && len(r.cfg.matchingGates(sf.FolderPath)) == 0 {
+	} else if ok && len(r.cfg.matchingGates(sf.FolderPath)) == 0 &&
+		domain.MaxPathLen-len(sf.FolderPath.String())-1 >= minSessionFolderFilenameBudget {
 		// Re-ensure folder marker in case the user deleted it earlier; never
 		// auto-rename on title edits or override a user-moved folder path.
-		// If a historical binding overlaps a gated prefix, fall back below to a
-		// fresh Uploads/<uuid> folder so conversation appends never touch it.
+		// If a historical binding overlaps a gated prefix or leaves too little
+		// path budget for uploaded filenames, fall back below to a fresh
+		// Uploads/<uuid> folder so conversation appends never fail.
 		if err := s.PutFolder(owner, sf.FolderPath); err != nil {
 			return domain.Path{}, err
 		}

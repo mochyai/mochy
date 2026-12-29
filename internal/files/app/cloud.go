@@ -78,6 +78,11 @@ func (s *Space) Read(ctx context.Context, owner kernel.OwnerID, p domain.Path, o
 	return s.read.Do(ctx, userOf(owner), p, offset, length)
 }
 
+// ReadByFileID resolves id directly and streams length bytes from offset.
+func (s *Space) ReadByFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID, offset, length int64) (domain.EntryView, io.ReadCloser, error) {
+	return s.read.DoByFileID(ctx, userOf(owner), id, offset, length)
+}
+
 // Stat is p's entry.
 func (s *Space) Stat(ctx context.Context, owner kernel.OwnerID, p domain.Path) (domain.EntryView, error) {
 	return s.stat.Do(ctx, userOf(owner), p)
@@ -196,13 +201,16 @@ func (s *Space) DeleteEntryByFileIDInTx(ctx context.Context, tx store.Tx, owner 
 		}
 		return false, err
 	}
+	candidates := []domain.ObjectID{v.ObjectID}
 	if v.FileID != "" {
-		if err := st.RevokeReferencesByFiles(owner, []domain.FileID{v.FileID}, now); err != nil {
+		revokedObjIDs, err := st.RevokeReferencesByFiles(owner, []domain.FileID{v.FileID}, now)
+		if err != nil {
 			return false, err
 		}
+		candidates = append(candidates, revokedObjIDs...)
 		tx.OnCommit(func() { s.cfg.invalidateOwnerURLs(owner) })
 	}
-	if err := s.cfg.releaseCandidates(tx, st, owner, []domain.ObjectID{v.ObjectID}, now); err != nil {
+	if err := s.cfg.releaseCandidates(tx, st, owner, candidates, now); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -306,6 +314,11 @@ func (s *Space) MakeFolder(ctx context.Context, owner kernel.OwnerID, p domain.P
 // URL signs a download of p.
 func (s *Space) URL(ctx context.Context, owner kernel.OwnerID, p domain.Path) (Signed, domain.EntryView, error) {
 	return s.url.Do(ctx, userOf(owner), p)
+}
+
+// URLByFileID resolves id directly and signs a download URL for its entry.
+func (s *Space) URLByFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID) (Signed, domain.EntryView, error) {
+	return s.url.DoByFileID(ctx, userOf(owner), id)
 }
 
 // PlanServerUpload decides an MD5 manifest and grants each upload.

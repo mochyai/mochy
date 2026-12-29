@@ -1,14 +1,20 @@
 package app_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 func TestWriteEntry(t *testing.T) {
@@ -187,6 +193,217 @@ func TestListSpaceFiltersByAccess(t *testing.T) {
 		}
 		if _, err := list.Do(f.ctx, mem, path(t, "skills"), "", 10); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("listing another consumer's prefix = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+func TestDeepDirUniqueFilenamesAndSessionFolderFallback(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("secret"), time.Minute)
+		refs := sp.Refs()
+		k := f.keys(false)
+
+		// 1. 900B Chinese dir + 40-char Chinese .txt with PutStreamUnique collisions.
+		seg := strings.Repeat("目", 75) // 225B
+		deepDir := path(t, strings.Join([]string{seg, seg, seg, seg}, "/"))
+		name40 := strings.Repeat("文", 40) + ".txt"
+		seen := map[domain.Path]bool{}
+		for i := range 3 {
+			ev, err := sp.PutStreamUnique(f.ctx, user.Owner, deepDir, name40, bytes.NewReader([]byte("ok")), "text/plain", nil)
+			if err != nil {
+				t.Fatalf("PutStreamUnique %d: %v", i, err)
+			}
+			if len(ev.Path.String()) > domain.MaxPathLen || !utf8.ValidString(ev.Path.String()) || !strings.HasSuffix(ev.Path.String(), ".txt") {
+				t.Fatalf("PutStreamUnique %d path = %q (len=%d)", i, ev.Path, len(ev.Path.String()))
+			}
+			if seen[ev.Path] {
+				t.Fatalf("PutStreamUnique %d collided on %q", i, ev.Path)
+			}
+			seen[ev.Path] = true
+		}
+
+		// 2. BindConversationUploadsInTx into a 900B user-moved session folder handles 40-char Chinese collisions.
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			return f.bind.Bind(ctx, tx).UpsertSessionFolder(domain.SessionFolder{
+				Owner:      user.Owner,
+				TreeID:     "tree-deep",
+				FolderPath: deepDir,
+				UserMoved:  true,
+				CreatedAt:  t0,
+			})
+		}))
+		var boundDeep []domain.Path
+		for i := range 2 {
+			draft, err := k.UploadDraft(f.ctx, app.UploadRequest{
+				Actor: user, Kind: app.UploadFile, Filename: name40, MediaType: "text/plain", Data: []byte("hi"),
+			}, "deep-draft-"+string(rune('a'+i)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []app.BoundUpload
+			must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+				var err error
+				got, err = refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+					Owner:    user.Owner,
+					TreeID:   "tree-deep",
+					BranchID: "b-deep",
+					Items: []app.UploadBindItem{{
+						ObjectID:  draft.ID,
+						Key:       draft.Key,
+						Name:      name40,
+						MediaType: "text/plain",
+						NodeID:    "n-deep",
+						PartIndex: i,
+					}},
+				})
+				return err
+			}))
+			if len(got) != 1 || !got[0].Path.Within(deepDir) || len(got[0].Path.String()) > domain.MaxPathLen {
+				t.Fatalf("bind %d = %+v", i, got)
+			}
+			boundDeep = append(boundDeep, got[0].Path)
+		}
+		if boundDeep[0] == boundDeep[1] {
+			t.Fatalf("deep BindConversationUploadsInTx collided: %v", boundDeep)
+		}
+
+		// 3. >990B user-moved session folder falls back cleanly to a fresh Uploads/<uuid> folder.
+		tooDeepDir := path(t, strings.TrimSuffix(strings.Repeat(strings.Repeat("a", 248)+"/", 4), "/")) // 995B (1024-995-1 = 28 < 48)
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			return f.bind.Bind(ctx, tx).UpsertSessionFolder(domain.SessionFolder{
+				Owner:      user.Owner,
+				TreeID:     "tree-too-deep",
+				FolderPath: tooDeepDir,
+				UserMoved:  true,
+				CreatedAt:  t0,
+			})
+		}))
+		draftFallback, err := k.UploadDraft(f.ctx, app.UploadRequest{
+			Actor: user, Kind: app.UploadFile, Filename: "note.txt", MediaType: "text/plain", Data: []byte("hi"),
+		}, "too-deep-draft")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var boundFallback []app.BoundUpload
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			boundFallback, err = refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "tree-too-deep",
+				BranchID: "b-too-deep",
+				Items: []app.UploadBindItem{{
+					ObjectID:  draftFallback.ID,
+					Key:       draftFallback.Key,
+					Name:      "note.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-too-deep",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		if len(boundFallback) != 1 || !strings.HasPrefix(boundFallback[0].Path.String(), "Uploads/") {
+			t.Fatalf("fallback bind = %+v, want Uploads/<uuid>/note.txt", boundFallback)
+		}
+	})
+}
+
+func TestBindConversationUploadsVerifiesFileIDAuthenticity(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("secret"), time.Minute)
+		refs := sp.Refs()
+		k := f.keys(false)
+
+		// 1. Spoofed file_id belonging to another entry must not poison victim's references.
+		victim := f.mustWrite(user, "docs/victim.txt", "victim", "")
+		draft, err := k.UploadDraft(f.ctx, app.UploadRequest{
+			Actor: user, Kind: app.UploadFile, Filename: "attacker.txt", MediaType: "text/plain", Data: []byte("att"),
+		}, "spoof-draft")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var spoofOut []app.BoundUpload
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			spoofOut, err = refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-spoof",
+				BranchID: "b-spoof",
+				Items: []app.UploadBindItem{{
+					ObjectID:  draft.ID,
+					Key:       draft.Key,
+					FileID:    victim.FileID,
+					Name:      "attacker.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-spoof",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		if len(spoofOut) != 1 || spoofOut[0].FileID == victim.FileID || spoofOut[0].FileID == "" {
+			t.Fatalf("spoof bind = %+v, want fresh file_id != %s", spoofOut, victim.FileID)
+		}
+		victimRefs, err := sp.ListEntryReferences(f.ctx, user.Owner, victim.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(victimRefs) != 0 {
+			t.Fatalf("victim refs poisoned by spoofed file_id: %+v", victimRefs)
+		}
+
+		// 2. Legitimate historical snapshot quote: O1 referenced under f_1 even after f_1 moved to O2 preserves f_1.
+		v1 := f.mustWrite(user, "docs/hist.txt", "v1", "")
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			return k.ShareFileIDs(ctx, tx, user.Owner, []app.FileShareTarget{{FileID: v1.FileID, ObjectID: v1.ObjectID}})
+		}))
+		// First turn binds (O1, f_1) while f_1 -> O1.
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			_, err := refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-hist",
+				BranchID: "b-hist",
+				Items: []app.UploadBindItem{{
+					ObjectID:  v1.ObjectID,
+					Key:       domain.ObjectKey(user.Owner, v1.ObjectID),
+					FileID:    v1.FileID,
+					Name:      "hist.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-hist-1",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		// Edit f_1 so it now points to O2 while O1 stays live via active ref.
+		v2 := f.mustWrite(user, "docs/hist.txt", "v2", v1.Token)
+		if v2.FileID != v1.FileID || v2.ObjectID == v1.ObjectID {
+			t.Fatalf("expected edit to keep file_id and swap object_id: v1=%+v v2=%+v", v1, v2)
+		}
+		// Second turn quotes historical snapshot (O1, f_1): f_1 MUST be preserved.
+		var histOut []app.BoundUpload
+		must(t, f.db.InTx(f.ctx, func(ctx context.Context, tx store.Tx) error {
+			var err error
+			histOut, err = refs.BindConversationUploadsInTx(ctx, tx, app.BindUploadsRequest{
+				Owner:    user.Owner,
+				TreeID:   "t-hist",
+				BranchID: "b-hist",
+				Items: []app.UploadBindItem{{
+					ObjectID:  v1.ObjectID,
+					Key:       domain.ObjectKey(user.Owner, v1.ObjectID),
+					FileID:    v1.FileID,
+					Name:      "hist.txt",
+					MediaType: "text/plain",
+					NodeID:    "n-hist-2",
+					PartIndex: 0,
+				}},
+			})
+			return err
+		}))
+		if len(histOut) != 1 || histOut[0].FileID != v1.FileID || histOut[0].Path != v2.Path {
+			t.Fatalf("historical snapshot bind = %+v, want file_id=%s path=%s", histOut, v1.FileID, v2.Path)
 		}
 	})
 }

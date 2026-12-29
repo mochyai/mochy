@@ -53,6 +53,7 @@ type saveAttachmentRequestJSON struct {
 	BranchID string `json:"branch_id"`
 	Ref      string `json:"ref"`
 	DestPath string `json:"dest_path"`
+	Conflict string `json:"conflict"`
 }
 
 type savedFileOutJSON struct {
@@ -123,11 +124,20 @@ func (h *handler) entryReferences(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fp, ok := h.resolveSpaceFilePath(w, r, o, r.PathValue("id"))
-	if !ok {
-		return
+	rawID := r.PathValue("id")
+	var (
+		refs []filesdomain.FileReference
+		err  error
+	)
+	if filesdomain.IsFileID(rawID) {
+		refs, err = h.space.ListEntryReferencesByFileID(r.Context(), o, filesdomain.FileID(rawID))
+	} else {
+		fp, ok := h.decodeSpaceFilePath(w, o, rawID)
+		if !ok {
+			return
+		}
+		refs, err = h.space.ListEntryReferences(r.Context(), o, fp)
 	}
-	refs, err := h.space.ListEntryReferences(r.Context(), o, fp)
 	if errors.Is(err, filesdomain.ErrNotFound) {
 		httpkit.WriteError(w, http.StatusNotFound, "file_not_found", "file not found")
 		return
@@ -204,6 +214,11 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, fmt.Errorf("%w: invalid dest_path", errBadRequest))
 		return
 	}
+	conflict := strings.TrimSpace(req.Conflict)
+	if conflict != "" && conflict != "rename" {
+		h.writeError(w, r, fmt.Errorf("%w: invalid conflict mode", errBadRequest))
+		return
+	}
 	ctx := r.Context()
 	auth, err := h.reads.AuthorizeAttachmentRef(ctx, o, b, parsedRef.Attachment.Node, parsedRef.Attachment.Index)
 	if err != nil {
@@ -220,10 +235,28 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ev, err := h.space.CopyAttachment(ctx, o, auth.Key, dst, nil)
+	var ev filesdomain.EntryView
+	if conflict == "rename" {
+		var dirStr string
+		if idx := strings.LastIndexByte(dst.String(), '/'); idx >= 0 {
+			dirStr = dst.String()[:idx]
+		}
+		dir, derr := filesdomain.ParseDir(dirStr)
+		if derr != nil {
+			h.writeError(w, r, fmt.Errorf("%w: invalid dest_path", errBadRequest))
+			return
+		}
+		ev, err = h.space.CopyAttachmentUnique(ctx, o, auth.Key, dir, dst.Base(), nil)
+	} else {
+		ev, err = h.space.CopyAttachment(ctx, o, auth.Key, dst, nil)
+	}
 	if err != nil {
 		if errors.Is(err, filesdomain.ErrProtectedPrefix) {
 			httpkit.WriteError(w, http.StatusForbidden, "protected_prefix", err.Error())
+			return
+		}
+		if errors.Is(err, filesdomain.ErrInvalidPath) {
+			httpkit.WriteError(w, http.StatusBadRequest, "invalid_path", err.Error())
 			return
 		}
 		h.writeError(w, r, err)
@@ -243,19 +276,7 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *handler) resolveSpaceFilePath(w http.ResponseWriter, r *http.Request, o kernel.OwnerID, rawID string) (filesdomain.Path, bool) {
-	if filesdomain.IsFileID(rawID) {
-		ev, err := h.space.StatByFileID(r.Context(), o, filesdomain.FileID(rawID))
-		if errors.Is(err, filesdomain.ErrNotFound) {
-			httpkit.WriteError(w, http.StatusNotFound, "file_not_found", "file not found")
-			return filesdomain.Path{}, false
-		}
-		if err != nil {
-			h.writeError(w, r, err)
-			return filesdomain.Path{}, false
-		}
-		return ev.Path, true
-	}
+func (h *handler) decodeSpaceFilePath(w http.ResponseWriter, o kernel.OwnerID, rawID string) (filesdomain.Path, bool) {
 	b, err := base64.RawURLEncoding.DecodeString(rawID)
 	if err != nil {
 		httpkit.WriteError(w, http.StatusBadRequest, "invalid_path", "invalid file id")

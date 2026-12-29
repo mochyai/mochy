@@ -144,6 +144,17 @@ func (c Config) placementChanges(pl domain.Placement, versions map[domain.Object
 // When tx is non-nil, cached signed URLs for released objects are invalidated
 // on commit.
 func (c Config) releaseCandidates(tx store.Tx, s Store, owner kernel.OwnerID, ids []domain.ObjectID, now time.Time) error {
+	return c.releaseCandidatesWithMode(tx, s, owner, ids, now, false)
+}
+
+// releaseReplacedCandidates behaves like releaseCandidates for non-delete
+// entry replacements, keeping attachment-shared UseEntry objects live until
+// their DraftOrphanTTL deadline so queued turns can still bind and deliver them.
+func (c Config) releaseReplacedCandidates(tx store.Tx, s Store, owner kernel.OwnerID, ids []domain.ObjectID, now time.Time) error {
+	return c.releaseCandidatesWithMode(tx, s, owner, ids, now, true)
+}
+
+func (c Config) releaseCandidatesWithMode(tx store.Tx, s Store, owner kernel.OwnerID, ids []domain.ObjectID, now time.Time, preserveSharedDraft bool) error {
 	seen := make(map[domain.ObjectID]bool, len(ids))
 	var ch Changes
 	var releasedKeys []string
@@ -176,6 +187,15 @@ func (c Config) releaseCandidates(tx store.Tx, s Store, owner kernel.OwnerID, id
 		if !o.Live() {
 			continue
 		}
+		if preserveSharedDraft && o.Use() == domain.UseEntry && o.AttachmentShared(o.Key()) && !o.ExpiresAt().IsZero() && now.Before(o.ExpiresAt()) {
+			ch.Reclaim = append(ch.Reclaim, ReclaimAt{
+				Owner: owner,
+				ID:    id,
+				Stage: StageDraft,
+				At:    o.ExpiresAt(),
+			})
+			continue
+		}
 		o.Release()
 		releasedKeys = append(releasedKeys, o.Key())
 		ch.Objects = append(ch.Objects, ObjectWrite{Obj: o, Expected: v})
@@ -186,7 +206,7 @@ func (c Config) releaseCandidates(tx store.Tx, s Store, owner kernel.OwnerID, id
 			At:    now.Add(c.policy.ReadGrace),
 		})
 	}
-	if len(ch.Objects) == 0 {
+	if len(ch.Objects) == 0 && len(ch.Reclaim) == 0 {
 		return nil
 	}
 	if err := s.Apply(ch); err != nil {
