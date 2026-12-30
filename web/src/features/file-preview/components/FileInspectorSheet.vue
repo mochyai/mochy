@@ -250,7 +250,6 @@ onScopeDispose(() => {
           <p v-if="subtitle" class="inspector-subtitle" :title="subtitle">{{ subtitle }}</p>
         </div>
         <div class="inspector-actions">
-          <slot name="actions" />
           <button
             type="button"
             class="inspector-close-btn inspector-close-btn--mobile"
@@ -262,6 +261,10 @@ onScopeDispose(() => {
           </button>
         </div>
       </header>
+
+      <div v-if="$slots.actions" class="inspector-mobile-toolbar">
+        <slot name="actions" />
+      </div>
 
       <div
         class="inspector-body"

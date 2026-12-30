@@ -185,7 +185,7 @@ const raw = {
   'settings.channels.viewOrEdit': 'View or edit',
   'settings.channels.addressMatchHint': 'This matches {name}.',
   'settings.channels.useRecommended': 'Use recommended settings',
-  'settings.channels.keyLooksLikeOther': 'This key looks like a {name} key.',
+  'settings.channels.keyLooksLikeOther': 'This looks like a {name} API key.',
   'settings.channels.switchToPreset': 'Switch to {name}',
   'settings.channels.fillAsPreset': 'Fill for {name}',
   'settings.channels.localKeyOptional': 'Leave blank for local services that need no key.',
@@ -295,7 +295,7 @@ const raw = {
   'settings.channels.whereMachineAria': 'Computer for sending requests',
   'settings.channels.whereMachineRemoved': 'Bound computer was removed. Choose another.',
   'settings.channels.whereNoMachine':
-    'No computer paired yet. Pair one in Settings → My Devices first.',
+    'No computer paired yet. Go to Environments → Add Device to pair one.',
   'settings.channels.whereHintServer': 'Sent from this deployment server.',
   'settings.channels.whereHintClient':
     'Sent directly from this browser; target must allow CORS. Key is kept in page memory only — use on trusted devices.',
@@ -317,6 +317,7 @@ const raw = {
   'settings.channels.resetChannelsNote':
     'Deletes all channels and API keys you added. Server-configured channels are unaffected.',
   'settings.channels.officialExhaustedSkipped': 'Balance exhausted · will be skipped',
+  'settings.channels.modelCountOne': '1 model',
   'settings.channels.modelCountLabel': '{count} models',
   'settings.channels.enableFailed': 'Failed to enable "{name}"',
   'settings.channels.disableFailed': 'Failed to disable "{name}"',

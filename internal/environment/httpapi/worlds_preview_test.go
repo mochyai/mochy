@@ -234,16 +234,19 @@ func TestWorldsAndPreviewsHTTPAPI(t *testing.T) {
 		t.Fatalf("open-ticket = %d cc=%q body=%s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
 	}
 	for _, tc := range []struct {
-		acceptLang string
+		acceptLang []string
 		wantSuffix string
 	}{
-		{"en-US;q=0.1, zh-CN;q=0.9", "&lang=zh-CN"},
-		{"zh-CN;q=0, en-US;q=1", "&lang=en"},
-		{"zh_CN", "&lang=zh-CN"},
+		{[]string{"en-US;q=0.1, zh-CN;q=0.9"}, "&lang=zh-CN"},
+		{[]string{"zh-CN;q=0, en-US;q=1"}, "&lang=en"},
+		{[]string{"zh_CN"}, "&lang=zh-CN"},
+		{[]string{"en;q=0.2", "zh;q=0.8"}, "&lang=zh-CN"},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/environments/previews/"+pid+"/open-ticket", nil)
 		req = req.WithContext(identity.WithPrincipal(req.Context(), kernel.Principal{Owner: "alice"}))
-		req.Header.Set("Accept-Language", tc.acceptLang)
+		for _, value := range tc.acceptLang {
+			req.Header.Add("Accept-Language", value)
+		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		var ticket struct {

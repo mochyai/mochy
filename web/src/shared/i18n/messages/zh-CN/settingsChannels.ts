@@ -269,7 +269,7 @@ export const zhSettingsChannels = {
   'settings.channels.whereTitle': '发送位置',
   'settings.channels.whereMachineAria': '发送请求的电脑',
   'settings.channels.whereMachineRemoved': '绑定的电脑已移除，请重新选择。',
-  'settings.channels.whereNoMachine': '尚未配对电脑，请先在「设置 · 我的设备」中配对。',
+  'settings.channels.whereNoMachine': '尚未配对电脑，请前往「环境」选择「添加设备」。',
   'settings.channels.whereHintServer': '由本站服务器发送。',
   'settings.channels.whereHintClient':
     '由当前浏览器直接发送，目标需允许跨域访问（CORS）。Key 仅在页面内存中用于转发，请在可信设备上使用。',
@@ -290,6 +290,7 @@ export const zhSettingsChannels = {
   'settings.channels.resetChannelsNote':
     '删除你添加的所有渠道及其 API Key，服务端配置的渠道不受影响。',
   'settings.channels.officialExhaustedSkipped': '渠道余额已用尽 · 将被跳过',
+  'settings.channels.modelCountOne': '1 个模型',
   'settings.channels.modelCountLabel': '{count} 个模型',
   'settings.channels.enableFailed': '未能启用「{name}」',
   'settings.channels.disableFailed': '未能停用「{name}」',

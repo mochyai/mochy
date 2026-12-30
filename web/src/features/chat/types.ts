@@ -575,6 +575,18 @@ export interface Message {
   // Stored output from an attempt replaced by a retry or takeover.
   superseded?: boolean
   retryHint?: string
+  /** Structured retry metadata so UI can derive localized retry text reactively on locale switch. */
+  retryInfo?: {
+    reason?: string
+    attempt?: number
+    max_retries?: number
+    switchable?: boolean
+    phase?: string
+    channel?: string
+    provider_id?: string
+    error?: string
+    delay_ms?: number
+  }
   // What went wrong on this reply's request path: retries, a switch, a stop.
   trouble?: RunTrouble
   startsBranch?: boolean

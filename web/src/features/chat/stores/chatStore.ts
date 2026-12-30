@@ -336,6 +336,7 @@ export const useChatStore = defineStore('chat', () => {
   const finishLocalRun = (conversationId: string) => {
     for (const message of messages.value[conversationId] ?? []) {
       message.retryHint = undefined
+      message.retryInfo = undefined
       if (message.role === 'assistant') message.streamConnected = false
       for (const tool of message.tool_calls ?? []) {
         tool.awaitingResult = false

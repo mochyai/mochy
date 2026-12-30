@@ -385,7 +385,7 @@ function renderContextAndFork(theme, locale) {
         badgeLabel: '9× less',
         mochyCoding: 'Mochy Coding',
         mochyChat: 'Mochy Chat',
-        savedPct: '-32.5%',
+        savedPct: '32.5%',
         zeroUnit: 'tokens',
         rightTitle: '50 Conversation Forks',
         diskLabel: 'Less disk used',

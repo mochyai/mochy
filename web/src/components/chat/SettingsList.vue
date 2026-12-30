@@ -119,8 +119,10 @@
               :size="20"
               class="nav-icon w-5 h-5 text-ink-3 shrink-0"
             />
-            <span class="flex-1 text-sm text-ink">{{ standaloneEntry.label }}</span>
-            <span v-if="standaloneEntry.note" class="text-xs text-warn-ink">{{
+            <span class="flex-1 whitespace-nowrap text-sm text-ink">{{
+              standaloneEntry.label
+            }}</span>
+            <span v-if="standaloneEntry.note" class="truncate text-xs text-warn-ink">{{
               standaloneEntry.note
             }}</span>
             <span v-else-if="standaloneEntry.meta" class="text-xs text-ink-2 tabular-nums">{{

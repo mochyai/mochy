@@ -397,8 +397,12 @@ const arrowStyle = computed(() => {
   flex-direction: column;
   justify-content: center;
   gap: 4px;
-  width: 52px;
-  height: 48px;
+  min-width: 56px;
+  width: auto;
+  height: auto;
+  min-height: 48px;
+  padding: 6px 8px;
+  white-space: nowrap;
   border-radius: 10px;
   font-size: var(--text-meta);
   line-height: 14px;
@@ -414,6 +418,7 @@ const arrowStyle = computed(() => {
 .message-menu--touch .message-menu-icon {
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
 }
 .message-menu--pointer .message-menu-icon {
   width: 14px;

@@ -282,6 +282,8 @@ const raw = {
   'env.statusCleanSoon': 'Sleeping · deleting soon',
   'env.statusCleanAfterSleep': 'Sleeping · deletes after {duration} idle',
   'env.statusPreparing': 'Preparing',
+  'env.statusCreating': 'Creating',
+  'env.statusRestarting': 'Restarting',
   'env.statusRunning': 'Running',
   'env.statusSleepIn': 'Running · sleeps in {duration}',
   'env.statusSleepSoon': 'Running · sleeping soon',

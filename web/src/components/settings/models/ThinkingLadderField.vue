@@ -4,7 +4,7 @@
        left: tap one to edit it, drag it along the groove to move it. Null follows the
        official ladder; any change makes it the user's own. -->
   <section :class="embedded ? 'ladder-embedded' : 'ms-group'" aria-labelledby="ladder-title">
-    <div class="ms-group-head">
+    <div class="ms-group-head flex-wrap gap-y-1">
       <h3 id="ladder-title" class="ms-group-title flex items-center gap-2">
         {{ t('settings.models.ladderTitle') }}
         <span v-if="model === null && official" class="ms-chip">{{
@@ -14,11 +14,11 @@
           t('settings.models.ladderCustomBadge')
         }}</span>
       </h3>
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button
           v-if="model !== null && official"
           type="button"
-          class="ms-link"
+          class="ms-link whitespace-nowrap"
           @click="followOfficial"
         >
           {{ t('settings.models.restoreDefault') }}
@@ -26,7 +26,7 @@
         <button
           v-if="words.length && !words.includes(OFF)"
           type="button"
-          class="ms-link"
+          class="ms-link whitespace-nowrap"
           :disabled="words.length >= MAX_LEVELS"
           :title="t('settings.models.ladderAddOffTitle')"
           @click="addOff"
@@ -36,7 +36,7 @@
         <button
           v-if="words.length"
           type="button"
-          class="ms-link"
+          class="ms-link whitespace-nowrap"
           :disabled="words.length >= MAX_LEVELS"
           :title="
             words.length >= MAX_LEVELS

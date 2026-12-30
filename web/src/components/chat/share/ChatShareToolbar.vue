@@ -32,11 +32,11 @@ const emit = defineEmits<{
     data-share-ui="true"
   >
     <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
           data-testid="share-toggle-all"
-          class="chat-share-action-button chat-share-check-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
+          class="chat-share-action-button chat-share-check-button flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
           :class="allSelected ? 'chat-share-check-button--selected' : ''"
           :disabled="!hasMessages"
           :aria-label="
@@ -51,7 +51,7 @@ const emit = defineEmits<{
           v-if="hasRetries"
           type="button"
           data-testid="share-toggle-retries"
-          class="chat-share-action-button chat-share-check-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium"
+          class="chat-share-action-button chat-share-check-button flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-3 text-xs font-medium"
           :class="showRetries ? 'chat-share-check-button--selected' : ''"
           :aria-pressed="showRetries"
           @click="emit('toggle-retries')"
@@ -66,7 +66,7 @@ const emit = defineEmits<{
           <button
             type="button"
             data-testid="share-theme-light"
-            class="chat-share-theme-button flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
+            class="chat-share-theme-button flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
             :class="theme === 'light' ? 'chat-share-theme-button--active' : ''"
             :aria-pressed="theme === 'light'"
             :aria-label="t('chatUi.shareBar.lightAria')"
@@ -78,7 +78,7 @@ const emit = defineEmits<{
           <button
             type="button"
             data-testid="share-theme-dark"
-            class="chat-share-theme-button flex h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
+            class="chat-share-theme-button flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-ink-2 transition-colors duration-150 hover:text-ink"
             :class="theme === 'dark' ? 'chat-share-theme-button--active' : ''"
             :aria-pressed="theme === 'dark'"
             :aria-label="t('chatUi.shareBar.darkAria')"
@@ -102,7 +102,7 @@ const emit = defineEmits<{
         <button
           type="button"
           data-testid="share-copy"
-          class="chat-share-action-button flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+          class="chat-share-action-button flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="!canExport"
           @click="emit('copy')"
         >
@@ -113,7 +113,7 @@ const emit = defineEmits<{
         <button
           type="button"
           data-testid="share-download"
-          class="chat-share-primary-button flex h-9 items-center justify-center gap-2 rounded-lg px-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
+          class="chat-share-primary-button flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="!canExport"
           @click="emit('download')"
         >

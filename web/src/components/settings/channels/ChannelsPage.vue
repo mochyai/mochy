@@ -257,6 +257,11 @@ const openUnlinked = (p: Provider) => {
 }
 
 // One line under the name: where it is, what it offers, where it sends from, and whether it can now.
+const modelCountText = (count: number) =>
+  count === 1
+    ? t('settings.channels.modelCountOne')
+    : t('settings.channels.modelCountLabel', { count })
+
 const status = (
   e: ChannelEntry
 ): { text: string; lamp?: string; warn?: boolean; balance?: RowBalance } => {
@@ -282,7 +287,7 @@ const status = (
     return balance?.low
       ? { text: t('settings.channels.officialExhaustedSkipped'), warn: true, balance }
       : {
-          text: t('settings.channels.modelCountLabel', { count: e.official.models.length }),
+          text: modelCountText(e.official.models.length),
           balance,
         }
   }
@@ -296,7 +301,7 @@ const status = (
     }
   const parts = [
     hostName(p.baseUrl),
-    t('settings.channels.modelCountLabel', { count: p.bindings.length }),
+    modelCountText(p.bindings.length),
     p.supportedFormats[0] ? formatLabel(p.supportedFormats[0]) : '',
   ].filter(Boolean)
   const balance = balanceOf(p)

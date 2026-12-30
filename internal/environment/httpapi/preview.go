@@ -168,7 +168,7 @@ func (h handler) mintPreviewOpenTicket(w http.ResponseWriter, r *http.Request) {
 		h.previewError(w, r, err)
 		return
 	}
-	if lang := domain.ResolveAcceptLanguage(r.Header.Get("Accept-Language")); lang != "" && strings.Contains(res.URL, "?") {
+	if lang := domain.ResolveAcceptLanguage(strings.Join(r.Header.Values("Accept-Language"), ",")); lang != "" && strings.Contains(res.URL, "?") {
 		res.URL += "&lang=" + lang
 	}
 	w.Header().Set("Cache-Control", "no-store")

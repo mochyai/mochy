@@ -1,9 +1,13 @@
 package domain
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// A malformed weight must not silently become the default weight of 1.
+var languageWeight = regexp.MustCompile(`^(0(\.[0-9]{0,3})?|1(\.0{0,3})?)$`)
 
 // ResolveAcceptLanguage parses an HTTP Accept-Language header using q-weights
 // and returns the highest-priority supported UI locale ("zh-CN" or "en"), or
@@ -24,15 +28,16 @@ func ResolveAcceptLanguage(header string) string {
 		}
 		q := 1.0
 		if params != "" {
-			for param := range strings.SplitSeq(params, ";") {
-				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
-				if !ok || !strings.EqualFold(strings.TrimSpace(k), "q") {
-					continue
-				}
-				if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
-					q = parsed
-				}
+			key, value, ok := strings.Cut(params, "=")
+			value = strings.TrimSpace(value)
+			if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") || !languageWeight.MatchString(value) {
+				continue
 			}
+			weight, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				continue
+			}
+			q = weight
 		}
 		if q <= 0 {
 			continue

@@ -30,7 +30,7 @@ const raw = {
   'tools.menu.source': 'Tool raw',
   'tools.menu.retry': 'Retry',
   'tools.menu.edit': 'Edit',
-  'tools.menu.share': 'Select',
+  'tools.menu.share': 'Multi-select',
   'tools.menu.aria': 'Message actions',
   'tools.imageGen.name': 'Generate image',
   'tools.imageGen.prompt': 'Prompt',

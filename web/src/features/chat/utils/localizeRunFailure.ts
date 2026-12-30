@@ -7,6 +7,10 @@ import { locale, t, type PlainMessageKey } from '@/shared/i18n'
 // language while unrecognized upstream provider messages pass through untouched.
 const FIXED_FAILURE_KEYS = new Map<string, PlainMessageKey>([
   ['绑定的电脑离线或客户端过旧，无法发送模型请求', 'chat.serverFailure.machineUnavailable'], // i18n-match
+  [
+    'too many sub-agents running in this conversation tree; wait for some to finish or do the task yourself',
+    'chat.serverFailure.subagentCapacity',
+  ],
   ['电脑连接中断', 'chat.serverFailure.machineDisconnected'], // i18n-match
   ['模型服务拒绝了历史思考内容的签名', 'chat.serverFailure.thinkingSignatureInvalid'], // i18n-match
   ['该渠道余额已用完', 'chat.serverFailure.creditsExhausted'], // i18n-match
@@ -96,10 +100,9 @@ export function localizeRunFailure(message: string): string {
     return t('chat.error.stopUnconfirmed', { reason: stopMatch[1] })
   }
 
-  if (locale.value === 'zh-CN') return raw
-
   const fixedKey = FIXED_FAILURE_KEYS.get(raw)
   if (fixedKey) return t(fixedKey)
+  if (locale.value === 'zh-CN') return raw
 
   let m = CONTENT_FILTERED_RE.exec(raw)
   if (m?.[1]) return t('chat.serverFailure.contentFiltered', { reason: m[1] })

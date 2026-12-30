@@ -23,6 +23,9 @@ const MOUNT_DENY = '拒绝' // i18n-match
 const MOUNT_QUESTION_RE = /^是否允许本会话使用你的电脑「(.+)」？$/ // i18n-match
 const MOUNT_KEEP_CURRENT_RE = /；已挂载的「(.+)」也会保留$/ // i18n-match
 const MOUNT_DENY_CURRENT_RE = /^本会话仍使用「(.+)」$/ // i18n-match
+const FULLWIDTH_HOST_PARENS_RE = /（([^（）]+)）$/ // i18n-match
+
+const formatMachineForEn = (name: string): string => name.replace(FULLWIDTH_HOST_PARENS_RE, ' ($1)')
 
 /**
  * Separates wire verdict tokens (`value`) from displayed text so backend
@@ -45,14 +48,14 @@ export function localizeApprovalPrompt(prompt: AskUserPrompt): LocalizedApproval
 
   const qMatch = MOUNT_QUESTION_RE.exec(prompt.question)
   if (!qMatch?.[1]) return passthrough
-  const machine = qMatch[1]
+  const machine = formatMachineForEn(qMatch[1])
 
   const allowOpt = prompt.options.find((opt) => opt.label === MOUNT_ALLOW)
   const denyOpt = prompt.options.find((opt) => opt.label === MOUNT_DENY)
   const currentMatch =
     (allowOpt?.description ? MOUNT_KEEP_CURRENT_RE.exec(allowOpt.description) : null) ??
     (denyOpt?.description ? MOUNT_DENY_CURRENT_RE.exec(denyOpt.description) : null)
-  const currentMachine = currentMatch?.[1]
+  const currentMachine = currentMatch?.[1] ? formatMachineForEn(currentMatch[1]) : undefined
 
   const allowDesc = currentMachine
     ? t('tools.mount.allowDescKeepCurrent', { current: currentMachine })

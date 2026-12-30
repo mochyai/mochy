@@ -31,10 +31,9 @@
         </span>
       </button>
       <button
+        v-if="open && resettableCount > 0"
         type="button"
         class="ms-link adv-reset-btn shrink-0 pr-2"
-        :class="{ 'is-shown': open && resettableCount > 0 }"
-        :inert="!(open && resettableCount > 0) || undefined"
         @click="resetAll"
       >
         {{ t('settings.models.restoreDefault') }}
@@ -184,9 +183,11 @@ defineExpose({
 }
 .adv-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 36px;
   padding: 6px 8px;
   border-radius: 8px;
@@ -241,13 +242,7 @@ defineExpose({
   pointer-events: none;
 }
 .adv-reset-btn {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fade-duration) var(--motion-fade);
-}
-.adv-reset-btn.is-shown {
-  opacity: 1;
-  pointer-events: auto;
+  white-space: nowrap;
 }
 .adv-body {
   padding: 8px 8px 4px 20px;

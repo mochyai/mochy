@@ -67,12 +67,15 @@ const title = computed(() => {
         retry: t.retry ?? 0,
         max: t.maxRetries ?? 0,
       })
-    case 'switched':
+    case 'switched': {
+      const from = t.from || tr('chat.trouble.previousChannel')
+      const channel = t.channel || tr('chat.trouble.defaultChannel')
       if (t.switchReason === 'slow_ttft')
-        return tr('chatUi.trouble.switchedSlowTtft', { from: t.from ?? '', channel: t.channel })
+        return tr('chatUi.trouble.switchedSlowTtft', { from, channel })
       if (t.switchReason === 'first_frame_timeout')
-        return tr('chatUi.trouble.switchedTimeout', { from: t.from ?? '', channel: t.channel })
-      return tr('chatUi.trouble.switched', { from: t.from ?? '', channel: t.channel })
+        return tr('chatUi.trouble.switchedTimeout', { from, channel })
+      return tr('chatUi.trouble.switched', { from, channel })
+    }
     case 'recovered':
       return t.machine && !count.value
         ? tr('chatUi.trouble.recoveredMachine')
@@ -81,7 +84,9 @@ const title = computed(() => {
       // How the run stopped, as the server said: waiting for the user to switch
       // from the channel that failed, or every channel failed. Else any error.
       if (t.stop === 'channel_failed')
-        return tr('chatUi.trouble.stoppedChannel', { channel: t.channel })
+        return tr('chatUi.trouble.stoppedChannel', {
+          channel: t.channel || tr('chat.trouble.defaultChannel'),
+        })
       if (t.stop === 'all_channels_failed') return tr('chatUi.trouble.stoppedAllChannels')
       return tr('chatUi.trouble.stoppedGeneric')
   }

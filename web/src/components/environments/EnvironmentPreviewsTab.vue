@@ -230,7 +230,7 @@ const handleRevoke = async (previewId: string) => {
         :key="grant.id"
         :data-preview-id="grant.id"
         :data-state="isExpired(grant.expires_at) ? 'expired' : 'active'"
-        class="flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 transition-colors duration-150"
+        class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg px-4 py-3 transition-colors duration-150"
         :class="
           isExpired(grant.expires_at)
             ? 'border border-line opacity-70 hover:bg-fill-1'
@@ -246,7 +246,7 @@ const handleRevoke = async (previewId: string) => {
           <span class="truncate text-sm font-medium text-ink">
             {{ grant.title || t('env.previewPortLabel', { port: grant.port }) }}
           </span>
-          <span class="ms-chip font-mono">
+          <span class="ms-chip max-w-full truncate font-mono">
             :{{ grant.port }}{{ grant.initial_path !== '/' ? grant.initial_path : '' }}
           </span>
           <span v-if="isExpired(grant.expires_at)" class="ms-chip">{{

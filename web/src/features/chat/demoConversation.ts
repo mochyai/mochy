@@ -236,3 +236,26 @@ export const createLocalDemoMessages = (): Record<string, Message[]> => {
     ],
   }
 }
+
+/**
+ * Refreshes the built-in local demo conversation's title and message copy in place
+ * after a live locale switch so neither sidebar nor open demo thread stays frozen.
+ */
+export const syncLocalDemoLocale = (
+  conversations: Conversation[],
+  messagesMap: Record<string, Message[]>
+): void => {
+  const demo = conversations.find((c) => c.id === DEMO_CONVERSATION_ID)
+  if (demo) demo.title = t('session.demo.title')
+  const list = messagesMap[DEMO_CONVERSATION_ID]
+  if (!list?.length) return
+  const fresh = createLocalDemoMessages()[DEMO_CONVERSATION_ID] ?? []
+  const byId = new Map(fresh.map((m) => [m.id, m]))
+  for (const msg of list) {
+    const next = byId.get(msg.id)
+    if (!next) continue
+    msg.content = next.content
+    if (next.reasoning_content !== undefined) msg.reasoning_content = next.reasoning_content
+    if (next.tool_calls && msg.tool_calls) msg.tool_calls = next.tool_calls
+  }
+}

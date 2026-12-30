@@ -5,8 +5,8 @@ import { ChevronDown, MessageQuestion } from '@/shared/icons'
 import ToolCallFlipCount from './ToolCallFlipCount.vue'
 
 const props = withDefaults(
-  defineProps<{ count?: number; completed?: boolean; waiting?: boolean }>(),
-  { count: 0, completed: false, waiting: false }
+  defineProps<{ count?: number; completed?: boolean; waiting?: boolean; lifted?: boolean }>(),
+  { count: 0, completed: false, waiting: false, lifted: false }
 )
 const emit = defineEmits<{ activate: [] }>()
 // iOS drops the click of a tap when the page changes under the finger (a history
@@ -44,7 +44,8 @@ const label = computed(() =>
 <template>
   <button
     type="button"
-    class="absolute right-2 bottom-1 z-[100] grid place-items-center h-12 w-11 text-ink-2 hover:text-ink"
+    class="absolute right-2 z-[100] grid place-items-center h-12 w-11 text-ink-2 hover:text-ink"
+    :class="lifted ? 'bottom-14' : 'bottom-1'"
     data-keyboard-bottom-button
     :data-bottom-state="state"
     :aria-label="label"

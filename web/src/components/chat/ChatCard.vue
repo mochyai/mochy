@@ -88,7 +88,11 @@ import { shareRowTimestamp, useSharePreview } from '@/features/chat/share/useSha
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { switchChannel } from '@/features/chat/api/chatApi'
 import { RUN_TROUBLE } from './runTrouble'
-import { isActiveTrouble, keepsWaitingDots } from '@/features/chat/composables/runTroubleState'
+import {
+  formatRetryHint,
+  isActiveTrouble,
+  keepsWaitingDots,
+} from '@/features/chat/composables/runTroubleState'
 import { fetchModelRoute } from '@/features/provider/api/modelApi'
 import { useModelCatalogStore } from '@/features/provider/stores/modelCatalogStore'
 import { storeToRefs } from 'pinia'
@@ -208,9 +212,15 @@ const runTiming = computed(
   () => (held.value ? held.value.timing : chatStore.runTiming(props.conversationId ?? null)) ?? null
 )
 const retryHintMessage = computed(() =>
-  isGenerating.value ? props.messages.findLast((message) => message.retryHint) : undefined
+  isGenerating.value
+    ? props.messages.findLast((message) => message.retryInfo || message.retryHint)
+    : undefined
 )
-const retryHint = computed(() => retryHintMessage.value?.retryHint ?? '')
+const retryHint = computed(() => {
+  const msg = retryHintMessage.value
+  if (!msg) return ''
+  return msg.retryInfo ? formatRetryHint(msg.retryInfo) : (msg.retryHint ?? '')
+})
 // The last message on the branch, which a continue goes on from.
 const branchTail = computed(() => props.messages.findLast((message) => !message.hidden))
 // What a reply's trouble line asks for: switch now (to the next channel or the
@@ -1990,6 +2000,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
               :count="newBubbleCount"
               :completed="unseenCompletion"
               :waiting="awaitingUser"
+              :lifted="queuedInputs.length > 0"
               @activate="smoothToBottom()"
             />
           </Transition>

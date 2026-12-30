@@ -65,6 +65,34 @@
   flex-shrink: 0;
 }
 
+.inspector-mobile-toolbar {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 12px;
+}
+
+.inspector-mobile-toolbar::after {
+  content: '';
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--line) 10%,
+    var(--line) 90%,
+    transparent 100%
+  );
+}
+
 .inspector-close-btn {
   display: grid;
   place-items: center;

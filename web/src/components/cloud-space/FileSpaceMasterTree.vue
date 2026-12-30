@@ -587,7 +587,7 @@ const contextMenuFolderExpanded = computed(() => {
         >
           <div class="master-section-head">
             <span class="master-section-title">{{ t('files.hiddenDirs') }}</span>
-            <span class="font-mono text-meta text-ink-3">dot-prefix</span>
+            <span class="font-mono text-meta text-ink-3">{{ t('files.dotPrefix') }}</span>
           </div>
 
           <div class="master-list">
@@ -691,6 +691,10 @@ const contextMenuFolderExpanded = computed(() => {
 .master-search input {
   user-select: text;
   -webkit-user-select: text;
+}
+.master-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 .selection-slip {
   background: var(--selected-surface);

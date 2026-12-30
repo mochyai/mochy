@@ -79,6 +79,8 @@ export const zhChat = {
   'chat.share.selectedSummaryStreaming':
     '已选择 {selected} / {total} 条 · 当前会使用已经显示的内容',
   'chat.serverFailure.machineUnavailable': '绑定的电脑离线或客户端过旧，无法发送模型请求',
+  'chat.serverFailure.subagentCapacity':
+    '当前对话树中运行的子 Agent 过多，请等待部分任务完成或自行处理。',
   'chat.serverFailure.machineDisconnected': '电脑连接中断',
   'chat.serverFailure.thinkingSignatureInvalid': '模型服务拒绝了历史思考内容的签名',
   'chat.serverFailure.creditsExhausted': '该渠道余额已用完',

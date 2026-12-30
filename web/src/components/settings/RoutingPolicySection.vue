@@ -41,7 +41,7 @@
 
     <!-- 慢首字处理方式：不可用时原地淡化禁用并说明原因，绝不删除重排 -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="min-w-0 flex-1 pr-2">
+      <div class="min-w-[12rem] flex-1 pr-2">
         <span class="text-sm" :class="slowActionVeiled ? 'text-ink-3' : 'text-ink'">
           {{ t('settings.routing.slowActionLabel') }}
         </span>

@@ -89,8 +89,15 @@ export const environmentStatus = (env: ContainerDetail, nowMs: number): EnvSubli
     }
     return { lamp: 'ms-lamp-warn', text }
   }
-  if (!isRunningState(env.state))
-    return { lamp: 'ms-lamp-off', text: env.status || env.state || t('env.statusPreparing') }
+  if (!isRunningState(env.state)) {
+    const raw = (env.status || env.state || '').trim()
+    const lowered = raw.toLowerCase()
+    if (!raw) return { lamp: 'ms-lamp-off', text: t('env.statusPreparing') }
+    if (lowered === 'creating' || lowered === 'created')
+      return { lamp: 'ms-lamp-off', text: t('env.statusCreating') }
+    if (lowered === 'restarting') return { lamp: 'ms-lamp-off', text: t('env.statusRestarting') }
+    return { lamp: 'ms-lamp-off', text: raw }
+  }
   const holds = formatHoldReasons(env.active_holds)
   if (holds) return { lamp: 'ms-lamp-run', text: holds }
   const at = resolveIdleSleepAtMs(env)

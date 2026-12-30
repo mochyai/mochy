@@ -216,7 +216,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16
 	// Hard-block Service Worker script fetches unconditionally.
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Service-Worker")), "script") {
 		addVary(w.Header(), "Service-Worker")
-		http.Error(w, "service workers are forbidden on preview origins", http.StatusForbidden)
+		previewError(w, r, "", http.StatusForbidden, "service workers are forbidden on preview origins", "预览页面不允许注册 Service Worker")
 		return
 	}
 
@@ -224,7 +224,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16
 		if dedicated {
 			previewID = h.resolver.PreviewForPort(boundPort)
 			if previewID == "" {
-				http.Error(w, "preview ticket invalid or expired", http.StatusUnauthorized)
+				previewError(w, r, "", http.StatusUnauthorized, "preview ticket invalid or expired", "预览凭证无效或已过期")
 				return
 			}
 		}
@@ -233,7 +233,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16
 	}
 
 	if !checkOrigin(r, expectedOrigin) {
-		http.Error(w, "forbidden origin", http.StatusForbidden)
+		previewError(w, r, "", http.StatusForbidden, "forbidden origin", "不允许来自此来源的请求")
 		return
 	}
 
@@ -252,7 +252,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16
 		claims, err = h.signer.verify(r, previewID, now)
 	}
 	if err != nil {
-		http.Error(w, "preview authentication required", http.StatusUnauthorized)
+		previewError(w, r, "", http.StatusUnauthorized, "preview authentication required", "请重新打开预览以验证身份")
 		return
 	}
 
@@ -263,43 +263,43 @@ func (h *Handler) serveAuthenticatedPreview(w http.ResponseWriter, r *http.Reque
 	grant, cg, now, err := h.lookupGrant(r.Context(), previewID, now)
 	if err != nil {
 		if errors.Is(err, errHandlerClosed) {
-			http.Error(w, "preview proxy closed", http.StatusServiceUnavailable)
+			previewError(w, r, claims.Lang, http.StatusServiceUnavailable, "preview proxy closed", "预览代理已关闭")
 			return
 		}
 		if errors.Is(err, store.ErrNotFound) {
-			http.NotFound(w, r)
+			previewError(w, r, claims.Lang, http.StatusNotFound, "404 page not found", "找不到预览页面")
 			return
 		}
 		h.log.ErrorContext(r.Context(), "previewproxy: lookup grant failed", "preview_id", previewID, "err", err)
-		http.Error(w, "preview lookup failed", http.StatusBadGateway)
+		previewError(w, r, claims.Lang, http.StatusBadGateway, "preview lookup failed", "读取预览信息失败")
 		return
 	}
 	if cg == nil || !grant.Active(now) || string(grant.Owner) != claims.Owner {
 		h.InvalidatePreview(previewID)
-		http.Error(w, "preview expired or revoked", http.StatusUnauthorized)
+		previewError(w, r, claims.Lang, http.StatusUnauthorized, "preview expired or revoked", "预览已过期或已撤销")
 		return
 	}
 	if claims.SessionID != "" && h.sessionAlive != nil {
 		alive, err := h.checkSessionAlive(r.Context(), claims.SessionID, now)
 		if err != nil {
 			h.log.WarnContext(r.Context(), "previewproxy: session alive check failed", "err", err)
-			http.Error(w, "session verification unavailable", http.StatusServiceUnavailable)
+			previewError(w, r, claims.Lang, http.StatusServiceUnavailable, "session verification unavailable", "暂时无法验证登录状态")
 			return
 		}
 		if !alive {
 			h.InvalidateSession(claims.SessionID)
-			http.Error(w, "session ended", http.StatusUnauthorized)
+			previewError(w, r, claims.Lang, http.StatusUnauthorized, "session ended", "登录已失效")
 			return
 		}
 	}
 
 	if err := h.previews.CheckAccess(r.Context(), grant); err != nil {
 		if errors.Is(err, app.ErrSandboxLocked) {
-			http.Error(w, previewAccessErrorMessage(r, claims.Lang, true), http.StatusForbidden)
+			previewError(w, r, claims.Lang, http.StatusForbidden, "Cloud sandboxes are currently unavailable for this account", app.ErrSandboxLocked.Error())
 			return
 		}
 		h.log.WarnContext(r.Context(), "previewproxy: sandbox access check failed", "err", err)
-		http.Error(w, previewAccessErrorMessage(r, claims.Lang, false), http.StatusServiceUnavailable)
+		previewError(w, r, claims.Lang, http.StatusServiceUnavailable, "Unable to check sandbox access right now", "暂时无法检查沙箱访问权限")
 		return
 	}
 	h.maybeTouchActive(r.Context(), cg, grant, now)
@@ -317,26 +317,18 @@ func normalizePreviewLang(raw string) string {
 	}
 }
 
-func previewAccessErrorMessage(r *http.Request, cookieLang string, locked bool) string {
-	isZh := false
-	switch cookieLang {
-	case "zh-CN":
-		isZh = true
-	case "en":
-		isZh = false
-	default:
-		isZh = domain.ResolveAcceptLanguage(r.Header.Get("Accept-Language")) == "zh-CN"
+// Only a verified cookie overrides browser preferences. Keep proxy errors
+// plain text, including when the upstream would have served HTML.
+func previewError(w http.ResponseWriter, r *http.Request, lang string, status int, en, zh string) {
+	w.Header().Set("Cache-Control", "no-store")
+	if lang == "" {
+		lang = domain.ResolveAcceptLanguage(strings.Join(r.Header.Values("Accept-Language"), ","))
 	}
-	if isZh {
-		if locked {
-			return app.ErrSandboxLocked.Error()
-		}
-		return "暂时无法检查沙箱访问权限"
+	if lang == "zh-CN" {
+		http.Error(w, zh, status)
+		return
 	}
-	if locked {
-		return "Cloud sandboxes are currently unavailable for this account"
-	}
-	return "Unable to check sandbox access right now"
+	http.Error(w, en, status)
 }
 
 func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string, boundPort uint16) {
@@ -347,34 +339,34 @@ func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID s
 	// Only GET may consume a single-use ticket; HEAD probes must never burn it.
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		previewError(w, r, "", http.StatusMethodNotAllowed, "method not allowed", "不支持此请求方法")
 		return
 	}
 	nonce := strings.TrimSpace(r.URL.Query().Get("ticket"))
 	if nonce == "" {
-		http.Error(w, "missing ticket", http.StatusBadRequest)
+		previewError(w, r, "", http.StatusBadRequest, "missing ticket", "缺少预览凭证")
 		return
 	}
 	grant, ticket, err := h.previews.ConsumeTicket(r.Context(), nonce, previewID)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrTicketInvalid), errors.Is(err, domain.ErrPreviewRevoked), errors.Is(err, domain.ErrPreviewExpired), errors.Is(err, store.ErrNotFound):
-			http.Error(w, "preview ticket invalid or expired", http.StatusUnauthorized)
+			previewError(w, r, "", http.StatusUnauthorized, "preview ticket invalid or expired", "预览凭证无效或已过期")
 		default:
 			h.log.ErrorContext(r.Context(), "previewproxy: consume ticket failed", "preview_id", previewID, "err", err)
-			http.Error(w, "ticket exchange failed", http.StatusInternalServerError)
+			previewError(w, r, "", http.StatusInternalServerError, "ticket exchange failed", "兑换预览凭证失败")
 		}
 		return
 	}
 	if err := domain.ValidateInitialPath(grant.InitialPath); err != nil {
-		http.Error(w, "invalid preview target path", http.StatusBadRequest)
+		previewError(w, r, "", http.StatusBadRequest, "invalid preview target path", "预览目标路径无效")
 		return
 	}
 	lang := normalizePreviewLang(r.URL.Query().Get("lang"))
 	cookie, err := h.signer.issue(grant.ID, boundPort, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now(), lang)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "previewproxy: issue cookie failed", "err", err)
-		http.Error(w, "failed to issue preview cookie", http.StatusInternalServerError)
+		previewError(w, r, "", http.StatusInternalServerError, "failed to issue preview cookie", "设置预览 Cookie 失败")
 		return
 	}
 	http.SetCookie(w, cookie)
@@ -511,9 +503,9 @@ func (h *Handler) proxyRequest(w http.ResponseWriter, r *http.Request, g domain.
 		closed := h.closed
 		h.mu.Unlock()
 		if closed {
-			http.Error(w, "preview proxy closed", http.StatusServiceUnavailable)
+			previewError(w, r, claims.Lang, http.StatusServiceUnavailable, "preview proxy closed", "预览代理已关闭")
 		} else {
-			http.Error(w, "preview expired or revoked", http.StatusUnauthorized)
+			previewError(w, r, claims.Lang, http.StatusUnauthorized, "preview expired or revoked", "预览已过期或已撤销")
 		}
 		return
 	}
@@ -555,7 +547,7 @@ func (h *Handler) proxyRequest(w http.ResponseWriter, r *http.Request, g domain.
 				Hold:    &hold,
 			})
 			if err != nil {
-				http.Error(w, "preview world unavailable", http.StatusServiceUnavailable)
+				previewError(w, r, claims.Lang, http.StatusServiceUnavailable, "preview world unavailable", "预览环境不可用")
 				return
 			}
 			defer opened.Release()
@@ -593,7 +585,7 @@ func (h *Handler) proxyRequest(w http.ResponseWriter, r *http.Request, g domain.
 			}
 			addVary(rw.Header(), "Service-Worker")
 			h.log.WarnContext(req.Context(), "previewproxy: upstream error", "preview_id", g.ID, "err", err)
-			http.Error(rw, "preview upstream unreachable", http.StatusBadGateway)
+			previewError(rw, r, claims.Lang, http.StatusBadGateway, "preview upstream unreachable", "无法连接到预览服务")
 		},
 	}
 	rp.ServeHTTP(w, r.WithContext(reqCtx))

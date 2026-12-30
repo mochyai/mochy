@@ -162,7 +162,7 @@ const formattedDate = computed(() => {
       <div
         v-if="menuOpen"
         ref="menuRef"
-        class="workspace-popover absolute right-0 top-full z-30 mt-1 min-w-40 rounded-lg p-1"
+        class="workspace-popover absolute right-0 top-full z-30 mt-1 w-max min-w-40 rounded-lg p-1"
         role="menu"
         :aria-labelledby="menuTriggerId"
         @keydown="onMenuKeydown"

@@ -93,7 +93,7 @@ func (w *windows) windowsDocumentCreatedJS(targetURL string) string {
 		return windowsNavGuardJS
 	}
 	seed := fmt.Sprintf(
-		`(function(o,l,p){if(window.location.origin!==o)return;if(!window.__mochyDesktopLocale){window.__mochyDesktopLocale={locale:l,localePref:p};}})(%s,%s,%s);`+"\n",
+		`(function(o,l,p){if(window.location.origin!==o)return;var s=null;try{var r=sessionStorage.getItem('mochy:desktop-locale');if(r){var d=JSON.parse(r);if(d&&(d.locale==='zh-CN'||d.locale==='en')&&(d.localePref==='zh-CN'||d.localePref==='en'||d.localePref==='system'))s={locale:d.locale,localePref:d.localePref};}}catch(_){}if(!window.__mochyDesktopLocale){window.__mochyDesktopLocale=s||{locale:l,localePref:p};}})(%s,%s,%s);`+"\n",
 		originJSON, locJSON, prefJSON,
 	)
 	return seed + windowsNavGuardJS

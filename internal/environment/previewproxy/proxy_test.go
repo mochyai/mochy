@@ -1252,6 +1252,18 @@ func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
 	}
 	cookie := recAuth.Result().Cookies()[0]
 
+	unauth := httptest.NewRequest(http.MethodGet, origin+"/", nil)
+	unauth.Header.Add("Accept-Language", "en;q=0.2")
+	unauth.Header.Add("Accept-Language", "zh-CN;q=0.8")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, unauth)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("localized preview errors must not be cached")
+	}
+	if rec.Code != http.StatusUnauthorized || strings.TrimSpace(rec.Body.String()) != "请重新打开预览以验证身份" {
+		t.Fatalf("missing cookie: %d %q", rec.Code, rec.Body.String())
+	}
+
 	cases := []struct {
 		name           string
 		allow          bool

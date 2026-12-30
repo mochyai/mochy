@@ -39,12 +39,8 @@ export const isProviderFallbackInfo = (value: unknown): value is ProviderFallbac
   )
 }
 
-export const fallbackLabel = (
-  name?: string,
-  id?: string,
-  model?: string,
-  fallback = t('chat.trouble.defaultChannel')
-) => name || id || model || fallback
+export const fallbackLabel = (name?: string, id?: string, model?: string, fallback = '') =>
+  name || id || model || fallback
 
 export const formatRetryHint = (info: RetryInfo): string => {
   if (info.reason === 'machine_disconnected') return t('chat.trouble.retryMachineDisconnected')
@@ -90,8 +86,11 @@ export const isWaitingTrouble = (trouble: RunTrouble | undefined): boolean =>
       trouble.slowTtftSec !== undefined &&
       trouble.machine !== 'waiting'))
 
-export const keepsWaitingDots = (message: Pick<Message, 'trouble' | 'retryHint'>): boolean =>
-  (!message.trouble && !message.retryHint) || isWaitingTrouble(message.trouble)
+export const keepsWaitingDots = (
+  message: Pick<Message, 'trouble' | 'retryHint' | 'retryInfo'>
+): boolean =>
+  (!message.trouble && !message.retryHint && !message.retryInfo) ||
+  isWaitingTrouble(message.trouble)
 
 /**
  * The trouble line actually shown on a row: an assistant error without a run record
@@ -265,12 +264,7 @@ export const nextFallbackTrouble = (
   now: number
 ): RunTrouble => {
   const attempts = [...(prev?.attempts ?? [])]
-  const from = fallbackLabel(
-    info.from_provider_name,
-    info.from_provider_id,
-    info.from_model,
-    t('chat.trouble.previousChannel')
-  )
+  const from = fallbackLabel(info.from_provider_name, info.from_provider_id, info.from_model)
   if (info.error) attempts.push({ at: now, channel: from, error: info.error })
   const switchReason =
     info.reason === 'slow_ttft' || info.reason === 'first_frame_timeout' ? info.reason : undefined

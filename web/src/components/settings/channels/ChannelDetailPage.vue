@@ -25,11 +25,10 @@
           <component :is="ui.balanceActions" :channel-id="official.id" />
         </template>
         <p v-if="exhausted" class="ms-hint !text-warn-ink">
-          {{ t('settings.channels.officialExhaustedPrefix') }}
-          <button type="button" class="ms-link" @click="addOwn">
-            {{ t('settings.channels.addOwnChannel') }}
-          </button>
-          {{ t('settings.channels.officialExhaustedSuffix') }}
+          {{ t('settings.channels.officialExhaustedPrefix')
+          }}<button type="button" class="ms-link" @click="addOwn">
+            {{ t('settings.channels.addOwnChannel') }}</button
+          >{{ t('settings.channels.officialExhaustedSuffix') }}
         </p>
         <p v-else class="ms-hint">{{ t('settings.channels.officialBalanceHint') }}</p>
       </BalanceCard>

@@ -38,7 +38,7 @@ describe('localizeApprovalPrompt', () => {
     const out = localizeApprovalPrompt(sampleMountPrompt)
     expect(out.header).toBe('Use Computer')
     expect(out.question).toBe(
-      'Allow this conversation to use your computer "MacBook Pro（dev-mbp）"?'
+      'Allow this conversation to use your computer "MacBook Pro (dev-mbp)"?'
     )
     expect(out.defaultValue).toBe('拒绝')
     expect(out.options[0]).toMatchObject({

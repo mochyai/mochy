@@ -186,7 +186,9 @@ const closePairModal = () => {
       </div>
 
       <template v-else>
-        <SandboxAccessNotice v-if="showAccessNotice" />
+        <div v-if="showAccessNotice" class="px-2.5 pb-3">
+          <SandboxAccessNotice />
+        </div>
         <!-- Section 1: 我的电脑 (shown first; hidden when 0 personal machines) -->
         <section
           v-if="computers.length > 0"

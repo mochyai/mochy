@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
       <!-- Error notice -->
       <div
         v-if="initError || activeTab?.error"
-        class="shrink-0 bg-danger-soft px-4 py-2 text-xs text-danger-ink"
+        class="terminal-error-banner shrink-0 px-4 py-2 text-xs"
         role="alert"
       >
         {{ initError || activeTab?.error }}
@@ -279,6 +279,11 @@ onBeforeUnmount(() => {
 
 .terminal-shell-path {
   color: rgba(255, 255, 255, 0.84);
+}
+
+.terminal-error-banner {
+  background: color-mix(in oklch, var(--danger) 24%, var(--terminal));
+  color: color-mix(in oklch, var(--danger) 28%, white);
 }
 
 .term-icon-btn {

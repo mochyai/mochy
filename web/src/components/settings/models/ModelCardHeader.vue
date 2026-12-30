@@ -462,6 +462,9 @@ defineExpose({ finishEdit })
   line-height: 18px;
   color: var(--ink-2);
 }
+.card-desc-input[readonly] {
+  text-overflow: ellipsis;
+}
 .card-desc-input:not([readonly]) {
   color: var(--ink);
 }

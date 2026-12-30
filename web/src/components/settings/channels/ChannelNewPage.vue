@@ -69,10 +69,16 @@
         <template #key>
           <!-- What checking the key found, and what checking it put in step 2. -->
           <p v-if="line" class="ms-probe" :data-tone="line.tone" role="status" aria-live="polite">
-            <Loader2 v-if="line.tone === 'busy'" :size="12" class="shrink-0 animate-spin" />
-            <Check v-else-if="line.tone === 'ok'" :size="12" class="shrink-0" />
-            <AlertCircle v-else :size="12" class="shrink-0" />
-            <span class="min-w-0">{{ line.text }}</span>
+            <span class="ms-probe-main inline-flex min-w-0 flex-1 items-start gap-1.5">
+              <Loader2
+                v-if="line.tone === 'busy'"
+                :size="12"
+                class="mt-[3px] shrink-0 animate-spin"
+              />
+              <Check v-else-if="line.tone === 'ok'" :size="12" class="mt-[3px] shrink-0" />
+              <AlertCircle v-else :size="12" class="mt-[3px] shrink-0" />
+              <span class="min-w-0 flex-1">{{ line.text }}</span>
+            </span>
             <button v-if="line.action === 'retry'" type="button" class="ms-link" @click="readNow">
               {{ t('settings.channels.retry') }}
             </button>
@@ -106,9 +112,11 @@
         role="status"
         aria-live="polite"
       >
-        <Check v-if="customBalanceLine.tone === 'ok'" :size="12" class="shrink-0" />
-        <AlertCircle v-else :size="12" class="shrink-0" />
-        <span class="min-w-0">{{ customBalanceLine.text }}</span>
+        <span class="ms-probe-main inline-flex min-w-0 flex-1 items-start gap-1.5">
+          <Check v-if="customBalanceLine.tone === 'ok'" :size="12" class="mt-[3px] shrink-0" />
+          <AlertCircle v-else :size="12" class="mt-[3px] shrink-0" />
+          <span class="min-w-0 flex-1">{{ customBalanceLine.text }}</span>
+        </span>
       </p>
       <ChannelModelList
         ref="listEl"
@@ -717,7 +725,7 @@ const create = async () => {
   line-height: 18px;
   color: var(--ink-2);
 }
-.ms-probe[data-tone='ok'] > svg {
+.ms-probe[data-tone='ok'] .ms-probe-main > svg {
   color: var(--ok-ink);
 }
 .ms-probe[data-tone='warn'] {
