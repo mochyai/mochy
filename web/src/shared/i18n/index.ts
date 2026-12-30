@@ -88,8 +88,8 @@ const readDesktopLocaleSeed = (): DesktopLocaleSeed | undefined =>
 let desktopHostSeed: DesktopLocaleSeed | null = null
 
 const resolveEffectiveSystemLocale = (): AppLocale => {
-  const hostLoc = desktopHostSeed?.locale ?? readDesktopLocaleSeed()?.locale
-  if (isAppLocale(hostLoc)) return hostLoc
+  const hostSeed = desktopHostSeed ?? readDesktopLocaleSeed()
+  if (hostSeed?.localePref === 'system' && isAppLocale(hostSeed.locale)) return hostSeed.locale
   return resolveSystemLocale()
 }
 

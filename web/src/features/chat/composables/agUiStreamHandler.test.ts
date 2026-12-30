@@ -98,14 +98,20 @@ describe('createAgUiStreamHandler', () => {
         value: { reason: 'machine_disconnected', attempt: 1, phase },
       })
     retry('waiting')
-    expect(findAssistant(messagesMap, 'conv-1')?.retryHint).toBe('连接中断，正在重试')
+    expect(findAssistant(messagesMap, 'conv-1')?.retryInfo).toMatchObject({
+      reason: 'machine_disconnected',
+      phase: 'waiting',
+    })
     retry('retrying')
-    expect(findAssistant(messagesMap, 'conv-1')?.retryHint).toBe('连接中断，正在重试')
+    expect(findAssistant(messagesMap, 'conv-1')?.retryInfo).toMatchObject({
+      reason: 'machine_disconnected',
+      phase: 'retrying',
+    })
     const count = getList(messagesMap, 'conv-1').length
     retry('recovered')
     retry('recovered') // Replayed clears are idempotent.
     expect(getList(messagesMap, 'conv-1')).toHaveLength(count)
-    expect(getList(messagesMap, 'conv-1').every((m) => !m.retryHint)).toBe(true)
+    expect(getList(messagesMap, 'conv-1').every((m) => !m.retryInfo)).toBe(true)
     expect(handler.findTC('tool-1')?.tc.result).toBe('saved result')
     handler.handleEvent({ type: 'REASONING_START', messageId: 'after' })
     handler.handleEvent({
@@ -113,7 +119,7 @@ describe('createAgUiStreamHandler', () => {
       messageId: 'after:reasoning',
       delta: '继续处理',
     })
-    expect(getList(messagesMap, 'conv-1').every((m) => !m.retryHint)).toBe(true)
+    expect(getList(messagesMap, 'conv-1').every((m) => !m.retryInfo)).toBe(true)
   })
 
   it('shows a retry after the tools when the text ran past its tool call start', () => {
@@ -141,8 +147,8 @@ describe('createAgUiStreamHandler', () => {
     const list = getList(messagesMap, 'conv-1')
     expect(list.map((m) => m.id.split('-')[0])).toEqual(['r1', 'r1:tc:call'])
     expect(list[0]).toMatchObject({ content: '先看一下目录。', status: 'sent' })
-    expect(list[0]!.retryHint).toBeUndefined()
-    expect(list[1]).toMatchObject({ retryHint: '连接中断，正在重试' })
+    expect(list[0]!.retryInfo).toBeUndefined()
+    expect(list[1]).toMatchObject({ retryInfo: { reason: 'machine_disconnected' } })
 
     // The next round opens below the tools without overwriting r1.
     handler.handleEvent({ type: 'TEXT_MESSAGE_START', messageId: 'r2', role: 'assistant' })
@@ -150,7 +156,7 @@ describe('createAgUiStreamHandler', () => {
     const after = getList(messagesMap, 'conv-1')
     expect(after).toHaveLength(3)
     expect(after[2]).toMatchObject({ id: 'r2', content: '好了', status: 'streaming' })
-    expect(after[2]!.retryHint).toBeUndefined()
+    expect(after[2]!.retryInfo).toBeUndefined()
     expect(after[0]!.content).toBe('先看一下目录。')
   })
 
@@ -171,7 +177,7 @@ describe('createAgUiStreamHandler', () => {
         ? { type, code: 'machine_disconnected', message: '电脑连接中断' }
         : { type, threadId: 'thread-1', runId: 'run-1' }
     )
-    expect(getList(messagesMap, 'conv-1').every((m) => !m.retryHint)).toBe(true)
+    expect(getList(messagesMap, 'conv-1').every((m) => !m.retryInfo)).toBe(true)
   })
 
   // -----------------------------------------------------------------------
@@ -937,7 +943,11 @@ describe('createAgUiStreamHandler', () => {
         ],
       })
       // The dock's run row says it retries.
-      expect(rows[0]!.retryHint).toBe('请求失败，正在重试（2/10）...')
+      expect(rows[0]!.retryInfo).toMatchObject({
+        reason: 'request_failed',
+        attempt: 2,
+        max_retries: 10,
+      })
     })
 
     it('a channel without a provider id is named, not identified', () => {
@@ -1065,9 +1075,9 @@ describe('createAgUiStreamHandler', () => {
       rows = troubled(messagesMap)
       expect(rows[0]!.trouble).toMatchObject({ state: 'retrying', machine: 'reconnected' })
       // The dock's run row still says it.
-      expect(getList(messagesMap, 'conv-1').some((m) => m.retryHint === '连接中断，正在重试')).toBe(
-        true
-      )
+      expect(
+        getList(messagesMap, 'conv-1').some((m) => m.retryInfo?.reason === 'machine_disconnected')
+      ).toBe(true)
     })
 
     it('the computer comes back: recovered, and the line stays', () => {
@@ -1136,7 +1146,7 @@ describe('createAgUiStreamHandler', () => {
       const rows = troubled(messagesMap)
       expect(rows).toHaveLength(1)
       expect(rows[0]!.trouble!.state).toBe('recovered')
-      expect(getList(messagesMap, 'conv-1').filter((m) => m.retryHint)).toEqual([])
+      expect(getList(messagesMap, 'conv-1').filter((m) => m.retryInfo)).toEqual([])
     })
 
     it('reasoning after a retry under a tool row: the dock no longer says it retries', () => {
@@ -1144,14 +1154,14 @@ describe('createAgUiStreamHandler', () => {
       handler.handleEvent({ type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'Read' })
       handler.handleEvent({ type: 'TOOL_CALL_END', toolCallId: 'c1' })
       handler.handleEvent(retry(1))
-      expect(getList(messagesMap, 'conv-1').some((m) => m.retryHint)).toBe(true)
+      expect(getList(messagesMap, 'conv-1').some((m) => m.retryInfo)).toBe(true)
       handler.handleEvent({ type: 'REASONING_START', messageId: 'm2' })
       handler.handleEvent({
         type: 'REASONING_MESSAGE_CONTENT',
         messageId: 'm2:reasoning',
         delta: '想想',
       })
-      expect(getList(messagesMap, 'conv-1').filter((m) => m.retryHint)).toEqual([])
+      expect(getList(messagesMap, 'conv-1').filter((m) => m.retryInfo)).toEqual([])
     })
 
     const stopped = (kind: string, extra: Record<string, unknown> = {}): WireEvent => ({
@@ -2698,7 +2708,7 @@ describe('tool execution visibility after argument END', () => {
         toolCallName: 'exec_command',
       })
       handler.handleEvent({ type: 'TOOL_CALL_END', toolCallId: 'a' })
-      handler.findTC('a')!.msg.retryHint = '请求失败，正在重试...'
+      handler.findTC('a')!.msg.retryInfo = { reason: 'request_failed' }
       if (terminal === 'finished') handler.handleEvent({ type: 'RUN_FINISHED' })
       else if (terminal === 'cancelled')
         handler.handleEvent({ type: 'RUN_ERROR', code: 'cancelled', message: '' })
@@ -2706,7 +2716,7 @@ describe('tool execution visibility after argument END', () => {
       else if (terminal === 'done') handler.handleDone()
       else handler.forceClose()
       expect(toolCallDisplayStatus(handler.findTC('a')!.tc)).toBe('done')
-      expect(handler.findTC('a')!.msg.retryHint).toBeUndefined()
+      expect(handler.findTC('a')!.msg.retryInfo).toBeUndefined()
     }
   )
 })

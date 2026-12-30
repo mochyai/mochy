@@ -77,7 +77,6 @@ export const reconcileMessageList = (
     patchChanged(prev, {
       ...next,
       tool_calls: toolCalls,
-      retryHint: undefined,
       retryInfo: undefined,
       ...kept,
     })

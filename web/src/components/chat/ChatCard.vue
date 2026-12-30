@@ -212,14 +212,11 @@ const runTiming = computed(
   () => (held.value ? held.value.timing : chatStore.runTiming(props.conversationId ?? null)) ?? null
 )
 const retryHintMessage = computed(() =>
-  isGenerating.value
-    ? props.messages.findLast((message) => message.retryInfo || message.retryHint)
-    : undefined
+  isGenerating.value ? props.messages.findLast((message) => message.retryInfo) : undefined
 )
 const retryHint = computed(() => {
-  const msg = retryHintMessage.value
-  if (!msg) return ''
-  return msg.retryInfo ? formatRetryHint(msg.retryInfo) : (msg.retryHint ?? '')
+  const info = retryHintMessage.value?.retryInfo
+  return info ? formatRetryHint(info) : ''
 })
 // The last message on the branch, which a continue goes on from.
 const branchTail = computed(() => props.messages.findLast((message) => !message.hidden))
@@ -2000,7 +1997,6 @@ const chooseMenuAction = (action: MessageMenuAction) => {
               :count="newBubbleCount"
               :completed="unseenCompletion"
               :waiting="awaitingUser"
-              :lifted="queuedInputs.length > 0"
               @activate="smoothToBottom()"
             />
           </Transition>

@@ -1430,4 +1430,20 @@ func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
 			}
 		})
 	}
+
+	// handleAuth honors ?lang= on error paths (including invalid/expired tickets),
+	// overriding browser Accept-Language.
+	t.Run("auth error respects query lang=zh-CN over English Accept-Language", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket=expired-or-invalid&lang=zh-CN", nil)
+		req.Host = host
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401 (body=%q)", rec.Code, rec.Body.String())
+		}
+		if got := strings.TrimSpace(rec.Body.String()); got != "预览凭证无效或已过期" {
+			t.Fatalf("body = %q, want %q", got, "预览凭证无效或已过期")
+		}
+	})
 }

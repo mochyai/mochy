@@ -298,7 +298,9 @@ for (const lang of ['en', 'zh-CN'] as const) {
         ['Request aborted', 'Request aborted'],
         [
           capacity,
-          en ? capacity : '当前对话树中运行的子 Agent 过多，请等待部分任务完成或自行处理。',
+          en
+            ? 'Too many sub-agents are running in this conversation. Wait for some to finish and try again.'
+            : '当前对话树中运行的子 Agent 过多，请等待部分任务完成或自行处理。',
         ],
       ] as const
       const conversations = cases.map(([error], i) => {
@@ -346,6 +348,49 @@ for (const lang of ['en', 'zh-CN'] as const) {
         await expect(page.getByText(summary, { exact: true }).first()).toBeVisible()
         await audit(page, lang, raw)
       }
+    })
+    test('forbidden, not-found, and local account pages localize cleanly', async ({ page }) => {
+      await installSettingsApi(page)
+
+      await page.goto('/chat/forbidden')
+      await expect(
+        page.getByRole('heading', {
+          name: en ? 'Administrator access required' : '需要管理员权限',
+          exact: true,
+        })
+      ).toBeVisible()
+      await audit(page, lang, 'forbidden admin')
+
+      await page.goto('/chat/forbidden?reason=undetermined')
+      await expect(
+        page.getByRole('heading', {
+          name: en ? 'Unable to verify identity' : '暂时无法确认身份',
+          exact: true,
+        })
+      ).toBeVisible()
+      await audit(page, lang, 'forbidden undetermined')
+
+      await page.goto('/nonexistent-route')
+      await expect(
+        page.getByRole('heading', {
+          name: en ? 'Page not found' : '页面不存在',
+          exact: true,
+        })
+      ).toBeVisible()
+      await audit(page, lang, 'not found')
+
+      await page.goto('/chat/settings/account')
+      await expect(
+        page.getByRole('heading', { name: en ? 'Account' : '账户', exact: true })
+      ).toBeVisible()
+      await expect(
+        page
+          .getByText(en ? 'Multi-user authentication is disabled' : '多用户认证未启用', {
+            exact: true,
+          })
+          .last()
+      ).toBeVisible()
+      await audit(page, lang, 'settings account')
     })
   })
 }

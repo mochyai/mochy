@@ -630,7 +630,7 @@ describe('local run timing per entry', () => {
         role: 'assistant',
         content: '',
         timestamp: 10000,
-        retryHint: '请求失败，正在重试...',
+        retryInfo: { reason: 'request_failed' },
         streamConnected: true,
         tool_calls: [{ id: 't', name: 'exec_command', status: 'running', awaitingResult: true }],
       },
@@ -640,7 +640,7 @@ describe('local run timing per entry', () => {
     expect(store.runTiming('b')?.finishedAt).toBe(16000)
     const message = store.messages.b![0]!
     expect(message.tool_calls![0]).toMatchObject({ awaitingResult: false, status: 'done' })
-    expect(message.retryHint).toBeUndefined()
+    expect(message.retryInfo).toBeUndefined()
     expect(message.streamConnected).toBe(false)
   })
 })

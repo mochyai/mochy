@@ -139,7 +139,7 @@ const view = (list: Message[]) =>
     role: m.role,
     content: m.content,
     status: m.status,
-    retryHint: m.retryHint,
+    retryInfo: m.retryInfo,
     tools: m.tool_calls?.map((tc) => ({ id: tc.id, args: tc.args, result: tc.result })),
   }))
 
@@ -503,7 +503,7 @@ describe('useChat 断线重连：从游标精确续接', () => {
       expect(loaded).toHaveLength(rows.length)
       rows.forEach((row, i) => expect(loaded[i]).toBe(row))
       expect(loaded.find((m) => m.tool_calls)?.tool_calls?.[0]).toBe(tool?.[0])
-      expect(loaded.every((m) => !m.retryHint)).toBe(true)
+      expect(loaded.every((m) => !m.retryInfo)).toBe(true)
       expect(loaded[0]?.dbId).toBe(2)
     }
   })
@@ -607,7 +607,7 @@ describe('useChat 断线重连：从游标精确续接', () => {
     // The message being written shows as connected again as soon as the stream reopens.
     if (writing) expect(connectedAtReopen).toBe(true)
     expect(reconnecting()).toBe(false)
-    expect(chat.messages.value[THREAD]!.every((m) => m.retryHint === undefined)).toBe(true)
+    expect(chat.messages.value[THREAD]!.every((m) => m.retryInfo === undefined)).toBe(true)
     expect(chat.messages.value[THREAD]!.some((m) => m.content.includes('连接中断'))).toBe(false)
   })
 
@@ -976,7 +976,7 @@ describe('useChat 断线重连：从游标精确续接', () => {
 
     expect(streamSession.mock.calls.map((c) => c[3])).toEqual(['round', '1.10'])
     const assistants = chat.messages.value[THREAD]!.filter((m) => m.role === 'assistant')
-    expect(assistants.map((m) => [m.content, m.status, m.retryHint])).toEqual([
+    expect(assistants.map((m) => [m.content, m.status, m.retryInfo])).toEqual([
       ['Done', 'sent', undefined],
     ])
   })

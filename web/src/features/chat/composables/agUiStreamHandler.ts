@@ -45,7 +45,6 @@ import { forgetSettledQuestion } from '../questionRecoveryStorage'
 import {
   findTroubleHome,
   findTroubleTarget,
-  formatRetryHint,
   isActiveTrouble,
   isProviderFallbackInfo,
   isPureSlowTtft,
@@ -70,7 +69,6 @@ export { ROUND_REMNANT_EVENT }
 type SegmentKind = 'idle' | 'reasoning' | 'text' | 'tool_call'
 
 const clearRetry = (message: Message) => {
-  message.retryHint = undefined
   message.retryInfo = undefined
 }
 
@@ -527,12 +525,10 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     const list = ensureList()
     // The run's retry hint and trouble line outlive the round; its retry notice
     // may arrive before or after the discard.
-    let retryHint = activeMsg?.retryHint
     let retryInfo = activeMsg?.retryInfo
     for (let i = list.length - 1; messageId && i >= 0; i--) {
       const m = list[i]
       if (!m || m.sourceMessageId !== messageId) continue
-      retryHint ??= m.retryHint
       retryInfo ??= m.retryInfo
       if (preserved) supersedeMessage(m)
       else list.splice(i, 1)
@@ -544,7 +540,6 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       list.push(replacement)
       activeMsg = list[list.length - 1] ?? replacement
     } else imageEvents.clearMessageImageFields(activeMsg)
-    if (retryHint) activeMsg.retryHint = retryHint
     if (retryInfo) activeMsg.retryInfo = retryInfo
     // A removed or folded row hands the run's trouble line to its replacement.
     if (trouble && (!lineRow() || troubleRow?.superseded)) showTrouble(trouble, activeMsg)
@@ -823,7 +818,6 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
           // The dock's run row says it retries; the reply's line says the rest.
           const row = troubleTarget()
           row.retryInfo = { ...v }
-          row.retryHint = formatRetryHint(v)
           retryShown = true
           const next = nextRetryTrouble(v, trouble, Date.now())
           if (next) showTrouble(next, row)

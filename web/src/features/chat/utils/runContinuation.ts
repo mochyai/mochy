@@ -44,7 +44,6 @@ export function supersedeMessage(message: Message): void {
   message.status = 'sent'
   message.contentStreamEnded = true
   message.reasoningStatus = message.reasoning_content ? 'done' : undefined
-  message.retryHint = undefined
   message.retryInfo = undefined
   message.trouble = undefined
   for (const tool of message.tool_calls ?? []) {

@@ -176,6 +176,21 @@ describe('shared i18n foundation', () => {
       // Switching back to system in desktop mode uses the host OS locale rather than navigator.languages
       setLocalePreference('system')
       expect(locale.value).toBe('zh-CN')
+
+      // When desktop booted with an explicit localePref ('en'), hostSeed.locale is the active
+      // override rather than the OS locale, so switching to 'system' falls back to navigator.languages.
+      Object.defineProperty(navigator, 'languages', {
+        configurable: true,
+        value: ['zh-CN'],
+      })
+      win.__mochyDesktopLocale = { locale: 'en', localePref: 'en' }
+      initLocale()
+      expect(localePreference.value).toBe('en')
+      expect(locale.value).toBe('en')
+
+      setLocalePreference('system')
+      expect(localePreference.value).toBe('system')
+      expect(locale.value).toBe('zh-CN')
     } finally {
       delete win.__mochyDesktopLocale
       initLocale()

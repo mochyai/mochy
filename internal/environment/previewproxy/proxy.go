@@ -18,6 +18,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
@@ -224,7 +225,8 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16
 		if dedicated {
 			previewID = h.resolver.PreviewForPort(boundPort)
 			if previewID == "" {
-				previewError(w, r, "", http.StatusUnauthorized, "preview ticket invalid or expired", "预览凭证无效或已过期")
+				lang := normalizePreviewLang(r.URL.Query().Get("lang"))
+				previewError(w, r, lang, http.StatusUnauthorized, "preview ticket invalid or expired", "预览凭证无效或已过期")
 				return
 			}
 		}
@@ -322,7 +324,7 @@ func normalizePreviewLang(raw string) string {
 func previewError(w http.ResponseWriter, r *http.Request, lang string, status int, en, zh string) {
 	w.Header().Set("Cache-Control", "no-store")
 	if lang == "" {
-		lang = domain.ResolveAcceptLanguage(strings.Join(r.Header.Values("Accept-Language"), ","))
+		lang = httpkit.ResolveAcceptLanguage(strings.Join(r.Header.Values("Accept-Language"), ","))
 	}
 	if lang == "zh-CN" {
 		http.Error(w, zh, status)
@@ -332,6 +334,7 @@ func previewError(w http.ResponseWriter, r *http.Request, lang string, status in
 }
 
 func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string, boundPort uint16) {
+	lang := normalizePreviewLang(r.URL.Query().Get("lang"))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -339,34 +342,33 @@ func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID s
 	// Only GET may consume a single-use ticket; HEAD probes must never burn it.
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
-		previewError(w, r, "", http.StatusMethodNotAllowed, "method not allowed", "不支持此请求方法")
+		previewError(w, r, lang, http.StatusMethodNotAllowed, "method not allowed", "不支持此请求方法")
 		return
 	}
 	nonce := strings.TrimSpace(r.URL.Query().Get("ticket"))
 	if nonce == "" {
-		previewError(w, r, "", http.StatusBadRequest, "missing ticket", "缺少预览凭证")
+		previewError(w, r, lang, http.StatusBadRequest, "missing ticket", "缺少预览凭证")
 		return
 	}
 	grant, ticket, err := h.previews.ConsumeTicket(r.Context(), nonce, previewID)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrTicketInvalid), errors.Is(err, domain.ErrPreviewRevoked), errors.Is(err, domain.ErrPreviewExpired), errors.Is(err, store.ErrNotFound):
-			previewError(w, r, "", http.StatusUnauthorized, "preview ticket invalid or expired", "预览凭证无效或已过期")
+			previewError(w, r, lang, http.StatusUnauthorized, "preview ticket invalid or expired", "预览凭证无效或已过期")
 		default:
 			h.log.ErrorContext(r.Context(), "previewproxy: consume ticket failed", "preview_id", previewID, "err", err)
-			previewError(w, r, "", http.StatusInternalServerError, "ticket exchange failed", "兑换预览凭证失败")
+			previewError(w, r, lang, http.StatusInternalServerError, "ticket exchange failed", "兑换预览凭证失败")
 		}
 		return
 	}
 	if err := domain.ValidateInitialPath(grant.InitialPath); err != nil {
-		previewError(w, r, "", http.StatusBadRequest, "invalid preview target path", "预览目标路径无效")
+		previewError(w, r, lang, http.StatusBadRequest, "invalid preview target path", "预览目标路径无效")
 		return
 	}
-	lang := normalizePreviewLang(r.URL.Query().Get("lang"))
 	cookie, err := h.signer.issue(grant.ID, boundPort, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now(), lang)
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "previewproxy: issue cookie failed", "err", err)
-		previewError(w, r, "", http.StatusInternalServerError, "failed to issue preview cookie", "设置预览 Cookie 失败")
+		previewError(w, r, lang, http.StatusInternalServerError, "failed to issue preview cookie", "设置预览 Cookie 失败")
 		return
 	}
 	http.SetCookie(w, cookie)

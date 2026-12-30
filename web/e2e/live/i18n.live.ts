@@ -1,29 +1,14 @@
-import { spawn, type ChildProcess } from 'node:child_process'
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
-import {
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import {
-  createServer as createHttpServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type Server as HttpServer,
-  type ServerResponse,
-} from 'node:http'
-import { createServer as createTcpServer, type AddressInfo } from 'node:net'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import { audit } from '../fixtures/audit'
+import { FakeUpstream } from './fakeUpstream'
 import { appendLiveSummary, expect, test } from './fixtures'
 import {
   LIVE_MODEL_ID,
-  LIVE_MODEL_NAME,
   LIVE_UPSTREAM_ID,
   LiveServer,
   resolveFrontendDir,
@@ -31,6 +16,7 @@ import {
 } from './serverHarness'
 
 const SCREENSHOT_DIR = process.env.LIVE_I18N_SCREENSHOT_DIR ?? ''
+const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
 
 async function snap(page: Page, name: string): Promise<void> {
   if (!SCREENSHOT_DIR) return
@@ -39,57 +25,6 @@ async function snap(page: Page, name: string): Promise<void> {
     path: path.join(SCREENSHOT_DIR, name),
     fullPage: false,
     animations: 'disabled',
-  })
-}
-
-const RAW_I18N_KEY_RE =
-  /\b(?:login|nav|layout|workspace|files|preview|spacePicker|deliverable|chat|chatUi|session|settings|env|devices|tools|common|auth|forbidden|notFound)\.[a-z][a-zA-Z0-9_.-]+\b/g
-const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g
-
-async function assertCleanLocaleUI(
-  page: Page,
-  expectedLang: 'en' | 'zh-CN',
-  options?: { allowedCjk?: string[] }
-): Promise<void> {
-  await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe(expectedLang)
-
-  const bodyText = await page.evaluate(() => document.body.innerText ?? '')
-  const rawKeys = bodyText.match(RAW_I18N_KEY_RE) ?? []
-  expect(rawKeys, `Raw i18n keys found on ${page.url()}: ${rawKeys.join(', ')}`).toEqual([])
-
-  if (expectedLang === 'en') {
-    let scrubbed = bodyText
-    const allowed = ['简体中文', '中文', ...(options?.allowedCjk ?? [])]
-    for (const token of allowed) {
-      scrubbed = scrubbed.split(token).join('')
-    }
-    const cjkMatches = scrubbed.match(CJK_RE) ?? []
-    if (cjkMatches.length > 0) {
-      const lines = scrubbed
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => CJK_RE.test(line))
-        .slice(0, 10)
-      expect(
-        lines,
-        `Unexpected CJK text in en mode on ${page.url()}:\n${lines.join('\n')}`
-      ).toEqual([])
-    }
-  }
-}
-
-async function allocatePort(): Promise<number> {
-  return await new Promise<number>((resolve, reject) => {
-    const srv = createTcpServer()
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address() as AddressInfo | null
-      srv.close((err) => {
-        if (err) reject(err)
-        else if (!addr) reject(new Error('failed to allocate loopback port'))
-        else resolve(addr.port)
-      })
-    })
   })
 }
 
@@ -102,436 +37,13 @@ async function openLocalizedContext(
     locale,
     serviceWorkers: 'block',
     viewport: { width: 1280, height: 800 },
+    reducedMotion: 'reduce',
   })
   if (initScript) {
     await context.addInitScript(initScript)
   }
   const page = await context.newPage()
   return { context, page }
-}
-
-// ---------------------------------------------------------------------------
-// Enhanced real OpenAI-compatible HTTP upstream (streaming text, real tool
-// calls, held mid-stream chunks for stop, and real HTTP 429/500 responses).
-// ---------------------------------------------------------------------------
-interface ScriptedToolCall {
-  id: string
-  name: string
-  arguments: Record<string, unknown>
-}
-
-interface RichUpstreamScript {
-  httpError?: { status: number; message: string; type?: string }
-  chunks?: string[]
-  toolCalls?: ScriptedToolCall[]
-  holdAfterChunk?: number
-}
-
-interface RichHandle {
-  reached: Promise<void>
-  release: () => void
-  closed: Promise<{ aborted: boolean }>
-}
-
-interface RecordedReq {
-  index: number
-  model: string
-  tools: string[]
-  messages: Array<{ role: string; text: string }>
-  status: number
-  aborted: boolean
-}
-
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const bufs: Buffer[] = []
-    req.on('data', (c: Buffer) => bufs.push(c))
-    req.on('end', () => resolve(Buffer.concat(bufs).toString('utf8')))
-    req.on('error', reject)
-  })
-}
-
-function writeChunk(
-  res: ServerResponse,
-  model: string,
-  delta: Record<string, unknown>,
-  finishReason: string | null
-): void {
-  const payload = JSON.stringify({
-    id: 'live-i18n-upstream',
-    object: 'chat.completion.chunk',
-    created: 0,
-    model,
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-  })
-  res.write(`data: ${payload}\n\n`)
-}
-
-class RichFakeUpstream {
-  private readonly server: HttpServer
-  private readonly modelId: string
-  private readonly queue: Array<{
-    script: RichUpstreamScript
-    markReached: () => void
-    gateReleased: Promise<void>
-    releaseGate: () => void
-    markClosed: (r: { aborted: boolean }) => void
-  }> = []
-  private readonly recorded: RecordedReq[] = []
-  private port = 0
-
-  private constructor(modelId: string) {
-    this.modelId = modelId
-    this.server = createHttpServer((req, res) => {
-      void this.handle(req, res)
-    })
-  }
-
-  static async start(modelId: string): Promise<RichFakeUpstream> {
-    const u = new RichFakeUpstream(modelId)
-    await new Promise<void>((resolve, reject) => {
-      u.server.once('error', reject)
-      u.server.listen(0, '127.0.0.1', () => {
-        u.server.off('error', reject)
-        const addr = u.server.address() as AddressInfo | null
-        if (!addr) reject(new Error('RichFakeUpstream: no listen addr'))
-        else {
-          u.port = addr.port
-          resolve()
-        }
-      })
-    })
-    return u
-  }
-
-  get baseUrl(): string {
-    return `http://127.0.0.1:${this.port}/v1`
-  }
-
-  enqueue(script: RichUpstreamScript): RichHandle {
-    let markReached!: () => void
-    const reached = new Promise<void>((r) => {
-      markReached = r
-    })
-    let releaseGate!: () => void
-    const gateReleased = new Promise<void>((r) => {
-      releaseGate = r
-    })
-    let markClosed!: (res: { aborted: boolean }) => void
-    const closed = new Promise<{ aborted: boolean }>((r) => {
-      markClosed = r
-    })
-    this.queue.push({ script, markReached, gateReleased, releaseGate, markClosed })
-    return { reached, release: releaseGate, closed }
-  }
-
-  requests(): RecordedReq[] {
-    return [...this.recorded]
-  }
-
-  async close(): Promise<void> {
-    for (const item of this.queue) item.releaseGate()
-    this.queue.length = 0
-    this.server.closeAllConnections()
-    await new Promise<void>((r) => this.server.close(() => r()))
-  }
-
-  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const method = req.method ?? 'GET'
-    const urlPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
-
-    if (method === 'GET' && urlPath.endsWith('/models')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          object: 'list',
-          data: [{ id: this.modelId, object: 'model', owned_by: 'live-i18n' }],
-        })
-      )
-      return
-    }
-
-    if (method !== 'POST' || !urlPath.endsWith('/chat/completions')) {
-      res.writeHead(404, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: { message: `unexpected ${method} ${urlPath}` } }))
-      return
-    }
-
-    const raw = await readBody(req)
-    const parsed = JSON.parse(raw) as {
-      model?: string
-      tools?: Array<{ function?: { name?: string } }>
-      messages?: Array<{ role?: string; content?: unknown }>
-    }
-    const next = this.queue.shift()
-    const record: RecordedReq = {
-      index: this.recorded.length + 1,
-      model: parsed.model ?? '',
-      tools: (parsed.tools ?? []).map((t) => t.function?.name ?? '').filter(Boolean),
-      messages: (parsed.messages ?? []).map((m) => ({
-        role: m.role ?? 'unknown',
-        text:
-          typeof m.content === 'string'
-            ? m.content
-            : Array.isArray(m.content)
-              ? m.content
-                  .map((p) =>
-                    typeof (p as { text?: string }).text === 'string'
-                      ? (p as { text: string }).text
-                      : ''
-                  )
-                  .join('')
-              : '',
-      })),
-      status: next?.script.httpError?.status ?? (next ? 200 : 500),
-      aborted: false,
-    }
-    this.recorded.push(record)
-
-    if (!next) {
-      res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: { message: 'no scripted upstream reply queued' } }))
-      return
-    }
-
-    if (next.script.httpError) {
-      const { status, message, type } = next.script.httpError
-      res.writeHead(status, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: { message, type: type ?? 'server_error' } }))
-      next.markReached()
-      next.markClosed({ aborted: false })
-      return
-    }
-
-    let aborted = false
-    let notifyAborted!: () => void
-    const clientAborted = new Promise<void>((r) => {
-      notifyAborted = r
-    })
-    res.once('close', () => {
-      if (!res.writableEnded) {
-        aborted = true
-        notifyAborted()
-      }
-    })
-
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    })
-    res.flushHeaders()
-    writeChunk(res, this.modelId, { role: 'assistant', content: '' }, null)
-
-    if (next.script.toolCalls && next.script.toolCalls.length > 0) {
-      next.script.toolCalls.forEach((tc, idx) => {
-        writeChunk(
-          res,
-          this.modelId,
-          {
-            tool_calls: [
-              {
-                index: idx,
-                id: tc.id,
-                type: 'function',
-                function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
-              },
-            ],
-          },
-          null
-        )
-      })
-      writeChunk(res, this.modelId, {}, 'tool_calls')
-      res.write(
-        `data: ${JSON.stringify({
-          id: 'live-i18n-upstream',
-          object: 'chat.completion.chunk',
-          created: 0,
-          model: this.modelId,
-          choices: [],
-          usage: { prompt_tokens: 18, completion_tokens: 12, total_tokens: 30 },
-        })}\n\n`
-      )
-      res.write('data: [DONE]\n\n')
-      res.end()
-      next.markReached()
-      next.markClosed({ aborted: false })
-      return
-    }
-
-    const chunks = next.script.chunks ?? []
-    for (let i = 0; i < chunks.length; i += 1) {
-      if (aborted || res.destroyed) {
-        record.aborted = true
-        next.markClosed({ aborted: true })
-        return
-      }
-      writeChunk(res, this.modelId, { content: chunks[i] ?? '' }, null)
-      if (next.script.holdAfterChunk === i) {
-        next.markReached()
-        await Promise.race([next.gateReleased, clientAborted])
-      }
-    }
-
-    if (aborted || res.destroyed) {
-      record.aborted = true
-      next.markClosed({ aborted: true })
-      return
-    }
-
-    writeChunk(res, this.modelId, {}, 'stop')
-    res.write(
-      `data: ${JSON.stringify({
-        id: 'live-i18n-upstream',
-        object: 'chat.completion.chunk',
-        created: 0,
-        model: this.modelId,
-        choices: [],
-        usage: { prompt_tokens: 20, completion_tokens: 25, total_tokens: 45 },
-      })}\n\n`
-    )
-    res.write('data: [DONE]\n\n')
-    res.end()
-    next.markClosed({ aborted: false })
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Dedicated real cmd/server with builtin password authentication enabled.
-// ---------------------------------------------------------------------------
-interface AuthServerHandle {
-  baseUrl: string
-  stop: () => Promise<void>
-  readLog: () => string
-}
-
-async function startBuiltinAuthServer(options: {
-  binaryPath: string
-  frontendDir: string
-  upstreamBaseUrl: string
-  password: string
-}): Promise<AuthServerHandle> {
-  const workDir = mkdtempSync(path.join(tmpdir(), 'mochy-live-auth-'))
-  const stateDir = path.join(workDir, 'state')
-  const storeDir = path.join(workDir, 'store')
-  mkdirSync(stateDir, { recursive: true })
-  mkdirSync(storeDir, { recursive: true })
-
-  const port = await allocatePort()
-  const listenAddr = `127.0.0.1:${port}`
-  const baseUrl = `http://${listenAddr}`
-  const deployPath = path.join(workDir, 'deploy.json')
-  writeFileSync(
-    deployPath,
-    JSON.stringify(
-      {
-        eino: {
-          default_model: LIVE_MODEL_ID,
-          default_models: [{ id: LIVE_MODEL_ID, name: LIVE_MODEL_NAME, context_window: 128000 }],
-          channels: [
-            {
-              id: 'live-auth-e2e',
-              name: 'live-auth-e2e',
-              format: 'openai',
-              base_url: options.upstreamBaseUrl,
-              api_key: 'x',
-              models: [{ id: LIVE_MODEL_ID, api_model_id: LIVE_UPSTREAM_ID }],
-            },
-          ],
-        },
-        server: { base_url: baseUrl },
-        auth: { frontend_url: baseUrl, cookie_secure: false },
-        titles: { enabled: false },
-      },
-      null,
-      2
-    ),
-    { mode: 0o600 }
-  )
-
-  const logPath = path.join(workDir, 'server.log')
-  const logStream = createWriteStream(logPath, { flags: 'a' })
-  const env: NodeJS.ProcessEnv = {}
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v === undefined) continue
-    if (k.toLowerCase().endsWith('_proxy')) continue
-    if (
-      k.startsWith('MOCHY_') ||
-      k.startsWith('OIDC_') ||
-      k.startsWith('WEB_') ||
-      k.startsWith('MACHINES_') ||
-      k.startsWith('RUNNER_')
-    ) {
-      continue
-    }
-    env[k] = v
-  }
-  env.MOCHY_PASSWORD = options.password
-
-  const child: ChildProcess = spawn(
-    options.binaryPath,
-    [
-      '--form=single',
-      '--dsn',
-      `sqlite:${storeDir}`,
-      '--state-dir',
-      stateDir,
-      '--listen',
-      listenAddr,
-      '--deploy-config',
-      deployPath,
-      '--frontend-dir',
-      options.frontendDir,
-      '--drain-probe-delay=0s',
-      '--drain-grace=2s',
-    ],
-    { cwd: workDir, env, stdio: ['ignore', 'pipe', 'pipe'] }
-  )
-  child.stdout?.pipe(logStream, { end: false })
-  child.stderr?.pipe(logStream, { end: false })
-
-  const deadline = Date.now() + 30_000
-  let ready = false
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      const log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
-      rmSync(workDir, { recursive: true, force: true })
-      throw new Error(`builtin-auth server exited early (${child.exitCode}):\n${log}`)
-    }
-    try {
-      const res = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1500) })
-      if (res.status === 200) {
-        ready = true
-        break
-      }
-    } catch {
-      // Waiting for listener.
-    }
-    await new Promise((r) => setTimeout(r, 100))
-  }
-  if (!ready) {
-    child.kill('SIGKILL')
-    const log = existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''
-    rmSync(workDir, { recursive: true, force: true })
-    throw new Error(`builtin-auth server did not become healthy:\n${log}`)
-  }
-
-  return {
-    baseUrl,
-    readLog: () => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : ''),
-    stop: async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGTERM')
-        await Promise.race([
-          new Promise<void>((r) => child.once('exit', () => r())),
-          new Promise<void>((r) => setTimeout(r, 8000)),
-        ])
-        if (child.exitCode === null) child.kill('SIGKILL')
-      }
-      await new Promise<void>((r) => logStream.end(() => r()))
-      rmSync(workDir, { recursive: true, force: true })
-    },
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -758,13 +270,14 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
   test.setTimeout(90_000)
   const { binaryPath, ownedDir } = resolveServerBinary()
   const frontendDir = resolveFrontendDir()
-  const upstream = await RichFakeUpstream.start(LIVE_UPSTREAM_ID)
+  const upstream = await FakeUpstream.start(LIVE_UPSTREAM_ID)
   const password = 'live-i18n-password-2026'
-  const authServer = await startBuiltinAuthServer({
+  const authServer = await LiveServer.start({
     binaryPath,
     frontendDir,
     upstreamBaseUrl: upstream.baseUrl,
     password,
+    cookieSecure: false,
   })
 
   const pageErrors: string[] = []
@@ -795,7 +308,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     await expect(page.getByRole('heading', { name: 'Sign in to Mochy' })).toBeVisible()
     await expect(page.getByPlaceholder('Access password')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 1')
 
     // 2) Wrong password triggers real 401 -> English alert.
     const wrongRespPromise = page.waitForResponse(
@@ -806,7 +319,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     const wrongResp = await wrongRespPromise
     expect(wrongResp.status()).toBe(401)
     await expect(page.getByRole('alert')).toHaveText('Incorrect password. Please try again.')
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 2')
     await snap(page, '01-login-en-error.png')
 
     // 3) Corner 中文 / EN toggle switches alert & headings live without reload.
@@ -815,7 +328,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     await expect(page.getByRole('heading', { name: '登录 Mochy' })).toBeVisible()
     await expect(page.getByRole('alert')).toHaveText('密码不正确，请重试')
     await expect(page.getByRole('button', { name: '登录' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 3')
     await snap(page, '02-login-zh-live-toggle.png')
 
     // 4) Correct password login succeeds -> lands on /chat in zh-CN.
@@ -828,7 +341,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     expect(okResp.status()).toBe(200)
     await expect(page).toHaveURL(/\/chat/)
     await expect(page.getByRole('textbox', { name: '消息' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 4')
 
     // 5) Hard reload preserves <html lang="zh-CN"> BEFORE first paint (inline head script).
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -840,12 +353,14 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     const dclEntry = captured.find((c) => c.stage === 'DOMContentLoaded')
     expect(dclEntry?.lang).toBe('zh-CN')
     await expect(page.getByRole('textbox', { name: '消息' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 5')
 
     // 6) Switch language to English in Settings -> Display, then Sign out -> device locale 'en' preserved!
     await switchDisplayLanguage(page, 'English')
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 6')
     await page.getByRole('button', { name: /Owner/ }).click()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+    await audit(page, 'en', 'account panel')
     await page.getByRole('button', { name: 'Sign out' }).click()
     await expect(page).toHaveURL(/\/login/)
     await expect(page.getByRole('heading', { name: 'Sign in to Mochy' })).toBeVisible()
@@ -853,14 +368,14 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
       window.localStorage.getItem('eino_flow_ui:v1:locale')
     )
     expect(storedLocale).toBe('en')
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 7')
 
     // 7) Log back in while in English -> /chat stays in English.
     await page.getByPlaceholder('Access password').fill(password)
     await page.getByRole('button', { name: 'Sign in' }).click()
     await expect(page).toHaveURL(/\/chat/)
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 8')
 
     expect(pageErrors).toEqual([])
     expect(authServer.readLog()).not.toContain('WARNING: DATA RACE')
@@ -876,6 +391,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
   } finally {
     await context.close()
     await authServer.stop()
+    authServer.cleanup()
     await upstream.close()
     if (ownedDir) rmSync(ownedDir, { recursive: true, force: true })
   }
@@ -891,7 +407,7 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
   test.setTimeout(120_000)
   const { binaryPath, ownedDir } = resolveServerBinary()
   const frontendDir = resolveFrontendDir()
-  const upstream = await RichFakeUpstream.start(LIVE_UPSTREAM_ID)
+  const upstream = await FakeUpstream.start(LIVE_UPSTREAM_ID)
   const server = await LiveServer.start({
     binaryPath,
     frontendDir,
@@ -915,7 +431,7 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await page.goto(`${server.baseUrl}/chat`)
     const composer = page.getByRole('textbox', { name: 'Message' })
     await expect(composer).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 9')
 
     // 1) Turn 1: real Write tool call to space:/ + streamed Markdown reply.
     upstream.enqueue({
@@ -944,7 +460,7 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await expect(page.getByText('Live Summary')).toBeVisible({ timeout: 25_000 })
     await expect(page.getByText('streaming Markdown')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 10')
     await snap(page, '03-chat-stream-tool-en.png')
 
     // Confirm real file was actually written into space:/ on cmd/server.
@@ -967,7 +483,7 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await expect(
       page.locator('[data-message-id]', { hasText: 'FORKED_BRANCH_REPLY_CONFIRMED' })
     ).toBeVisible({ timeout: 20_000 })
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 11')
 
     // 3) Mid-flight stop streaming.
     const held = upstream.enqueue({
@@ -986,7 +502,7 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await held.closed
     await expect(stopBtn).toBeHidden()
     await expect(page.getByText('Run stopped').last()).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 12')
 
     // 4) Trigger real upstream 429 + 500 errors to verify localized RunTrouble banner.
     for (let i = 0; i < 6; i += 1) {
@@ -1003,13 +519,13 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     const troubleBanner = page.locator('[data-run-trouble]').last()
     await expect(troubleBanner).toBeVisible({ timeout: 25_000 })
     await expect(troubleBanner.getByRole('button').first()).toBeVisible({ timeout: 25_000 })
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 13')
     await snap(page, '04-chat-trouble-en.png')
 
     // 5) Live language switch en -> zh-CN WITHOUT page reload!
     const chatUrl = page.url()
     await switchDisplayLanguage(page, '简体中文')
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 14')
     await page.getByRole('button', { name: '消息', exact: true }).click()
     await expect(page).toHaveURL(chatUrl)
     await expect(page.getByRole('textbox', { name: '消息' })).toBeVisible()
@@ -1019,16 +535,16 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
       CJK_RE.test(zhTroubleText),
       `Expected Chinese RunTrouble banner, got: ${zhTroubleText}`
     ).toBe(true)
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 15')
     await snap(page, '05-chat-trouble-zh.png')
 
     // 6) Live switch zh-CN -> system (en-US context resolves back to en) WITHOUT reload!
     await switchDisplayLanguage(page, '跟随系统')
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 16')
     await page.getByRole('button', { name: 'Chats', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
     await expect(page.locator('[data-run-trouble]').last()).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 17')
 
     expect(pageErrors).toEqual([])
     expect(server.readLog()).not.toContain('WARNING: DATA RACE')
@@ -1087,7 +603,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     await expect(page.getByTestId('file-space-master-tree')).toBeVisible()
     await page.getByTestId('open-file-manager-btn').click()
     await expect(page.getByTestId('new-folder-btn')).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 18')
 
     // 1) Create folder via UI.
     await page.getByTestId('new-folder-btn').click()
@@ -1114,7 +630,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     await page.reload()
     await expect(page.getByText(enFilename).first()).toBeVisible()
     await expect(page.getByText(zhFilename).first()).toBeVisible()
-    await assertCleanLocaleUI(page, 'en', { allowedCjk: [zhFilename] })
+    await audit(page, 'en', 'live step 19', { allowedCjk: [zhFilename] })
 
     // 3) Search files in master tree.
     const searchInput = page.getByTestId('master-tree-search')
@@ -1145,7 +661,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     const discardDialog = page.getByTestId('preview-discard-dialog')
     await expect(discardDialog).toBeVisible()
     await expect(discardDialog).toContainText('Discard unsaved changes?')
-    await assertCleanLocaleUI(page, 'en', { allowedCjk: [zhFilename] })
+    await audit(page, 'en', 'live step 20', { allowedCjk: [zhFilename] })
     await snap(page, '06-filespace-discard-en.png')
 
     // Click Keep editing -> Save -> reload & verify content persisted.
@@ -1200,7 +716,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     await switchDisplayLanguage(page, '简体中文')
     await page.getByRole('button', { name: '文件空间', exact: true }).click()
     await expect(page.getByTestId('file-space-master-tree')).toBeVisible()
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 21')
     await snap(page, '08-filespace-zh.png')
 
     // Switch back to English and delete the temporary renamed file via context menu.
@@ -1213,7 +729,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
       .getByRole('menuitem', { name: 'Delete' })
       .click()
     await expect(page.getByTestId('file-delete-dialog')).toBeVisible()
-    await assertCleanLocaleUI(page, 'en', { allowedCjk: [zhFilename, '项目文档'] })
+    await audit(page, 'en', 'live step 22', { allowedCjk: [zhFilename, '中文项目文档'] })
     await page.getByTestId('file-delete-confirm').click()
     await expect(page.getByTestId('file-delete-dialog')).toBeHidden()
 
@@ -1250,12 +766,12 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     // Open Settings.
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 23')
 
     // 1) Channels CRUD: create custom channel -> edit -> delete.
     await page.getByRole('button', { name: 'Channels', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Channels' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 24')
     await page
       .getByRole('button', { name: /Add channel/i })
       .first()
@@ -1282,12 +798,12 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
       .getByRole('button', { name: /Delete/i })
       .click()
     await expect(page.getByText('Live Custom Channel Edited')).toHaveCount(0)
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 25')
 
     // 2) Models CRUD: create model -> edit display name.
     await page.getByRole('button', { name: 'Models', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Models' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 26')
     await page.getByRole('button', { name: 'Add Model' }).click()
     await page.getByLabel('Model ID').fill('live-custom-model')
     await page.getByLabel('Model name').fill('Live Custom Model')
@@ -1299,7 +815,7 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     await page.getByLabel('Model name').fill('Live Custom Model Edited')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Live Custom Model Edited' })).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 27')
 
     // 3) Routing policy timeout presets (Features -> Channel Switching & Routing).
     await page.getByRole('button', { name: 'Features', exact: true }).click()
@@ -1315,7 +831,7 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     const targetTimeoutRadio = timeoutGroup.getByRole('radio').nth(1)
     await targetTimeoutRadio.click()
     await expect(targetTimeoutRadio).toHaveAttribute('aria-checked', 'true')
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 28')
     await snap(page, '09-settings-routing-en.png')
 
     // 4) Agents CRUD: create agent preset -> edit.
@@ -1332,7 +848,7 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     await page.getByText('Live QA Agent').first().click()
     await page.getByPlaceholder('Brief summary of purpose').fill('Verifies live i18n (edited)')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 29')
 
     // 5) Display preferences toggle.
     await page.getByRole('button', { name: 'Display', exact: true }).click()
@@ -1343,14 +859,14 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
       'aria-checked',
       beforeChecked === 'true' ? 'false' : 'true'
     )
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 30')
 
     // 6) Usage Stats in en -> switch live to zh-CN and inspect again!
     await page.getByRole('button', { name: 'Usage', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Usage' })).toBeVisible()
     await expect(page.getByRole('cell', { name: 'Total', exact: true })).toBeVisible()
     await expect(page.getByText(LIVE_MODEL_ID)).toBeVisible()
-    await assertCleanLocaleUI(page, 'en')
+    await audit(page, 'en', 'live step 31')
     await snap(page, '10-settings-usage-en.png')
 
     // Switch live to zh-CN and verify Usage Stats updates reactively.
@@ -1359,7 +875,7 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     await expect(page.getByRole('cell', { name: '合计', exact: true })).toBeVisible()
     await expect(page.getByRole('radio', { name: '用户', exact: true })).toBeVisible()
     await expect(page.getByRole('radio', { name: '模型', exact: true })).toBeVisible()
-    await assertCleanLocaleUI(page, 'zh-CN')
+    await audit(page, 'zh-CN', 'live step 32')
     await snap(page, '11-settings-usage-zh.png')
 
     expect(liveStack.unexpectedApiErrors()).toEqual([])

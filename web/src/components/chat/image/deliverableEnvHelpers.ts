@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { isAuthEnabled } from '@/shared/api/base'
-import { localizeApiErrorCode, localizeApiErrorMessage } from '@/shared/api/errorMessage'
+import { localizeApiErrorCode } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
@@ -266,5 +266,5 @@ export function formatEnvFileError(error: unknown, fallback: string): string {
   if (normalized.status === 413) return t('apiError.preview_too_large')
   if (normalized.status === 415) return t('apiError.unsupported_preview_type')
   if (normalized.status === 501) return t('apiError.file_browser_unavailable')
-  return localizeApiErrorMessage(error, fallback)
+  return normalized.message || fallback
 }

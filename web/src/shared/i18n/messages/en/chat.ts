@@ -87,7 +87,7 @@ const raw = {
   'chat.serverFailure.machineUnavailable':
     'Paired computer is offline or client is outdated; unable to send model request',
   'chat.serverFailure.subagentCapacity':
-    'too many sub-agents running in this conversation tree; wait for some to finish or do the task yourself',
+    'Too many sub-agents are running in this conversation. Wait for some to finish and try again.',
   'chat.serverFailure.machineDisconnected': 'Computer connection lost',
   'chat.serverFailure.thinkingSignatureInvalid':
     'Model provider rejected the signature of previous reasoning content',

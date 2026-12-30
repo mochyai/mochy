@@ -145,10 +145,13 @@ describe('MessageBubble run error', () => {
 
   it('no old retry or switch hint under the reply, with or without a line', () => {
     for (const message of [
-      assistant({ status: 'streaming', retryHint: '请求失败，正在重试（1/10）...' }),
       assistant({
         status: 'streaming',
-        retryHint: '连接中断，正在重试',
+        retryInfo: { reason: 'request_failed', attempt: 1, max_retries: 10 },
+      }),
+      assistant({
+        status: 'streaming',
+        retryInfo: { reason: 'machine_disconnected' },
         trouble: { ...live, state: 'retrying', retry: 1, maxRetries: 10 },
       }),
     ]) {
@@ -225,7 +228,7 @@ describe('MessageBubble run error', () => {
     const w = mountBubble(
       assistant({
         status: 'streaming',
-        retryHint: '等待首字响应较慢',
+        retryInfo: { reason: 'slow_ttft' },
         trouble: {
           state: 'retrying',
           channel: 'A',
@@ -264,12 +267,12 @@ describe('MessageBubble run error', () => {
     for (const message of [
       assistant({
         status: 'streaming',
-        retryHint: '请求失败，正在重试（1/10）...',
+        retryInfo: { reason: 'request_failed', attempt: 1, max_retries: 10 },
         trouble: { ...live, state: 'retrying', retry: 1, maxRetries: 10 },
       }),
       assistant({
         status: 'streaming',
-        retryHint: '连接中断，正在重试',
+        retryInfo: { reason: 'machine_disconnected' },
         trouble: {
           state: 'retrying',
           channel: 'My Mac',

@@ -1,23 +1,10 @@
 import { t } from '@/shared/i18n'
 import type { ProviderFallbackInfo, RunStop } from '@/features/chat/wire'
-import type { Message, RunTrouble } from '@/features/chat/types'
+import type { Message, RetryInfo, RunTrouble } from '@/features/chat/types'
 import { hasMessageBody } from '@/features/chat/messageIdentity'
 import { isInterrupted } from '@/features/chat/utils/runContinuation'
 
-export interface RetryInfo {
-  reason?: string
-  attempt?: number
-  max_retries?: number
-  switchable?: boolean
-  phase?: string
-  /** The call's channel and its provider id (request_failed, machine_disconnected, slow_ttft);
-   *  request_failed: the failed call's error and the wait before the retry;
-   *  slow_ttft: delay_ms carries the configured slow-TTFT threshold in milliseconds. */
-  channel?: string
-  provider_id?: string
-  error?: string
-  delay_ms?: number
-}
+export type { RetryInfo }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -86,11 +73,8 @@ export const isWaitingTrouble = (trouble: RunTrouble | undefined): boolean =>
       trouble.slowTtftSec !== undefined &&
       trouble.machine !== 'waiting'))
 
-export const keepsWaitingDots = (
-  message: Pick<Message, 'trouble' | 'retryHint' | 'retryInfo'>
-): boolean =>
-  (!message.trouble && !message.retryHint && !message.retryInfo) ||
-  isWaitingTrouble(message.trouble)
+export const keepsWaitingDots = (message: Pick<Message, 'trouble' | 'retryInfo'>): boolean =>
+  (!message.trouble && !message.retryInfo) || isWaitingTrouble(message.trouble)
 
 /**
  * The trouble line actually shown on a row: an assistant error without a run record

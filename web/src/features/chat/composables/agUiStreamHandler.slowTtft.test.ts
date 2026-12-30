@@ -71,7 +71,7 @@ describe('agUiStreamHandler slow-TTFT trouble handling', () => {
 
     const rows = troubled(messagesMap)
     expect(rows).toHaveLength(1)
-    expect(rows[0]!.retryHint).toBe('等待首字响应较慢')
+    expect(rows[0]!.retryInfo).toMatchObject({ reason: 'slow_ttft' })
     expect(rows[0]!.trouble).toEqual({
       state: 'retrying',
       channel: 'Channel A',
@@ -94,7 +94,7 @@ describe('agUiStreamHandler slow-TTFT trouble handling', () => {
     const list = getList(messagesMap)
     expect(list).toHaveLength(1)
     expect(list[0]!.tool_calls?.[0]?.id).toBe('c1')
-    expect(list[0]!.retryHint).toBe('等待首字响应较慢')
+    expect(list[0]!.retryInfo).toMatchObject({ reason: 'slow_ttft' })
     expect(list[0]!.trouble).toMatchObject({
       state: 'retrying',
       slowTtftSec: 20,
@@ -104,7 +104,7 @@ describe('agUiStreamHandler slow-TTFT trouble handling', () => {
     handler.handleEvent({ type: 'TEXT_MESSAGE_START', messageId: 'm2', role: 'assistant' })
     handler.handleEvent({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm2', delta: '继续' })
     expect(troubled(messagesMap)).toEqual([])
-    expect(getList(messagesMap).filter((m) => m.retryHint)).toEqual([])
+    expect(getList(messagesMap).filter((m) => m.retryInfo)).toEqual([])
   })
 
   it('keeps retryHint and trouble together on the tool row across retries, machine wait, and slow-TTFT', () => {
@@ -117,7 +117,7 @@ describe('agUiStreamHandler slow-TTFT trouble handling', () => {
 
     const list = getList(messagesMap)
     expect(list).toHaveLength(1)
-    expect(list[0]!.retryHint).toBe('等待首字响应较慢')
+    expect(list[0]!.retryInfo).toMatchObject({ reason: 'slow_ttft' })
     expect(list[0]!.trouble).toMatchObject({ state: 'retrying', slowTtftSec: 20 })
     expect(list[0]!.trouble).not.toHaveProperty('above')
 
@@ -170,7 +170,7 @@ describe('agUiStreamHandler slow-TTFT trouble handling', () => {
       for (const ev of events) handler.handleEvent(ev)
 
       expect(troubled(messagesMap)).toEqual([])
-      expect(getList(messagesMap).filter((m) => m.retryHint)).toEqual([])
+      expect(getList(messagesMap).filter((m) => m.retryInfo)).toEqual([])
     }
   )
 

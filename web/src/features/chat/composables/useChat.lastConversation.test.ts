@@ -315,11 +315,11 @@ describe('history reload over the cached history', () => {
   it('clears a field the reload no longer has', async () => {
     const { chat, shown } = await coldStart([ask(1), reply(2)], [ask(1), reply(2)])
     // A stale local hint on the shown reply (set after the cache was read).
-    shown[1]!.retryHint = '重试中'
+    shown[1]!.retryInfo = { reason: 'request_failed' }
     vi.mocked(fetchSessionMessages).mockResolvedValueOnce({ messages: [ask(1), reply(2)] })
     await chat.loadSessionMessages(ID, { force: true })
 
     expect(chat.messages.value[ID]![1]).toBe(shown[1])
-    expect(shown[1]!.retryHint).toBeUndefined()
+    expect(shown[1]!.retryInfo).toBeUndefined()
   })
 })
