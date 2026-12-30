@@ -34,6 +34,9 @@ func (h SearchHit) Host() string {
 // format, and NoReadyError when a searchable binding exists but is not ready.
 func ResolveSearchOrdered(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
 	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel) (Route, error) {
+	if m != nil && m.EffectiveCapabilities(b).IsPureImage() {
+		return Route{}, ErrNoSearchCandidate
+	}
 	return resolveWithGroups(b, m, chans, order, system, ready, owner, want, nil, DefaultRoutingPolicy(), true)
 }
 
@@ -42,5 +45,8 @@ func ResolveSearchOrdered(b ModelBundle, m *CatalogModel, chans map[ChannelID]*C
 func ResolveSearchWithGroups(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
 	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel,
 	groups map[BindingRef]*SourceRoute, userPolicy RoutingPolicy) (Route, error) {
+	if m != nil && m.EffectiveCapabilities(b).IsPureImage() {
+		return Route{}, ErrNoSearchCandidate
+	}
 	return resolveWithGroups(b, m, chans, order, system, ready, owner, want, groups, userPolicy, true)
 }

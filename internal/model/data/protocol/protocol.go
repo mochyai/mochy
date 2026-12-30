@@ -69,6 +69,9 @@ func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt 
 	if cfg.Search != nil && row.Found == nil {
 		return nil, fmt.Errorf("protocol: format %q has no built-in search", f)
 	}
+	if cfg.Search != nil && cfg.Caps.IsPureImage() {
+		return nil, errors.New("protocol: image-only model has no built-in search")
+	}
 	hc := &http.Client{
 		Transport:     codec.WithEndpoint(rt, cfg.Endpoint, cfg.Upstream),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("protocol: upstream redirect refused") },

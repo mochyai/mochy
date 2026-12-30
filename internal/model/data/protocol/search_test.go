@@ -141,6 +141,15 @@ func TestSearchClientOnlyForSearchFormats(t *testing.T) {
 			t.Errorf("%s: built=%t (%v), search=%t", f, got, err, want)
 		}
 	}
+	pureImg := app.ModelConfig{
+		Upstream: "m",
+		BaseURL:  "http://upstream.invalid",
+		Search:   &app.SearchRequest{},
+		Caps:     domain.Capabilities{Modalities: domain.Modalities{In: []domain.Modality{domain.ModalityText}, Out: []domain.Modality{domain.ModalityImage}}},
+	}
+	if _, err := (protocol.Models{}).New(context.Background(), domain.FormatOpenRouter, pureImg, nil); err == nil {
+		t.Fatal("pure image model was allowed to build a search client")
+	}
 }
 
 // searchReply runs one search of f against reply and returns what the
@@ -161,7 +170,7 @@ func searchReply(t *testing.T, f domain.Format, stream bool, reply wireReply) (*
 
 // sameFound: no hits equals no hits, nil or empty.
 func sameFound(a, b app.SearchFound) bool {
-	return a.Failure == b.Failure && a.FailureClass == b.FailureClass &&
+	return a.Queries == b.Queries && a.Failure == b.Failure && a.FailureClass == b.FailureClass &&
 		(len(a.Hits) == 0 && len(b.Hits) == 0 || reflect.DeepEqual(a.Hits, b.Hits))
 }
 
@@ -214,15 +223,15 @@ func TestClaudeSearchFound(t *testing.T) {
 		blocks []string
 		want   app.SearchFound
 	}{
-		{"results", []string{claudeServerToolUse, claudeResults, claudeServerToolUse, claudeRepeat}, app.SearchFound{Hits: einoHits}},
-		{"empty results", []string{claudeServerToolUse, claudeEmptyResults}, app.SearchFound{}},
+		{"results", []string{claudeServerToolUse, claudeResults, claudeServerToolUse, claudeRepeat}, app.SearchFound{Hits: einoHits, Queries: 2}},
+		{"empty results", []string{claudeServerToolUse, claudeEmptyResults}, app.SearchFound{Queries: 1}},
 		{"error", []string{claudeServerToolUse, claudeSearchError}, app.SearchFound{Failure: "max_uses_exceeded"}},
 		{"rate limited", []string{claudeServerToolUse, claudeRateLimited},
 			app.SearchFound{Failure: "too_many_requests", FailureClass: domain.FailRateLimited}},
 		{"unavailable", []string{claudeServerToolUse, claudeUnavailable},
 			app.SearchFound{Failure: "unavailable", FailureClass: domain.FailUnavailable}},
 		{"results and error", []string{claudeServerToolUse, claudeResults, claudeServerToolUse, claudeSearchError},
-			app.SearchFound{Hits: einoHits}},
+			app.SearchFound{Hits: einoHits, Queries: 1}},
 		{"no search", nil, app.SearchFound{Failure: "model did not run web search"}},
 	} {
 		for _, stream := range []bool{false, true} {
@@ -263,8 +272,20 @@ func TestGeminiSearchFound(t *testing.T) {
 		{Title: "cloudwego.io", URL: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/a", Site: "cloudwego.io"},
 		{Title: "github.com", URL: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/b", Site: "github.com"},
 		{Title: "Eino docs", URL: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/c"}}
-	if !sameFound(found, app.SearchFound{Hits: want}) {
+	if !sameFound(found, app.SearchFound{Hits: want, Queries: 1}) {
 		t.Fatalf("found %+v", found)
+	}
+	multiQuery := `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP",` +
+		`"groundingMetadata":{"webSearchQueries":["q1","q2"],"groundingChunks":[` +
+		`{"web":{"uri":"https://vertexaisearch.cloud.google.com/grounding-api-redirect/a","title":"cloudwego.io","domain":"cloudwego.io"}}]}}` + `]}`
+	if _, found = searchReply(t, domain.FormatGoogle, true, geminiJSON(multiQuery)); found.Queries != 2 || len(found.Hits) != 1 {
+		t.Fatalf("multi-query reply found %+v, want queries=2 hits=1", found)
+	}
+	chunksOnly := `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP",` +
+		`"groundingMetadata":{"groundingChunks":[` +
+		`{"web":{"uri":"https://vertexaisearch.cloud.google.com/grounding-api-redirect/a","title":"cloudwego.io","domain":"cloudwego.io"}}]}}` + `]}`
+	if _, found = searchReply(t, domain.FormatGoogle, false, geminiJSON(chunksOnly)); found.Queries != 1 {
+		t.Fatalf("chunks-only reply found %+v, want fallback queries=1", found)
 	}
 	if _, found = searchReply(t, domain.FormatGoogle, true, geminiJSON(geminiOK)); !sameFound(found, app.SearchFound{}) {
 		t.Fatalf("ungrounded reply found %+v", found)
@@ -290,11 +311,11 @@ func TestOpenRouterSearchFound(t *testing.T) {
 	want := []domain.SearchHit{{Title: "Eino", URL: "https://www.cloudwego.io/docs/eino/", Snippet: "Eino is a framework"},
 		{Title: "Eino releases", URL: "https://github.com/cloudwego/eino/releases"}}
 	for _, stream := range []bool{false, true} {
-		if _, found := searchReply(t, domain.FormatOpenRouter, stream, openRouterReply(openRouterCited)); !sameFound(found, app.SearchFound{Hits: want}) {
+		if _, found := searchReply(t, domain.FormatOpenRouter, stream, openRouterReply(openRouterCited)); !sameFound(found, app.SearchFound{Hits: want, Queries: 1}) {
 			t.Fatalf("stream=%t found %+v", stream, found)
 		}
 	}
-	if _, found := searchReply(t, domain.FormatOpenRouter, false, openRouterReply(`{"role":"assistant","content":"OK"}`)); !sameFound(found, app.SearchFound{}) {
+	if _, found := searchReply(t, domain.FormatOpenRouter, false, openRouterReply(`{"role":"assistant","content":"OK"}`)); !sameFound(found, app.SearchFound{Queries: 1}) {
 		t.Fatalf("uncited reply found %+v", found)
 	}
 }
@@ -321,7 +342,7 @@ func TestOpenRouterMalformedAnnotations(t *testing.T) {
 	t.Parallel()
 	for _, ann := range []string{`{"type":"url_citation"}`, `"cited"`, `[{"type":"url_citation","url_citation":"x"}]`} {
 		msg, found := searchReply(t, domain.FormatOpenRouter, false, openRouterReply(`{"role":"assistant","content":"OK","annotations":`+ann+`}`))
-		if msg.Content != "OK" || !sameFound(found, app.SearchFound{}) {
+		if msg.Content != "OK" || !sameFound(found, app.SearchFound{Queries: 1}) {
 			t.Errorf("annotations %s: content %q found %+v", ann, msg.Content, found)
 		}
 	}

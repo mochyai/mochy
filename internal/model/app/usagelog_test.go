@@ -58,7 +58,7 @@ func TestUsageBeginAttribution(t *testing.T) {
 	want := usagedomain.Attribution{Owner: owner, TreeID: "tree", BranchID: e.spec.Branch,
 		Lineage: usagedomain.Lineage{RunID: "child", RootRunID: "root", ParentRunID: "parent"},
 		Purpose: "chat", CatalogModelID: "m1", ChannelID: "a", UpstreamModel: "up-a", ThinkingLevel: kernel.ThinkingHigh}
-	if b.Attribution != want {
+	if !b.Attribution.Equal(want) {
 		t.Fatalf("attribution=%+v, want %+v", b.Attribution, want)
 	}
 	if sent := e.chats.configs[0].Thinking; sent != b.Attribution.ThinkingLevel {

@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"math/big"
 	"math/rand/v2"
 	"testing"
@@ -63,7 +64,7 @@ func TestTransitionCharge(t *testing.T) {
 // meant for, costs exactly what the arithmetic says; int64 does not wrap
 // anywhere inside the bound. The reference is big-integer.
 func TestPriceCostInsideTheBoundIsExact(t *testing.T) {
-	const top = 10_000 * MicroCredits // credits per million tokens, in micro
+	const top = MaxPriceRate // credits per million tokens, in micro
 	ref := func(p Price, u TokenUsage) int64 {
 		fresh := max(u.Input-u.CachedInput-u.CacheWrite, 0)
 		sum := new(big.Int)
@@ -96,6 +97,117 @@ func TestPriceCostInsideTheBoundIsExact(t *testing.T) {
 		if c := (Transition{From: State{Status: StatusInterrupted}, To: State{Status: StatusCompleted, Usage: u},
 			Attribution: Attribution{Price: p}}).Charge(); c != want {
 			t.Fatalf("%+v: charge %d, exact %d", u, c, want)
+		}
+	}
+}
+
+func TestPriceTiersAndSearch(t *testing.T) {
+	p := Price{
+		Input:      micro(1),
+		Cached:     micro(0.1),
+		CacheWrite: micro(1.25),
+		Output:     micro(5),
+		Search:     micro(0.01),
+		Tiers: []PriceTier{
+			{AboveTokens: 100_000, Input: micro(2), Cached: micro(0.2), CacheWrite: micro(2.5), Output: micro(10)},
+			{AboveTokens: 272_000, Input: micro(4), Cached: micro(0.4), CacheWrite: micro(5), Output: micro(15)},
+		},
+	}
+
+	for _, tc := range []struct {
+		name string
+		u    TokenUsage
+		want int64
+	}{
+		// Below threshold uses base rates.
+		{
+			"below first tier",
+			TokenUsage{Known: true, Input: 50_000, CachedInput: 10_000, CacheWrite: 10_000, Output: 1_000},
+			30_000*1 + 10_000/10 + 10_000*125/100 + 1_000*5,
+		},
+		// Exactly at threshold still uses base rates (strict > AboveTokens).
+		{
+			"exact first tier boundary",
+			TokenUsage{Known: true, Input: 100_000, Output: 1_000},
+			100_000*1 + 1_000*5,
+		},
+		// One token above 100K switches the entire request to tier 1.
+		{
+			"above first tier",
+			TokenUsage{Known: true, Input: 100_001, CachedInput: 20_000, Output: 1_000},
+			80_001*2 + 20_000*2/10 + 1_000*10,
+		},
+		// Exactly at 272K stays in tier 1.
+		{
+			"exact second tier boundary",
+			TokenUsage{Known: true, Input: 272_000, Output: 1_000},
+			272_000*2 + 1_000*10,
+		},
+		// Above 272K switches the entire request to tier 2.
+		{
+			"above second tier",
+			TokenUsage{Known: true, Input: 300_000, CachedInput: 50_000, Output: 2_000},
+			250_000*4 + 50_000*4/10 + 2_000*15,
+		},
+		// Search-only request charges per search query.
+		{
+			"search only",
+			TokenUsage{Known: true, Searches: 3},
+			3 * micro(0.01),
+		},
+		// Combined token + search cost.
+		{
+			"tiered tokens plus search",
+			TokenUsage{Known: true, Input: 100_001, Output: 1_000, Searches: 2},
+			100_001*2 + 1_000*10 + 2*micro(0.01),
+		},
+	} {
+		if got := p.Cost(tc.u); got != tc.want {
+			t.Errorf("%s: cost = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPriceValidateCloneEqual(t *testing.T) {
+	valid := Price{
+		Input: micro(1), Output: micro(5), Search: micro(0.01),
+		Tiers: []PriceTier{{AboveTokens: 100_000, Input: micro(2), Output: micro(10)}},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid price rejected: %v", err)
+	}
+	cloned := valid.Clone()
+	if !valid.Equal(cloned) {
+		t.Fatalf("clone not equal: %+v vs %+v", valid, cloned)
+	}
+	cloned.Tiers[0].Input = micro(9)
+	if valid.Equal(cloned) || valid.Tiers[0].Input != micro(2) {
+		t.Fatalf("clone aliased Tiers slice")
+	}
+
+	for _, tc := range []struct {
+		name string
+		p    Price
+	}{
+		{"negative input", Price{Input: -1}},
+		{"input above max rate", Price{Input: MaxPriceRate + 1}},
+		{"negative search", Price{Search: -1}},
+		{"search above max rate", Price{Search: MaxPriceRate + 1}},
+		{"zero threshold", Price{Tiers: []PriceTier{{AboveTokens: 0, Input: 1}}}},
+		{"non-ascending thresholds", Price{Tiers: []PriceTier{{AboveTokens: 200_000}, {AboveTokens: 200_000}}}},
+		{"descending thresholds", Price{Tiers: []PriceTier{{AboveTokens: 200_000}, {AboveTokens: 100_000}}}},
+		{"negative tier rate", Price{Tiers: []PriceTier{{AboveTokens: 100_000, Output: -1}}}},
+		{"tier rate above max rate", Price{Tiers: []PriceTier{{AboveTokens: 100_000, Output: MaxPriceRate + 1}}}},
+		{"too many tiers", func() Price {
+			tiers := make([]PriceTier, MaxPriceTiers+1)
+			for i := range tiers {
+				tiers[i] = PriceTier{AboveTokens: int64((i + 1) * 1000)}
+			}
+			return Price{Tiers: tiers}
+		}()},
+	} {
+		if err := tc.p.Validate(); !errors.Is(err, ErrInvalidAttribution) {
+			t.Errorf("%s: Validate = %v, want ErrInvalidAttribution", tc.name, err)
 		}
 	}
 }

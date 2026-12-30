@@ -65,7 +65,7 @@ func testBalanceChargesThroughRecords(t *testing.T, db store.DB) {
 		t.Fatalf("other owner %d", b)
 	}
 	rec, _ := get(t, db, "bal-1")
-	if a := rec.Attribution(); a.Price != tenPerToken {
+	if a := rec.Attribution(); !a.Price.Equal(tenPerToken) {
 		t.Fatalf("price %+v not frozen in the record", a.Price)
 	}
 }

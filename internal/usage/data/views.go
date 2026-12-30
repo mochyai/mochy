@@ -244,6 +244,7 @@ func (v views) Requests(ctx context.Context, o kernel.OwnerID, f app.Filter, c a
 				prev.Usage.CacheWrite += row.Usage.CacheWrite
 				prev.Usage.Output += row.Usage.Output
 				prev.Usage.Reasoning += row.Usage.Reasoning
+				prev.Usage.Searches += row.Usage.Searches
 				prev.CostMicro += row.CostMicro
 			} else {
 				out = append(out, row)

@@ -97,6 +97,14 @@ type deployFile struct {
 	Titles             titlesSection         `yaml:"titles"`
 }
 
+type priceTierFile struct {
+	AboveTokens     int64   `yaml:"above_tokens"`
+	InputPrice      float64 `yaml:"input_price"`
+	CachedPrice     float64 `yaml:"cached_price"`
+	CacheWritePrice float64 `yaml:"cache_write_price"`
+	OutputPrice     float64 `yaml:"output_price"`
+}
+
 type channelFile struct {
 	Formats      []modeldomain.Format      `yaml:"formats"`
 	Endpoints    modeldomain.Endpoints     `yaml:"endpoints"`
@@ -128,6 +136,8 @@ type channelFile struct {
 		CachedPrice     float64              `yaml:"cached_price"`
 		CacheWritePrice float64              `yaml:"cache_write_price"`
 		OutputPrice     float64              `yaml:"output_price"`
+		SearchPrice     float64              `yaml:"search_price"`
+		Tiers           []priceTierFile      `yaml:"tiers"`
 	} `yaml:"models"`
 	// Credits gives each user a balance on the channel; none
 	// without it.
@@ -291,8 +301,18 @@ func deployChannels(cs []channelFile, getenv func(string) string) ([]wire.Deploy
 		ch := wire.DeployChannel{Formats: c.Formats, Endpoints: c.Endpoints, Params: c.Params, Disabled: c.Disabled, InlineImages: c.InlineImages, ID: c.ID, Name: c.Name, Label: c.Label, Currency: c.Currency, Format: c.Format, BaseURL: c.BaseURL,
 			Key: kernel.NewSecret(c.APIKey), UserIDField: c.UserIDField}
 		for _, m := range c.Models {
-			ch.Models = append(ch.Models, wire.DeployBinding{SourceOrder: m.SourceOrder, Formats: m.Formats, ID: m.ID, APIModelID: m.APIModelID, Input: m.InputPrice,
-				Cached: m.CachedPrice, CacheWrite: m.CacheWritePrice, Output: m.OutputPrice})
+			ch.Models = append(ch.Models, wire.DeployBinding{
+				SourceOrder: m.SourceOrder,
+				Formats:     m.Formats,
+				ID:          m.ID,
+				APIModelID:  m.APIModelID,
+				Input:       m.InputPrice,
+				Cached:      m.CachedPrice,
+				CacheWrite:  m.CacheWritePrice,
+				Output:      m.OutputPrice,
+				Search:      m.SearchPrice,
+				Tiers:       deployPriceTiers(m.Tiers),
+			})
 		}
 		if c.Credits != nil {
 			ch.Grant = &c.Credits.Grant
@@ -312,4 +332,21 @@ func deployChannels(cs []channelFile, getenv func(string) string) ([]wire.Deploy
 		out = append(out, ch)
 	}
 	return out, nil
+}
+
+func deployPriceTiers(tiers []priceTierFile) []wire.DeployPriceTier {
+	if len(tiers) == 0 {
+		return nil
+	}
+	out := make([]wire.DeployPriceTier, len(tiers))
+	for i, t := range tiers {
+		out[i] = wire.DeployPriceTier{
+			AboveTokens: t.AboveTokens,
+			Input:       t.InputPrice,
+			Cached:      t.CachedPrice,
+			CacheWrite:  t.CacheWritePrice,
+			Output:      t.OutputPrice,
+		}
+	}
+	return out
 }

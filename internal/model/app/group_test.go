@@ -87,7 +87,7 @@ func TestGroupIsOnePublicAttempt(t *testing.T) {
 				if a.ChannelID == "own" {
 					continue
 				}
-				if a.ChannelID != "managed:public" || a.UpstreamModel != "m1" || a.Price != officialPrice.Usage() || a.LogicalID == "" || a.SourceAttempt != i%6+1 {
+				if a.ChannelID != "managed:public" || a.UpstreamModel != "m1" || !a.Price.Equal(officialPrice.Usage()) || a.LogicalID == "" || a.SourceAttempt != i%6+1 {
 					t.Fatalf("attempt %d: %+v", i, a)
 				}
 			}

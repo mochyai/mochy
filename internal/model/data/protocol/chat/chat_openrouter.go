@@ -139,10 +139,11 @@ func parseDataURL(u string) (mime, data string, ok bool) {
 }
 
 // openRouterFound is what a reply's web search found: the pages its
-// url_citation annotations cite, the cited text as the snippet. Annotations
+// url_citation annotations cite, the cited text as the snippet. OpenRouter's
+// web plugin executes one search per call whenever it is enabled. Annotations
 // of another shape are ignored, and the reply stays.
 func openRouterFound(m *llm.Message) app.SearchFound {
-	var found app.SearchFound
+	found := app.SearchFound{Queries: 1}
 	raw, ok := m.Extra[chatSearchKey].(string)
 	if !ok || raw == "" || raw == "null" {
 		return found

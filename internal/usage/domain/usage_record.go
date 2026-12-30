@@ -41,6 +41,7 @@ func Begin(id RequestID, a Attribution, at time.Time) (*UsageRecord, Change, err
 	if err := a.Validate(); err != nil {
 		return nil, Change{}, err
 	}
+	a.Price = a.Price.Clone()
 	r := &UsageRecord{id: id, attr: a, startedAt: at.UTC(), status: StatusOpen}
 	return r, r.change(UsageBegun, State{}), nil
 }
@@ -66,13 +67,17 @@ func Restore(s Snapshot) (*UsageRecord, error) {
 	default:
 		return nil, fmt.Errorf("%w: status %q", ErrInvalidUsage, s.Status)
 	}
-	return &UsageRecord{id: s.ID, attr: s.Attribution, startedAt: s.StartedAt.UTC(),
+	attr := s.Attribution
+	attr.Price = attr.Price.Clone()
+	return &UsageRecord{id: s.ID, attr: attr, startedAt: s.StartedAt.UTC(),
 		status: s.Status, usage: s.Usage, late: s.Late, endedAt: s.EndedAt.UTC()}, nil
 }
 
 // Snapshot returns the persisted form.
 func (r *UsageRecord) Snapshot() Snapshot {
-	s := Snapshot{ID: r.id, Attribution: r.attr, StartedAt: r.startedAt,
+	attr := r.attr
+	attr.Price = attr.Price.Clone()
+	s := Snapshot{ID: r.id, Attribution: attr, StartedAt: r.startedAt,
 		Status: r.status, Usage: r.usage, Late: r.late, EndedAt: r.endedAt}
 	if s.Usage.Known {
 		s.CostMicro = s.Attribution.Price.Cost(s.Usage)
@@ -80,14 +85,18 @@ func (r *UsageRecord) Snapshot() Snapshot {
 	return s
 }
 
-func (r *UsageRecord) ID() RequestID            { return r.id }
-func (r *UsageRecord) Attribution() Attribution { return r.attr }
-func (r *UsageRecord) Status() Status           { return r.status }
+func (r *UsageRecord) ID() RequestID { return r.id }
+func (r *UsageRecord) Attribution() Attribution {
+	attr := r.attr
+	attr.Price = attr.Price.Clone()
+	return attr
+}
+func (r *UsageRecord) Status() Status { return r.status }
 
 // MatchBegin handles a repeated Begin: the same Attribution is a no-op, any
 // other is ErrBeginConflict.
 func (r *UsageRecord) MatchBegin(a Attribution) error {
-	if a != r.attr {
+	if !a.Equal(r.attr) {
 		return fmt.Errorf("%w: request %s", ErrBeginConflict, r.id)
 	}
 	return nil
@@ -131,7 +140,7 @@ func (r *UsageRecord) state() State { return State{Status: r.status, Usage: r.us
 
 func (r *UsageRecord) change(ev EventKind, from State) Change {
 	return Change{Event: ev, Transition: Transition{
-		From: from, To: r.state(), Attribution: r.attr, StartedAt: r.startedAt,
+		From: from, To: r.state(), Attribution: r.Attribution(), StartedAt: r.startedAt,
 	}}
 }
 

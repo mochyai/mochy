@@ -521,6 +521,64 @@ describe('providerApi', () => {
         },
       ])
     })
+
+    it('maps tiered and search pricing fields', async () => {
+      mockGet.mockResolvedValue({
+        data: {
+          channels: [
+            {
+              id: 'managed:global',
+              name: 'Global',
+              label: '官方',
+              currency: 'USD',
+              models: ['model-rich'],
+              model_details: [
+                {
+                  id: 'model-rich',
+                  price: {
+                    input: 1.1,
+                    cached: 0.055,
+                    cache_write: 1.375,
+                    output: 5.5,
+                    search: 0.0055,
+                    tiers: [
+                      {
+                        above_tokens: 272000,
+                        input: 2.2,
+                        cached: 0.11,
+                        cache_write: 2.75,
+                        output: 8.25,
+                      },
+                    ],
+                  },
+                  health: { status: 'healthy', total: 4, succeeded: 4, failed: 0 },
+                },
+              ],
+              balance: 10,
+              position: 0,
+            },
+          ],
+        },
+      })
+
+      const [ch] = await fetchOfficialChannels()
+      expect(ch!.modelDetails![0]!.price).toEqual({
+        input: 1.1,
+        cached: 0.055,
+        cacheWrite: 1.375,
+        output: 5.5,
+        search: 0.0055,
+        tiers: [
+          {
+            aboveTokens: 272000,
+            input: 2.2,
+            cached: 0.11,
+            cacheWrite: 2.75,
+            output: 8.25,
+          },
+        ],
+      })
+    })
   })
 
   describe('resetProviders', () => {

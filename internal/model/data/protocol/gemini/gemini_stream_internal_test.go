@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/mochyai/mochy/internal/llm"
-	"google.golang.org/genai"
 
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/data/protocol/codec"
@@ -192,8 +191,8 @@ func TestGeminiStreamWholeness(t *testing.T) {
 		t.Fatalf("reply %+v", out)
 	}
 	last := frames[len(frames)-1]
-	pages, _ := last.Extra[geminiSearchKey].([]genai.GroundingChunkWeb)
-	if len(pages) != 1 || last.ResponseMeta.FinishReason != "STOP" || last.Content != "" {
+	payload, _ := last.Extra[geminiSearchKey].(geminiSearchPayload)
+	if len(payload.pages) != 1 || last.ResponseMeta.FinishReason != "STOP" || last.Content != "" {
 		t.Fatalf("last frame %+v", last)
 	}
 	for _, f := range frames[:len(frames)-1] {

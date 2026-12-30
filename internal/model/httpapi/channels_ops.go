@@ -5,15 +5,54 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
+type officialPriceTierJSON struct {
+	AboveTokens int64   `json:"above_tokens"`
+	Input       float64 `json:"input"`
+	Cached      float64 `json:"cached"`
+	CacheWrite  float64 `json:"cache_write,omitempty"`
+	Output      float64 `json:"output"`
+}
+
 type officialModelPriceJSON struct {
-	Input      float64 `json:"input"`
-	Cached     float64 `json:"cached"`
-	CacheWrite float64 `json:"cache_write,omitempty"`
-	Output     float64 `json:"output"`
+	Input      float64                 `json:"input"`
+	Cached     float64                 `json:"cached"`
+	CacheWrite float64                 `json:"cache_write,omitempty"`
+	Output     float64                 `json:"output"`
+	Search     float64                 `json:"search,omitempty"`
+	Tiers      []officialPriceTierJSON `json:"tiers,omitempty"`
+}
+
+func officialTiersOut(tiers []app.PriceTier) []officialPriceTierJSON {
+	if len(tiers) == 0 {
+		return nil
+	}
+	out := make([]officialPriceTierJSON, len(tiers))
+	for i, t := range tiers {
+		out[i] = officialPriceTierJSON{
+			AboveTokens: t.AboveTokens,
+			Input:       t.Input,
+			Cached:      t.Cached,
+			CacheWrite:  t.CacheWrite,
+			Output:      t.Output,
+		}
+	}
+	return out
+}
+
+func officialPriceOut(p app.OfficialModelPrice) officialModelPriceJSON {
+	return officialModelPriceJSON{
+		Input:      p.Input,
+		Cached:     p.Cached,
+		CacheWrite: p.CacheWrite,
+		Output:     p.Output,
+		Search:     p.Search,
+		Tiers:      officialTiersOut(p.Tiers),
+	}
 }
 
 type officialModelHealthBucketJSON struct {
@@ -75,13 +114,8 @@ func (h channelRoutes) official(r *http.Request, c caller) (int, any, error) {
 				}
 			}
 			details[j] = officialModelJSON{
-				ID: m.ID,
-				Price: officialModelPriceJSON{
-					Input:      m.Price.Input,
-					Cached:     m.Price.Cached,
-					CacheWrite: m.Price.CacheWrite,
-					Output:     m.Price.Output,
-				},
+				ID:    m.ID,
+				Price: officialPriceOut(m.Price),
 				Health: officialModelHealthJSON{
 					Status:       m.Health.Status,
 					Total:        m.Health.Total,

@@ -93,16 +93,6 @@ type SystemListing struct {
 	Price           Price
 }
 
-// Price is in credits per million tokens of each kind (old ModelPrice).
-type Price struct {
-	Input, Cached, CacheWrite, Output float64
-}
-
-func (p Price) Usage() usagedomain.Price {
-	return usagedomain.Price{Input: usagedomain.ToMicro(p.Input), Cached: usagedomain.ToMicro(p.Cached),
-		CacheWrite: usagedomain.ToMicro(p.CacheWrite), Output: usagedomain.ToMicro(p.Output)}
-}
-
 // systemEntry is a SystemChannel with its prices and grant in usage's
 // units, converted once.
 type systemEntry struct {
@@ -112,7 +102,7 @@ type systemEntry struct {
 	balanceKey string
 	channel    *domain.Channel
 	metered    *usageapp.Metered
-	prices     map[[2]string]usagedomain.Price // by catalog client key and upstream
+	prices     map[[2]string]compiledPrice // by catalog client key and upstream
 }
 
 // SystemChannels are the deployment's channels and the key owners are
@@ -292,7 +282,7 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 				return nil, fmt.Errorf("deployment channel %q: %w", sc.ID, err)
 			}
 		}
-		e := systemEntry{id: id, prices: map[[2]string]usagedomain.Price{}}
+		e := systemEntry{id: id, prices: map[[2]string]compiledPrice{}}
 		if sc.Sources != nil {
 			if len(sc.Sources) == 0 {
 				return nil, fmt.Errorf("deployment channel %q needs a source", sc.ID)
@@ -358,7 +348,11 @@ func newSystemChannels(cs []SystemChannel, hashKey []byte, prefix string) (*Syst
 				key[1] = l.Model
 			}
 			if _, ok := e.prices[key]; !ok {
-				e.prices[key] = l.Price.Usage()
+				cp, err := compilePrice(l.Price)
+				if err != nil {
+					return nil, fmt.Errorf("deployment channel %q model %q: %w", sc.ID, l.Model, err)
+				}
+				e.prices[key] = cp
 			}
 		}
 		e.SystemChannel = sc
@@ -408,15 +402,18 @@ func (s *SystemChannels) servesAllowed(model string, acc ChannelAccess) bool {
 	})
 }
 
-// terms are what the deployment serves model as upstream on channel ch
-// at: the price frozen into the request's usage and, for a channel with a
-// grant, the balance it is admitted against. An owner's channel is free.
-func (s *SystemChannels) Terms(ch domain.ChannelID, model, upstream string) (usagedomain.Price, *usageapp.Metered) {
+// Terms returns the micro-credit price and metering policy for channel ch.
+// An owner's channel is free.
+func (s *SystemChannels) Terms(ch domain.ChannelID, model, upstream string, _ time.Time) (usagedomain.Price, *usageapp.Metered) {
 	e := s.entry(ch)
 	if e == nil {
 		return usagedomain.Price{}, nil
 	}
-	return e.prices[[2]string{model, upstream}], e.metered
+	cp, ok := e.prices[[2]string{model, upstream}]
+	if !ok {
+		return usagedomain.Price{}, e.metered
+	}
+	return cp.usage.Clone(), e.metered
 }
 
 // Transport wraps rt to send owner's hash on channel ch when the channel
@@ -613,14 +610,6 @@ func (s *SystemChannels) Resolve(_ context.Context, _ domain.Binding, ref domain
 	return s.entries[i].Key, nil
 }
 
-// OfficialModelPrice is a deployment model's credit price per million tokens.
-type OfficialModelPrice struct {
-	Input      float64
-	Cached     float64
-	CacheWrite float64
-	Output     float64
-}
-
 // OfficialModel is a deployment channel's catalog model with its configured
 // price and rolling health snapshot.
 type OfficialModel struct {
@@ -668,14 +657,13 @@ func (s *SystemChannels) officials(order []string, now time.Time, acc ChannelAcc
 				continue
 			}
 			seen[l.Model] = true
+			key := [2]string{l.Model, l.Upstream}
+			if e.group != nil {
+				key[1] = l.Model
+			}
 			o.ModelDetails = append(o.ModelDetails, OfficialModel{
-				ID: l.Model,
-				Price: OfficialModelPrice{
-					Input:      l.Price.Input,
-					Cached:     l.Price.Cached,
-					CacheWrite: l.Price.CacheWrite,
-					Output:     l.Price.Output,
-				},
+				ID:     l.Model,
+				Price:  e.prices[key].base.OfficialView(),
 				Health: s.health.Snapshot(o.Key, l.Model, now),
 			})
 		}

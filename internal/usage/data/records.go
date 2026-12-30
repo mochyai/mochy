@@ -14,8 +14,8 @@ import (
 // recordCols is the column order of recordArgs and scanRecord.
 const recordCols = `request_id, owner, tree_id, branch_id, run_id, root_run_id, parent_run_id,
 	lease_key, lease_gen, purpose, catalog_model_id, channel_id, upstream_model, thinking_level,
-	price_input, price_cached, price_cache_write, price_output,
-	started_at, status, known, input, cached_input, cache_write, output, reasoning, late, ended_at, logical_id, source_id, source_model, source_attempt, balance_id`
+	price_input, price_cached, price_cache_write, price_output, price_search, price_tiers,
+	started_at, status, known, input, cached_input, cache_write, output, reasoning, searches, late, ended_at, logical_id, source_id, source_model, source_attempt, balance_id`
 
 type records struct{ q query.Q }
 
@@ -38,7 +38,7 @@ func (r records) Insert(_ context.Context, rec *domain.UsageRecord) error {
 		return err
 	}
 	res, err := r.q.Exec(`INSERT INTO usage_records (`+recordCols+`, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 		ON CONFLICT (request_id) DO NOTHING`, args...)
 	if err != nil {
 		return fmt.Errorf("usage: insert record %s: %w", rec.ID(), err)
@@ -57,9 +57,9 @@ func (r records) Save(_ context.Context, rec *domain.UsageRecord, expectedVersio
 	s := rec.Snapshot()
 	u := s.Usage
 	res, err := r.q.Exec(`UPDATE usage_records SET status = ?, known = ?, input = ?, cached_input = ?,
-		cache_write = ?, output = ?, reasoning = ?, late = ?, ended_at = ?, version = version + 1
+		cache_write = ?, output = ?, reasoning = ?, searches = ?, late = ?, ended_at = ?, version = version + 1
 		WHERE request_id = ? AND version = ?`,
-		string(s.Status), u.Known, u.Input, u.CachedInput, u.CacheWrite, u.Output, u.Reasoning,
+		string(s.Status), u.Known, u.Input, u.CachedInput, u.CacheWrite, u.Output, u.Reasoning, u.Searches,
 		s.Late, nullTime(s.EndedAt), string(s.ID), expectedVersion)
 	if err != nil {
 		return fmt.Errorf("usage: save record %s: %w", s.ID, err)

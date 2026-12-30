@@ -158,11 +158,21 @@ export interface Provider {
   routingPolicy?: RoutingPolicyOverride
 }
 
+export interface OfficialModelPriceTier {
+  aboveTokens: number
+  input: number
+  cached: number
+  cacheWrite?: number
+  output: number
+}
+
 export interface OfficialChannelModelPrice {
   input: number
   cached: number
   cacheWrite?: number
   output: number
+  search?: number
+  tiers?: OfficialModelPriceTier[]
 }
 
 export type OfficialHealthStatus = 'idle' | 'healthy' | 'degraded' | 'unavailable'

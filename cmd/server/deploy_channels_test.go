@@ -121,3 +121,75 @@ func TestDeployChannelsCreditPoolYAML(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployChannelsTieredAndSearchPricingYAML(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pricing.yaml")
+	const validYAML = `eino:
+  channels:
+    - id: global
+      name: Global
+      currency: USD
+      format: openai
+      base_url: https://global.test/v1
+      credits:
+        grant: 5
+      models:
+        - id: model-tiered
+          input_price: 2.2
+          cached_price: 0.11
+          cache_write_price: 2.75
+          output_price: 11.0
+          search_price: 0.011
+          tiers:
+            - above_tokens: 272000
+              input_price: 4.4
+              cached_price: 0.22
+              cache_write_price: 5.5
+              output_price: 16.5
+`
+	if err := os.WriteFile(path, []byte(validYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := deployOfFile(path)
+	if err != nil {
+		t.Fatalf("deployOfFile valid pricing = %v", err)
+	}
+	m0 := cfg.Channels[0].Models[0]
+	if m0.Search != 0.011 || len(m0.Tiers) != 1 || m0.Tiers[0].AboveTokens != 272000 || m0.Tiers[0].Output != 16.5 {
+		t.Fatalf("m0 = %+v", m0)
+	}
+
+	for name, badYAML := range map[string]string{
+		"non-ascending tiers": `eino:
+  channels:
+    - id: ch-a
+      format: openai
+      base_url: https://a.test/v1
+      models:
+        - id: m1
+          input_price: 1
+          tiers:
+            - {above_tokens: 200000, input_price: 2}
+            - {above_tokens: 100000, input_price: 3}
+`,
+		"negative search price": `eino:
+  channels:
+    - id: ch-a
+      format: openai
+      base_url: https://a.test/v1
+      models:
+        - {id: m1, input_price: 1, search_price: -0.01}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			badPath := filepath.Join(t.TempDir(), "bad.yaml")
+			if err := os.WriteFile(badPath, []byte(badYAML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := deployOfFile(badPath); err == nil || !strings.Contains(err.Error(), "eino.channels") {
+				t.Fatalf("deployOfFile %s = %v, want eino.channels error", name, err)
+			}
+		})
+	}
+}

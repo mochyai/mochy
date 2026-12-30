@@ -133,6 +133,31 @@ func TestGeminiReplyUsageAndToolCallIDs(t *testing.T) {
 	}
 }
 
+func TestGeminiUsageCacheWriteParsing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		usage string
+		want  int
+	}{
+		{"cacheWriteTokenCount", `{"promptTokenCount":100,"cachedContentTokenCount":20,"cacheWriteTokenCount":30,"candidatesTokenCount":5}`, 30},
+		{"cacheCreationTokenCount fallback", `{"promptTokenCount":100,"cacheCreationTokenCount":45,"candidatesTokenCount":5}`, 45},
+		{"cacheWriteTokenCount takes precedence", `{"promptTokenCount":100,"cacheWriteTokenCount":30,"cacheCreationTokenCount":45,"candidatesTokenCount":5}`, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":` + tc.usage + `}`
+			n := newNative(t, geminiJSON(body))
+			resp, err := call(t, n.attempt(domain.FormatGoogle, geminiCfg("gemini-4-carbon", "", false)), false, hi())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := resp.ResponseMeta.Usage.PromptTokenDetails.CacheWriteTokens; got != tc.want {
+				t.Fatalf("CacheWriteTokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 // storedAgain is m through history and back, as the next round reads it.
 func storedAgain(t *testing.T, m *llm.Message) *llm.Message {
 	t.Helper()

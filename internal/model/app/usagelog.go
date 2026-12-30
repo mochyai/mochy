@@ -33,7 +33,7 @@ func (a *attempt) usageBegin(lease kernel.LeaseRef) usageapp.BeginInput {
 	if pub.Channel == "" {
 		pub = a.cand
 	}
-	price, metered := a.c.r.opts.System.Terms(pub.Channel, pub.ModelKey, pub.Upstream)
+	price, metered := a.c.r.opts.System.Terms(pub.Channel, pub.ModelKey, pub.Upstream, a.c.r.opts.Clock.Now())
 	in := usageapp.BeginInput{RequestID: a.id, Lease: lease, Metered: metered, Attribution: usagedomain.Attribution{
 		Owner: s.Owner, TreeID: s.Tree, BranchID: s.Branch,
 		Lineage: usagedomain.Lineage{RunID: s.Run, RootRunID: s.Root, ParentRunID: s.Parent},
