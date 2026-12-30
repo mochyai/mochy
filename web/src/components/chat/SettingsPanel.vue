@@ -291,7 +291,7 @@ import { useUserProfile } from '@/features/auth/composables/useUserProfile'
 import { uploadAvatar } from '@/shared/api/auth'
 import type { ThemeMode } from '@/shared/types'
 import { ACCENT_PRESETS, derivePalette } from '@/shared/theme/palette'
-import { resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
+import { resolveExtensionLabel, resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
 import type {
   BuiltInSettingsSection,
   SettingsSection,
@@ -341,7 +341,7 @@ const SECTION_TITLE_KEYS: Record<BuiltInSettingsSection, PlainMessageKey> = {
   usage: 'settings.section.usage',
 }
 const sectionTitle = computed(() => {
-  if (extSection.value?.label) return extSection.value.label
+  if (extSection.value?.label) return resolveExtensionLabel(extSection.value.label)
   const key = SECTION_TITLE_KEYS[props.section as BuiltInSettingsSection]
   return key ? t(key) : ''
 })

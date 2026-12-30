@@ -1,9 +1,11 @@
+import { computed, ref } from 'vue'
 import { describe, expect, it } from 'vitest'
 import {
   DEPLOYMENT_PAGE_ROUTE_NAME,
   deploymentPageLocation,
   deploymentRoutesFor,
   normalizeStandalonePath,
+  resolveExtensionLabel,
   resolveStandalonePage,
 } from './ui'
 
@@ -106,5 +108,17 @@ describe('extensions/ui standalone page seam', () => {
       '/chat/console/:sub*',
       '/chat/settings/console/:sub*',
     ])
+  })
+
+  it('resolves static strings and reactive getter labels', () => {
+    expect(resolveExtensionLabel('Console')).toBe('Console')
+
+    const active = ref<'zh-CN' | 'en'>('zh-CN')
+    const dynamicLabel = () => (active.value === 'zh-CN' ? '控制台' : 'Console')
+    const resolved = computed(() => resolveExtensionLabel(dynamicLabel))
+    expect(resolved.value).toBe('控制台')
+
+    active.value = 'en'
+    expect(resolved.value).toBe('Console')
   })
 })

@@ -41,7 +41,7 @@
           class="settings-navigation-row nav-row w-full rounded-md flex items-center gap-3 p-3 transition-colors duration-150 text-left"
           :class="{ 'nav-selected': activeSection === 'account', 'justify-center px-2': collapsed }"
           :aria-current="activeSection === 'account' ? 'page' : undefined"
-          :title="collapsed ? userDisplayName || '账户' : undefined"
+          :title="collapsed ? userDisplayName || t('settings.section.account') : undefined"
           @click="emit('select', 'account')"
         >
           <div class="shrink-0">
@@ -190,7 +190,12 @@ import {
   RotateCw,
   Globe,
 } from '@/shared/icons'
-import { deploymentPageLocation, resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
+import {
+  deploymentPageLocation,
+  resolveExtensionLabel,
+  resolveStandalonePage,
+  useDeploymentUI,
+} from '@/extensions/ui'
 import { fetchBackendVersion } from '@/shared/api/systemApi'
 import { officialChannelExhausted, useOfficialChannelStore } from '@/features/provider'
 import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
@@ -282,7 +287,7 @@ const sectionItems = computed<SectionItem[]>(() => {
   if (ext) {
     items.push({
       section: ext.section,
-      label: ext.label,
+      label: resolveExtensionLabel(ext.label),
       icon: ext.icon,
       note: ext.note?.() || undefined,
     })
@@ -296,7 +301,7 @@ const standaloneEntry = computed(() => {
   const { page } = resolved
   return {
     to: deploymentPageLocation(),
-    label: page.label,
+    label: resolveExtensionLabel(page.label),
     icon: page.icon,
     note: page.note?.() || '',
     meta: page.meta?.() || '',

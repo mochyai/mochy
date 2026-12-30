@@ -2,9 +2,23 @@ import { computed, readonly, ref } from 'vue'
 import { getAppStorageKey, readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
 import { en } from './messages/en'
 import { zhCN, type MessageKey, type ZhMessages } from './messages/zh-CN'
-import type { AppLocale, ExtractParams, LocalePreference, TranslationParams } from './types'
+import type {
+  AppLocale,
+  ExactLocaleShape,
+  ExtractParams,
+  LocalePreference,
+  TranslationParams,
+} from './types'
 
-export type { AppLocale, LocalePreference, MessageKey, TranslationParams, ZhMessages }
+export type {
+  AppLocale,
+  ExactLocaleShape,
+  ExtractParams,
+  LocalePreference,
+  MessageKey,
+  TranslationParams,
+  ZhMessages,
+}
 
 export type PlainMessageKey = {
   [K in MessageKey]: [ExtractParams<ZhMessages[K]>] extends [never] ? K : never
