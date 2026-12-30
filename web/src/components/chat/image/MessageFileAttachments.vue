@@ -33,7 +33,7 @@ const isDeleted = (item: ImageAttachment, index: number) =>
 const isEnvInactive = (item: ImageAttachment): boolean =>
   Boolean(item.envPath && item.envStatus !== 'online')
 const deletedLabelOf = (item: ImageAttachment): string =>
-  item.missing ? '[文件不存在]' : t('session.image.deletedBadge')
+  item.missing ? t('deliverable.missingBadge') : t('session.image.deletedBadge')
 const iconOf = (item: ImageAttachment) => filePreviewIcon(item.name || '', item.mimeType)
 const titleOf = (item: ImageAttachment) =>
   item.displayName || item.name || t('session.image.fileFallback')
@@ -47,13 +47,13 @@ const metaLabelOf = (item: ImageAttachment, index: number): string => {
       const parts = [kind, envStatusLabel(item.envStatus), item.envName || ''].filter(Boolean)
       return parts.join(' · ')
     }
-    const parts = [kind, size, item.envName || '工作区'].filter(Boolean)
+    const parts = [kind, size, item.envName || t('env.workspaceDefaultName')].filter(Boolean)
     return parts.join(' · ')
   }
   const isSpace = Boolean(
     item.spaceEntryId || actions.effectiveFileId(item, key) || actions.effectiveSpacePath(item, key)
   )
-  const parts = [kind, size, isSpace ? '文件空间' : ''].filter(Boolean)
+  const parts = [kind, size, isSpace ? t('files.title') : ''].filter(Boolean)
   return parts.length ? parts.join(' · ') : item.mimeType || ''
 }
 

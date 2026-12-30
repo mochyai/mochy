@@ -525,7 +525,7 @@ export interface ProbeLine {
 }
 
 const detectedSummary = (formats: readonly string[]) =>
-  `已识别 ${formats.map(formatLabel).join(' / ')}`
+  t('settings.channels.probeDetected', { formats: formats.map(formatLabel).join(' / ') })
 
 /**
  * The line under a new channel's key: what checking it found. Works for both known
@@ -545,7 +545,9 @@ export const probeLine = (s: {
 }): ProbeLine | null => {
   const { preset, result } = s
   if (!s.hasKey && !s.allowKeyless) return null
-  const displayName = preset ? presetDisplayName(preset) : s.host || '渠道'
+  const displayName = preset
+    ? presetDisplayName(preset)
+    : s.host || t('settings.channels.channelFallback')
   if (s.executionMode === 'machine' && s.machineOffline)
     return { tone: 'warn', text: t('settings.channels.probeMachineOffline') }
   if (s.loading)
@@ -556,7 +558,9 @@ export const probeLine = (s: {
   if (s.failed || !result)
     return {
       tone: 'warn',
-      text: s.hasKey ? t('settings.channels.probeFailed') : '未能连接此渠道。',
+      text: s.hasKey
+        ? t('settings.channels.probeFailed')
+        : t('settings.channels.probeConnectFailed'),
       action: 'retry',
     }
   const toMachine: ProbeAction | undefined =
@@ -568,7 +572,7 @@ export const probeLine = (s: {
         tone: 'warn',
         text: preset
           ? tNamed('settings.channels.probeRejected', displayName)
-          : named('{name}拒绝了这个 Key，请检查是否复制完整。', displayName),
+          : tNamed('settings.channels.probeRejectedCustom', displayName),
       }
     case 'quota':
       return { tone: 'warn', text: t('settings.channels.probeQuotaLow') }
@@ -619,8 +623,11 @@ export const probeLine = (s: {
       return {
         tone: 'ok',
         text: result.models.length
-          ? `Key 可用 · ${detectedSummary(detected)} · ${result.models.length} 个模型`
-          : `Key 可用 · ${detectedSummary(detected)}`,
+          ? t('settings.channels.probeOkDetectedModels', {
+              detected: detectedSummary(detected),
+              count: result.models.length,
+            })
+          : t('settings.channels.probeOkDetected', { detected: detectedSummary(detected) }),
       }
     }
     return {
@@ -632,13 +639,16 @@ export const probeLine = (s: {
     if (result.models.length) {
       return {
         tone: 'ok',
-        text: `${detectedSummary(detected)} · 渠道有 ${result.models.length} 个模型`,
+        text: t('settings.channels.probeDetectedModels', {
+          detected: detectedSummary(detected),
+          count: result.models.length,
+        }),
       }
     }
     return {
       tone: 'ok',
       text: s.hasKey
-        ? `${detectedSummary(detected)}，Key 会在第一次对话时验证。`
+        ? t('settings.channels.probeDetectedUnverified', { detected: detectedSummary(detected) })
         : detectedSummary(detected),
     }
   }
@@ -648,7 +658,10 @@ export const probeLine = (s: {
       text: tNamed('settings.channels.probeNoList', displayName),
     }
   if (!s.hasKey) {
-    return { tone: 'ok', text: `已连接 · 渠道有 ${result.models.length} 个模型` }
+    return {
+      tone: 'ok',
+      text: t('settings.channels.probeConnectedModels', { count: result.models.length }),
+    }
   }
   return {
     tone: 'ok',

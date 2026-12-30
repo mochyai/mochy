@@ -48,7 +48,7 @@ const fileMetaOf = (image: ComposerImageAttachment) =>
   [
     fileTypeLabel(image.name || '', image.mimeType),
     image.size ? formatImageSize(image.size) : '',
-    isSpaceEntry(image) ? '文件空间' : '',
+    isSpaceEntry(image) ? t('files.title') : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -60,7 +60,7 @@ const titleOf = (image: ComposerImageAttachment) =>
         image.name ||
           (isImageItem(image) ? t('session.image.pendingImage') : t('session.image.pendingFile')),
         image.size ? formatImageSize(image.size) : '',
-        isSpaceEntry(image) ? '文件空间' : '',
+        isSpaceEntry(image) ? t('files.title') : '',
       ]
         .filter(Boolean)
         .join(' · ')

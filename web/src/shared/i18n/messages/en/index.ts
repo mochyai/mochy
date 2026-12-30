@@ -4,12 +4,13 @@ import { enChat } from './chat'
 import { enChatSession } from './chatSession'
 import { enChatUi } from './chatUi'
 import { enCommon } from './common'
-import { enExperience } from './experience'
+import { enFileSpace } from './fileSpace'
 import { enLayout } from './layout'
 import { enSettings } from './settings'
 import { enSettingsAgents } from './settingsAgents'
 import { enSettingsChannels } from './settingsChannels'
 import { enSettingsModels } from './settingsModels'
+import { enSettingsRouting } from './settingsRouting'
 import { enTools } from './tools'
 import { enWorkspaces } from './workspaces'
 
@@ -17,8 +18,8 @@ export const en: Record<MessageKey, string> = {
   ...enCommon,
   ...enAuth,
   ...enLayout,
-  ...enExperience,
   ...enSettings,
+  ...enSettingsRouting,
   ...enSettingsChannels,
   ...enSettingsModels,
   ...enSettingsAgents,
@@ -27,4 +28,5 @@ export const en: Record<MessageKey, string> = {
   ...enChatUi,
   ...enTools,
   ...enWorkspaces,
+  ...enFileSpace,
 }

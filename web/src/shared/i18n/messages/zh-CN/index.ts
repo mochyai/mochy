@@ -3,12 +3,13 @@ import { zhChat } from './chat'
 import { zhChatSession } from './chatSession'
 import { zhChatUi } from './chatUi'
 import { zhCommon } from './common'
-import { zhExperience } from './experience'
+import { zhFileSpace } from './fileSpace'
 import { zhLayout } from './layout'
 import { zhSettings } from './settings'
 import { zhSettingsAgents } from './settingsAgents'
 import { zhSettingsChannels } from './settingsChannels'
 import { zhSettingsModels } from './settingsModels'
+import { zhSettingsRouting } from './settingsRouting'
 import { zhTools } from './tools'
 import { zhWorkspaces } from './workspaces'
 
@@ -29,8 +30,8 @@ const _assertUniqueKeys: AssertDisjoint<
     typeof zhCommon,
     typeof zhAuth,
     typeof zhLayout,
-    typeof zhExperience,
     typeof zhSettings,
+    typeof zhSettingsRouting,
     typeof zhSettingsChannels,
     typeof zhSettingsModels,
     typeof zhSettingsAgents,
@@ -39,6 +40,7 @@ const _assertUniqueKeys: AssertDisjoint<
     typeof zhChatUi,
     typeof zhTools,
     typeof zhWorkspaces,
+    typeof zhFileSpace,
   ]
 > = true
 void _assertUniqueKeys
@@ -47,8 +49,8 @@ export const zhCN = {
   ...zhCommon,
   ...zhAuth,
   ...zhLayout,
-  ...zhExperience,
   ...zhSettings,
+  ...zhSettingsRouting,
   ...zhSettingsChannels,
   ...zhSettingsModels,
   ...zhSettingsAgents,
@@ -57,6 +59,7 @@ export const zhCN = {
   ...zhChatUi,
   ...zhTools,
   ...zhWorkspaces,
+  ...zhFileSpace,
 } as const
 
 export type ZhMessages = typeof zhCN

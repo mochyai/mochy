@@ -460,9 +460,7 @@ const toolIcon = (id: string) =>
     <p v-if="mountError" role="alert" class="note is-error">{{ mountError }}</p>
     <p class="note">
       {{
-        isNew
-          ? '可预先挂载多个环境并点选当前焦点，发送首条消息时对本会话生效。'
-          : t('session.panel.existingSessionNote')
+        isNew ? t('session.panel.newSessionMultiMountNote') : t('session.panel.existingSessionNote')
       }}
     </p>
   </div>

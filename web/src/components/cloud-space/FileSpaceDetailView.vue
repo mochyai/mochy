@@ -409,7 +409,7 @@ onBeforeUnmount(() => {
         <div
           class="mt-1.5 h-1 overflow-hidden rounded-full bg-fill-2"
           role="progressbar"
-          aria-label="文件上传进度"
+          :aria-label="t('files.uploadProgressAria')"
           aria-valuemin="0"
           aria-valuemax="100"
           :aria-valuenow="uploadSummary.pct"

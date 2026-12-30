@@ -288,7 +288,7 @@ const openImagePicker = () => {
 const openPhotoOnlyPicker = () => {
   if (!canUploadImages()) {
     if (effectiveMaxImages.value > 0) {
-      selectionError.value = `最多添加 ${effectiveMaxImages.value} 张图片`
+      selectionError.value = t('session.image.maxImages', { max: effectiveMaxImages.value })
     }
     return
   }

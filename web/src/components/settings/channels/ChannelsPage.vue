@@ -273,7 +273,9 @@ const status = (
         balance = {
           text: custom,
           low: balance.low,
-          label: balance.low ? `余额不足 ${custom}` : `余额 ${custom}`,
+          label: balance.low
+            ? t('settings.channels.balanceLowLabel', { amount: custom })
+            : t('settings.channels.balanceAccountSeg', { amount: custom }),
         }
       }
     }

@@ -126,7 +126,11 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
           <Check v-if="copiedDraft" class="h-3.5 w-3.5 text-ok-ink" aria-hidden="true" />
           <Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
           <span>{{
-            copiedDraft ? '已复制' : copyDraftFailed ? '复制失败，请手动全选复制' : '复制我的修改'
+            copiedDraft
+              ? t('devices.copied')
+              : copyDraftFailed
+                ? t('preview.copyDraftFailed')
+                : t('preview.copyMyChanges')
           }}</span>
         </button>
         <button
@@ -136,7 +140,7 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
           @click="store.reload"
         >
           <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>重新加载最新内容</span>
+          <span>{{ t('preview.reloadLatest') }}</span>
         </button>
       </div>
     </div>
@@ -201,7 +205,7 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
         v-model="draftText"
         data-testid="file-preview-editor"
         :disabled="isSaving"
-        aria-label="编辑文件内容"
+        :aria-label="t('preview.editorAria')"
         spellcheck="false"
         class="file-preview-editor min-h-0 flex-1 resize-none rounded-lg border border-edge bg-fill-1 p-3 font-mono text-code leading-5 text-ink focus:border-line focus:bg-fill-2 focus:outline-none disabled:opacity-60"
         @keydown="handleEditorKeydown"

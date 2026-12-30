@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, reactive, ref, watch, watchEffect, type Ref } from 'vue'
 import { normalizeApiError } from '@/shared/api/errors'
+import { t } from '@/shared/i18n'
 import { saveOnHost } from '@/shared/api/hostUiApi'
 import { hostUi } from '@/shared/services/hostUi'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
@@ -163,10 +164,10 @@ export function deliverableItemKey(
 }
 
 function unavailableReasonOf(item: ImageAttachment): string {
-  if (item.missing) return '文件不存在'
-  if (item.deleted) return '附件已删除'
+  if (item.missing) return t('deliverable.fileMissing')
+  if (item.deleted) return t('session.image.deletedText')
   if (item.envPath && item.envStatus !== 'online') return envStatusLabel(item.envStatus)
-  return '文件暂不可用'
+  return t('deliverable.fileUnavailable')
 }
 
 function isDeletedError(error: unknown): boolean {
@@ -248,10 +249,10 @@ export function useFileDeliverableActions(options: {
   const recheckLiveEnv = (
     item: ImageAttachment
   ): { ok: true; envId: string; absPath: string; name: string } | { ok: false; reason: string } => {
-    if (!item.envPath) return { ok: false, reason: '所在环境不可用' }
-    if (unauthView.value) return { ok: false, reason: '当前视图不可访问环境文件' }
+    if (!item.envPath) return { ok: false, reason: t('deliverable.envUnavailable') }
+    if (unauthView.value) return { ok: false, reason: t('deliverable.envUnauthView') }
     const live = focusEnv.value
-    if (!live) return { ok: false, reason: '所在环境不可用' }
+    if (!live) return { ok: false, reason: t('deliverable.envUnavailable') }
     if (live.status === 'online') {
       return {
         ok: true,
@@ -320,7 +321,7 @@ export function useFileDeliverableActions(options: {
   function preview(item: ImageAttachment, key: string) {
     if (!canPreview(item, key)) return
     errorByKey.delete(key)
-    const name = item.name || '附件'
+    const name = item.name || t('session.image.attachmentFallback')
     const previewKind = normalizePreviewKind(undefined, name, item.mimeType)
     const size = item.size !== undefined ? item.size : -1
     const source = sourceKindOf(item)
@@ -385,7 +386,7 @@ export function useFileDeliverableActions(options: {
       buildPickedAttachment({
         fileId: preserveAttachmentSnapshot ? item.fileId : fileId,
         s3Key: preserveAttachmentSnapshot ? item.s3Key : fileId ? undefined : item.s3Key,
-        name: item.name || '文件',
+        name: item.name || t('session.image.fileFallback'),
         contentType: item.mimeType,
         size: item.size,
         spacePath: effectiveSpacePath(item, key),
@@ -434,7 +435,7 @@ export function useFileDeliverableActions(options: {
         triggerBrowserBlobDownload(filename, blob)
       } catch (error) {
         if (!signal.aborted) {
-          const msg = formatEnvFileError(error, '下载失败')
+          const msg = formatEnvFileError(error, t('session.image.downloadFailed'))
           errorByKey.set(key, msg)
           quoteHost?.notify?.(msg, 'error')
         }
@@ -474,7 +475,8 @@ export function useFileDeliverableActions(options: {
           deletedKeys.add(key)
           return
         }
-        if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`)
+        if (!response.ok)
+          throw new Error(t('session.image.downloadFailedHttp', { status: response.status }))
         blob = await response.blob()
       } else {
         return
@@ -488,10 +490,10 @@ export function useFileDeliverableActions(options: {
       if (isDeletedError(error)) {
         deletedKeys.add(key)
       } else {
-        const normalized = normalizeApiError(error, '下载失败')
+        const normalized = normalizeApiError(error, t('session.image.downloadFailed'))
         const msg =
           normalized.status === 404 || normalized.code === 'file_not_found'
-            ? '文件不存在'
+            ? t('deliverable.fileMissing')
             : normalized.message
         errorByKey.set(key, msg)
         quoteHost?.notify?.(msg, 'error')
@@ -540,12 +542,12 @@ export function useFileDeliverableActions(options: {
       const promise: Promise<EnvSaveOutcome> = (async () => {
         try {
           if (item.size !== undefined && item.size > MAX_ENV_SAVE_BYTES) {
-            return { ok: false, message: '文件超过保存大小限制' }
+            return { ok: false, message: t('deliverable.errSaveTooLarge') }
           }
           const probed = await probeEnvFileSize(live.envId, live.absPath, signal)
           if (signal.aborted) return { ok: false, aborted: true, message: '' }
           if (probed.total > MAX_ENV_SAVE_BYTES) {
-            return { ok: false, message: '文件超过保存大小限制' }
+            return { ok: false, message: t('deliverable.errSaveTooLarge') }
           }
           const blob = probed.empty
             ? new Blob([], { type: item.mimeType || 'application/octet-stream' })
@@ -566,7 +568,7 @@ export function useFileDeliverableActions(options: {
               )
           if (signal.aborted) return { ok: false, aborted: true, message: '' }
           if (blob.size > MAX_ENV_SAVE_BYTES) {
-            return { ok: false, message: '文件超过保存大小限制' }
+            return { ok: false, message: t('deliverable.errSaveTooLarge') }
           }
           const file = new File([blob], baseName, {
             type: blob.type || item.mimeType || 'application/octet-stream',
@@ -582,7 +584,10 @@ export function useFileDeliverableActions(options: {
           return { ok: true, fileId: fid, path: saved.path, name: savedName }
         } catch (error) {
           if (signal.aborted) return { ok: false, aborted: true, message: '' }
-          return { ok: false, message: formatEnvFileError(error, '保存失败') }
+          return {
+            ok: false,
+            message: formatEnvFileError(error, t('session.image.saveFileFailed')),
+          }
         }
       })()
       const entry: InFlightEnvSave = { envId: live.envId, controller, promise }
@@ -591,7 +596,10 @@ export function useFileDeliverableActions(options: {
       try {
         const outcome = await promise
         if (outcome.ok) {
-          quoteHost?.notify?.(`已保存「${outcome.name}」到文件空间`, 'success')
+          quoteHost?.notify?.(
+            t('deliverable.savedToSpaceNotice', { name: outcome.name }),
+            'success'
+          )
         } else if (!outcome.aborted) {
           errorByKey.set(key, outcome.message)
           quoteHost?.notify?.(outcome.message, 'error')
@@ -621,12 +629,15 @@ export function useFileDeliverableActions(options: {
       if (saved.path) savedPaths.set(key, saved.path)
       savedKeys.add(key)
       bumpFileSpaceTree()
-      quoteHost?.notify?.(`已保存「${saved.name || filename}」到文件空间`, 'success')
+      quoteHost?.notify?.(
+        t('deliverable.savedToSpaceNotice', { name: saved.name || filename }),
+        'success'
+      )
     } catch (error) {
       if (isDeletedError(error)) {
         deletedKeys.add(key)
       } else {
-        const msg = normalizeApiError(error, '保存失败').message
+        const msg = normalizeApiError(error, t('session.image.saveFileFailed')).message
         errorByKey.set(key, msg)
         quoteHost?.notify?.(msg, 'error')
       }

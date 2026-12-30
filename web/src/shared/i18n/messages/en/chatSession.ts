@@ -174,10 +174,15 @@ const raw = {
   'session.image.sourceFileUnavailable': 'Original file unavailable. Please choose again.',
   'session.image.onlyImagesMode':
     'Only images are supported in this mode. Remove non-image files or switch back to Agent mode.',
+  'session.image.onlyImagesModeShort':
+    'Only image attachments are supported in this mode. Switch back to Agent mode.',
   'session.image.modelNoImageInput':
     'Current model does not support image input. Remove images or switch to a vision model.',
+  'session.image.modelNoImageInputShort': 'Current model does not support image input',
   'session.image.tooManyRefImages':
     'Current model supports up to {max} reference images. Remove extra images first.',
+  'session.image.tooManyFiles': 'You can attach up to {max} files. Remove extra files first.',
+  'session.image.maxFiles': 'You can attach up to {max} files',
   'session.image.uploadInterrupted': 'Upload interrupted. Please retry.',
   'session.image.readOriginalFailedHttp': 'Failed to read original image (HTTP {status})',
   'session.image.uploadFailed': 'Upload failed',
@@ -250,6 +255,8 @@ const raw = {
   'session.panel.mount': 'Mount',
   'session.panel.newSessionDefaultNote':
     'Your choice on a new chat is saved as the default computer for future chats.',
+  'session.panel.newSessionMultiMountNote':
+    'You can pre-mount multiple environments and choose the active focus; they apply when you send the first message.',
   'session.panel.existingSessionNote':
     'Click any mounted environment to switch focus; removing it immediately revokes agent access.',
   'session.panel.toolInfoAria': 'View details for {name}',

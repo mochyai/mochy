@@ -758,6 +758,42 @@ describe('probeLine: the line under a new channel’s key', () => {
       tone: 'ok',
       text: '已识别 OpenAI 兼容 · 渠道有 1 个模型',
     })
+
+    try {
+      setLocalePreference('en')
+      expect(
+        probeLine(
+          state({
+            preset: undefined,
+            host: 'relay.example.com',
+            result: ok({ detectedFormats: ['openai', 'openairesponses'] }),
+          })
+        )
+      ).toEqual({
+        tone: 'ok',
+        text: 'Key valid · Detected OpenAI Compatible / OpenAI Responses · 2 models',
+      })
+      expect(
+        probeLine(
+          state({
+            preset: undefined,
+            host: 'localhost',
+            hasKey: false,
+            allowKeyless: true,
+            result: ok({
+              auth: 'unknown',
+              models: [{ id: 'llama3' }],
+              detectedFormats: ['openai'],
+            }),
+          })
+        )
+      ).toEqual({
+        tone: 'ok',
+        text: 'Detected OpenAI Compatible · 1 models available',
+      })
+    } finally {
+      setLocalePreference('zh-CN')
+    }
   })
 })
 

@@ -7,7 +7,7 @@
       <div class="px-5 pt-3 pb-2">
         <h3 class="text-base font-medium text-ink">{{ t('settings.channels.apiFormat') }}</h3>
         <p class="mt-1 text-xs leading-5 text-ink-3">
-          选择渠道支持的请求格式。新增自定义渠道会自动探测并勾选可用格式；多格式并存时，各模型会优先按原生协议匹配，也可按模型单独指定。若中转站某格式的路径与官方不同，点击其地址单独设置。
+          {{ t('settings.channels.formatSheetDesc') }}
         </p>
       </div>
       <div

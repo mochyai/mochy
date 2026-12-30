@@ -66,6 +66,8 @@ const raw = {
   'tools.ask.otherPlaceholder': 'Other — type your answer',
   'tools.ask.submit': 'Submit',
   'tools.ask.submitFailed': 'Failed to submit. Please try again.',
+  'tools.ask.replayMissingCard': 'Question card not found during replay: {id}',
+  'tools.ask.replayUnanswerableCard': 'Question card is not answerable during replay: {id}',
   'tools.gate.defaultHeader': 'Confirmation required',
   'tools.gate.defaultLabel': 'default "{label}"',
   'tools.gate.expiredDefault': 'No response; applied {defaultText}',

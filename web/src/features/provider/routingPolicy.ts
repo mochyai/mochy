@@ -158,7 +158,9 @@ export const SLOW_TTFT_PRESETS = [
   },
   {
     value: 60,
-    label: '60 秒（默认）',
+    get label() {
+      return t('settings.routing.sec60Default')
+    },
     get shortLabel() {
       return t('settings.routing.sec60')
     },
@@ -201,7 +203,9 @@ export const FIRST_FRAME_TIMEOUT_PRESETS = [
   },
   {
     value: 300,
-    label: '300 秒（默认）',
+    get label() {
+      return t('settings.routing.sec300Default')
+    },
     get shortLabel() {
       return t('settings.routing.sec300')
     },

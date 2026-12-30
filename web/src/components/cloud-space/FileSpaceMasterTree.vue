@@ -184,7 +184,7 @@ const runSearch = async (query: string) => {
   } catch (error) {
     if (seq === searchSeq) {
       searchResults.value = []
-      searchError.value = normalizeApiError(error, '搜索失败，请重试').message
+      searchError.value = normalizeApiError(error, t('files.searchFailedRetry')).message
     }
   } finally {
     if (seq === searchSeq) searching.value = false
@@ -352,13 +352,13 @@ const contextMenuFolderExpanded = computed(() => {
           v-if="!collapsed && inChat"
           type="button"
           class="open-manager-btn inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink"
-          title="打开完整文件管理"
-          aria-label="打开文件管理"
+          :title="t('files.openFullManagerTitle')"
+          :aria-label="t('files.openManagerAria')"
           data-testid="open-file-manager-btn"
           @click="emit('openManager', normalizedActivePath)"
         >
           <FolderOpen :size="14" aria-hidden="true" />
-          <span>管理</span>
+          <span>{{ t('files.manageShort') }}</span>
         </button>
       </div>
 
@@ -370,15 +370,15 @@ const contextMenuFolderExpanded = computed(() => {
             v-model="searchQuery"
             type="search"
             class="min-w-0 flex-1 border-0 bg-transparent text-xs text-ink placeholder:text-ink-3 focus:outline-none"
-            placeholder="搜索文件…"
-            aria-label="搜索文件空间"
+            :placeholder="t('files.searchFilesPlaceholder')"
+            :aria-label="t('files.searchSpaceAria')"
             data-testid="master-tree-search"
           />
           <button
             v-if="searchQuery"
             type="button"
             class="grid h-4 w-4 shrink-0 place-items-center rounded text-ink-3 hover:text-ink"
-            aria-label="清空搜索"
+            :aria-label="t('files.clearSearchAria')"
             @click="searchQuery = ''"
           >
             <X :size="12" aria-hidden="true" />
@@ -399,7 +399,11 @@ const contextMenuFolderExpanded = computed(() => {
         aria-hidden="true"
       />
       <!-- Search results mode -->
-      <section v-if="!collapsed && searchQuery.trim()" class="master-section" aria-label="搜索结果">
+      <section
+        v-if="!collapsed && searchQuery.trim()"
+        class="master-section"
+        :aria-label="t('files.searchResultsAria')"
+      >
         <div v-if="searching" class="flex justify-center py-6" role="status">
           <Loader2 :size="16" class="animate-spin text-ink-3" aria-hidden="true" />
         </div>
@@ -414,14 +418,14 @@ const contextMenuFolderExpanded = computed(() => {
             class="mt-2 rounded-md bg-fill-1 px-2.5 py-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
             @click="void runSearch(searchQuery)"
           >
-            重试
+            {{ t('files.retry') }}
           </button>
         </div>
         <div
           v-else-if="visibleSearchResults.length === 0"
           class="px-3 py-6 text-center text-xs text-ink-3"
         >
-          没有匹配的文件
+          {{ t('env.noMatchingFiles') }}
         </div>
         <div v-else class="master-list">
           <FileSpaceTreeFileRow

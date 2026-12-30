@@ -57,7 +57,7 @@ export const buildPickedAttachment = (input: {
   return {
     ...(input.fileId ? { fileId: input.fileId } : {}),
     ...(input.s3Key ? { s3Key: input.s3Key } : {}),
-    name: input.name || '文件',
+    name: input.name || t('session.image.fileFallback'),
     mimeType,
     size: input.size ?? 0,
     kind: isImage ? 'image' : 'file',
@@ -181,7 +181,7 @@ export function useComposerAttachments(options: {
       }
     }
     if (fileCount.value > MAX_FILE_ATTACHMENTS) {
-      return `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件，请先移除多余文件`
+      return t('session.image.tooManyFiles', { max: MAX_FILE_ATTACHMENTS })
     }
     return ''
   })
@@ -290,15 +290,15 @@ export function useComposerAttachments(options: {
       const isImage = isChatImageAttachment({ mimeType: file.type })
       if (isImage) {
         if (effectiveMaxImages.value === 0) {
-          selectionError.value = '当前模型不支持上传图片'
+          selectionError.value = t('chatUi.card.modelNoImageUpload')
           continue
         }
         if (!canUploadImages()) {
-          selectionError.value = `最多添加 ${effectiveMaxImages.value} 张图片`
+          selectionError.value = t('session.image.maxImages', { max: effectiveMaxImages.value })
           continue
         }
       } else if (!canUploadFiles()) {
-        selectionError.value = `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件`
+        selectionError.value = t('session.image.maxFiles', { max: MAX_FILE_ATTACHMENTS })
         continue
       }
       const imageId = randomUUID()
@@ -334,20 +334,20 @@ export function useComposerAttachments(options: {
       const isImage = item.kind === 'image'
       if (isImage) {
         if (effectiveMaxImages.value === 0) {
-          selectionError.value = '当前模型不支持图片输入'
+          selectionError.value = t('session.image.modelNoImageInputShort')
           continue
         }
         if (!canUploadImages()) {
-          selectionError.value = `最多添加 ${effectiveMaxImages.value} 张图片`
+          selectionError.value = t('session.image.maxImages', { max: effectiveMaxImages.value })
           continue
         }
       } else {
         if (!acceptsAnyFile.value) {
-          selectionError.value = '当前模式仅支持图片附件，请切换回 Agent 模式'
+          selectionError.value = t('session.image.onlyImagesModeShort')
           continue
         }
         if (!canUploadFiles()) {
-          selectionError.value = `最多添加 ${MAX_FILE_ATTACHMENTS} 个文件附件`
+          selectionError.value = t('session.image.maxFiles', { max: MAX_FILE_ATTACHMENTS })
           continue
         }
       }

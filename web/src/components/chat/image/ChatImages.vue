@@ -336,7 +336,7 @@ function onImageLoad(item: MessageImageItem, event: Event) {
 const showsOrder = computed(() => props.numbered && props.items.length >= 2)
 const deletedLabelOf = (item: MessageImageItem): string =>
   parseDeliverableUri(item.ref)?.kind === 'space'
-    ? '[文件不存在]'
+    ? t('deliverable.missingBadge')
     : t('session.image.deletedBadge')
 const spaceImageQuoteOf = (item: MessageImageItem) => {
   if (!item.ref || item.deleted || !item.fileId) return null

@@ -187,9 +187,17 @@ describe('shared i18n foundation', () => {
     setLocalePreference('zh-CN')
     expect(i18n.t('common.backTo', { target: '显示' })).toBe('返回显示')
     expect(i18n.t('session.panel.mountAria', { name: 'MacBook' })).toBe('挂载 MacBook')
+    expect(i18n.t('tools.ask.replayMissingCard', { id: 'tc_1' })).toBe('回放找不到问答卡片：tc_1')
+    expect(i18n.t('apiError.preview_ports_exhausted')).toBe('预览端口已用尽，请关闭部分预览后再试')
 
     setLocalePreference('en')
     expect(i18n.t('common.backTo', { target: 'Display' })).toBe('Back to Display')
     expect(i18n.t('session.panel.mountAria', { name: 'MacBook' })).toBe('Mount MacBook')
+    expect(i18n.t('tools.ask.replayMissingCard', { id: 'tc_1' })).toBe(
+      'Question card not found during replay: tc_1'
+    )
+    expect(i18n.t('apiError.preview_ports_exhausted')).toBe(
+      'No preview ports available. Close an existing preview and try again.'
+    )
   })
 })

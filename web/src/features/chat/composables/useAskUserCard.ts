@@ -76,9 +76,8 @@ function registerAskUserCard(
 /** The mounted card that can take an answer now. Throws when there is none. */
 export function findAskUserCard(conversationId: string, toolCallId: string): AskUserCardAnswerer {
   const card = mountedCards.get(cardKey(conversationId, toolCallId))
-  if (!card) throw new Error(t('lab.replay.missingAskUserCard', { id: toolCallId }))
-  if (!card.answerable())
-    throw new Error(t('lab.replay.unanswerableAskUserCard', { id: toolCallId }))
+  if (!card) throw new Error(t('tools.ask.replayMissingCard', { id: toolCallId }))
+  if (!card.answerable()) throw new Error(t('tools.ask.replayUnanswerableCard', { id: toolCallId }))
   return card
 }
 

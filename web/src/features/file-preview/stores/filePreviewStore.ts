@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import {
   fetchCloudDownloadTarget,
@@ -64,7 +65,7 @@ const extractError = (error: unknown): { code: string; message: string } => {
     return { code: error.code, message: error.message }
   }
   const message = error instanceof Error ? error.message : ''
-  return { code: 'preview_failed', message: message || 'Preview failed.' }
+  return { code: 'preview_failed', message: message || t('preview.errFailed') }
 }
 
 export const downloadPreviewFile = async (file: PreviewFile): Promise<void> => {
@@ -230,7 +231,7 @@ function createFilePreview() {
           !sameEntryContentObject(entryToken.value, chunk.entryToken)) ||
           (entryFileId.value && chunk.fileId && chunk.fileId !== entryFileId.value))
       ) {
-        fail('file_changed_during_load', '文件在加载期间已更新，请重新加载后再查看或编辑。')
+        fail('file_changed_during_load', t('preview.errChangedDuringLoad'))
         return
       }
       const merged = appendBytes(bytes.value, chunk.bytes)
@@ -238,7 +239,7 @@ function createFilePreview() {
       const allowTrailingPartial = nextLoaded < chunk.total
       const decoded = decodePreviewText(merged, allowTrailingPartial)
       if (!decoded) {
-        fail('unsupported_text_encoding', 'This text encoding is not supported.')
+        fail('unsupported_text_encoding', t('preview.errUnsupportedEncoding'))
         return
       }
       bytes.value = merged
@@ -315,7 +316,7 @@ function createFilePreview() {
     const file = currentFile.value
     if (!file) return
     if (file.source === 'container' && file.size > MAX_BINARY_PREVIEW_BYTES) {
-      fail('preview_too_large', 'This file is too large to preview.')
+      fail('preview_too_large', t('preview.errTooLarge'))
       return
     }
     if (file.previewKind === 'pdf') {
@@ -469,11 +470,11 @@ function createFilePreview() {
       if (version !== requestVersion || !currentFile.value) return false
       if (isApiClientError(error) && (error.status === 409 || error.code === 'version_conflict')) {
         conflictDetected.value = true
-        saveError.value = '该文件已被其他操作更新，请先复制你的修改再重新加载最新内容。'
+        saveError.value = t('preview.errConflict')
         return false
       }
       const normalized = extractError(error)
-      saveError.value = normalized.message || '保存失败，请重试。'
+      saveError.value = normalized.message || t('preview.errSaveFailed')
       return false
     } finally {
       if (version === requestVersion) isSaving.value = false

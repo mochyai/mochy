@@ -2072,7 +2072,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
     >
       {{
         composerLimits?.allowAnyFile
-          ? '松开即可添加文件或图片'
+          ? t('chatUi.card.dropToAddFileOrImage')
           : t('chatUi.card.dropToUploadImage')
       }}
     </div>

@@ -63,6 +63,8 @@ export const zhTools = {
   'tools.ask.otherPlaceholder': '其他，输入你的回答',
   'tools.ask.submit': '提交',
   'tools.ask.submitFailed': '提交失败，请重试',
+  'tools.ask.replayMissingCard': '回放找不到问答卡片：{id}',
+  'tools.ask.replayUnanswerableCard': '回放时问答卡片不可作答：{id}',
   'tools.gate.defaultHeader': '需要你的确认',
   'tools.gate.defaultLabel': '默认「{label}」',
   'tools.gate.expiredDefault': '无人作答，已{defaultText}',

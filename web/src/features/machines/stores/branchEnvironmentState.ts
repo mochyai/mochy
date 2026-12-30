@@ -394,7 +394,7 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
     } catch (e) {
       if (isLatest(conversationId, version)) {
         if (mountSucceeded) {
-          const focusErr = deps.actionErrorMessage(e, '工作区已挂载，但切换焦点失败')
+          const focusErr = deps.actionErrorMessage(e, t('devices.errMountedWorldFocusFailed'))
           await loadMount(conversationId)
           if (normalizeApiError(e).code === 'sandbox_locked') deps.sandboxDenied()
           setMountError(conversationId, focusErr)
@@ -476,10 +476,7 @@ export function createBranchEnvironmentState(deps: BranchEnvironmentDeps) {
           synced: prev.focusMachineId,
         }
         if (normalizeApiError(e).code === 'sandbox_locked') deps.sandboxDenied()
-        setMountError(
-          conversationId,
-          deps.actionErrorMessage(e, t('devices.errSwitchFocusFailed'))
-        )
+        setMountError(conversationId, deps.actionErrorMessage(e, t('devices.errSwitchFocusFailed')))
       }
       return false
     }

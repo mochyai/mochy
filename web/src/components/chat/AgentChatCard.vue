@@ -459,10 +459,10 @@ function quoteSpaceFile(item: SpacePickedAttachment) {
   }
   if (res?.added) {
     card.value?.focus()
-    showTopNotice(`已引用「${item.name}」到输入框`, 'success')
+    showTopNotice(t('deliverable.quotedToComposer', { name: item.name }), 'success')
   } else if (res?.duplicate) {
     card.value?.focus()
-    showTopNotice(`「${item.name}」已在输入框中`, 'success')
+    showTopNotice(t('deliverable.alreadyInComposer', { name: item.name }), 'success')
   }
 }
 provideComposerFileQuote({
@@ -1037,13 +1037,13 @@ function manageFromPanel() {
                 :class="quotePanelOpen ? 'bg-fill-1 text-ink' : ''"
                 :aria-label="
                   composerImage.allowAnyFile.value
-                    ? '引用文件空间或上传其他文件'
-                    : '引用文件空间图片'
+                    ? t('spacePicker.triggerAriaAll')
+                    : t('spacePicker.popoverAriaImages')
                 "
                 :title="
                   composerImage.allowAnyFile.value
-                    ? '引用文件空间或上传本地文件'
-                    : '从文件空间引用图片'
+                    ? t('spacePicker.popoverAriaAll')
+                    : t('spacePicker.triggerTitleImages')
                 "
                 :aria-expanded="capabilities.cloudSpace ? quotePanelOpen : undefined"
                 :disabled="composerControlsDisabled"

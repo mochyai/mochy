@@ -166,8 +166,12 @@ export const zhChatSession = {
   'session.image.sourceImageUnavailable': '原始图片不可用，请重新选择',
   'session.image.sourceFileUnavailable': '原始文件不可用，请重新选择',
   'session.image.onlyImagesMode': '当前模式仅支持图片附件，请移除非图片文件或切换回 Agent 模式',
+  'session.image.onlyImagesModeShort': '当前模式仅支持图片附件，请切换回 Agent 模式',
   'session.image.modelNoImageInput': '当前模型不支持图片输入，请移除图片或切换支持图片的模型',
+  'session.image.modelNoImageInputShort': '当前模型不支持图片输入',
   'session.image.tooManyRefImages': '当前模型最多支持 {max} 张参考图，请先移除多余图片',
+  'session.image.tooManyFiles': '最多添加 {max} 个文件附件，请先移除多余文件',
+  'session.image.maxFiles': '最多添加 {max} 个文件附件',
   'session.image.uploadInterrupted': '上传已中断，请重试',
   'session.image.readOriginalFailedHttp': '读取原图失败（HTTP {status}）',
   'session.image.uploadFailed': '上传失败',
@@ -238,6 +242,8 @@ export const zhChatSession = {
   'session.panel.mountAria': '挂载 {name}',
   'session.panel.mount': '挂载',
   'session.panel.newSessionDefaultNote': '新会话的选择会保存为默认电脑，以后的新会话也会挂上它。',
+  'session.panel.newSessionMultiMountNote':
+    '可预先挂载多个环境并点选当前焦点，发送首条消息时对本会话生效。',
   'session.panel.existingSessionNote':
     '在已挂载环境间点击即可切换焦点；移出后 Agent 立即失去访问权。',
   'session.panel.toolInfoAria': '查看 {name} 说明',

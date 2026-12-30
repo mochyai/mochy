@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { FolderOpen, Upload } from '@/shared/icons'
 import type { SpacePickedAttachment } from './useComposerAttachments'
 import ComposerSpaceBrowserPanel from './ComposerSpaceBrowserPanel.vue'
@@ -18,6 +19,7 @@ const emit = defineEmits<{
   openManager: [path: string]
 }>()
 
+const { t } = useI18n()
 const rootRef = ref<HTMLElement | null>(null)
 const panelRef = ref<InstanceType<typeof ComposerSpaceBrowserPanel> | null>(null)
 
@@ -115,7 +117,9 @@ onBeforeUnmount(() => {
     data-testid="composer-space-popover"
     class="composer-space-popover workspace-popover absolute bottom-full left-0 z-[130] mb-3 flex max-h-[calc(100dvh-120px)] w-[272px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-xl origin-bottom-left"
     role="dialog"
-    :aria-label="allowAnyFile ? '引用文件空间或上传本地文件' : '引用文件空间图片'"
+    :aria-label="
+      allowAnyFile ? t('spacePicker.popoverAriaAll') : t('spacePicker.popoverAriaImages')
+    "
   >
     <ComposerSpaceBrowserPanel
       ref="panelRef"
@@ -138,7 +142,7 @@ onBeforeUnmount(() => {
         <span class="grid h-5 w-5 shrink-0 place-items-center text-ink-2" aria-hidden="true">
           <Upload :size="14" />
         </span>
-        <span class="truncate">上传本地文件</span>
+        <span class="truncate">{{ t('spacePicker.uploadLocalFile') }}</span>
       </button>
       <button
         type="button"
@@ -150,7 +154,7 @@ onBeforeUnmount(() => {
         <span class="grid h-5 w-5 shrink-0 place-items-center text-ink-3" aria-hidden="true">
           <FolderOpen :size="14" />
         </span>
-        <span class="truncate">打开文件管理</span>
+        <span class="truncate">{{ t('spacePicker.openManager') }}</span>
       </button>
     </div>
   </div>

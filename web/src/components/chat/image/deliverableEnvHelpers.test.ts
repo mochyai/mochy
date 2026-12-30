@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClientError } from '@/shared/api/errors'
+import { setLocalePreference } from '@/shared/i18n'
 import { notifyAccountReset } from '@/shared/lib/accountReset'
 import { useAuthStore } from '@/features/auth'
 import { useContainerInspectorStore, type ContainerDetail } from '@/features/container-inspector'
@@ -45,6 +46,16 @@ describe('deliverableEnvHelpers', () => {
     expect(envStatusLabel('offline')).toBe('所在设备已离线')
     expect(envStatusLabel('sleeping')).toBe('所在环境已休眠')
     expect(envStatusLabel('unavailable')).toBe('所在环境不可用')
+
+    try {
+      setLocalePreference('en')
+      expect(envStatusLabel('loading')).toBe('Checking environment status…')
+      expect(envStatusLabel('offline')).toBe('Device is offline')
+      expect(envStatusLabel('sleeping')).toBe('Environment is sleeping')
+      expect(envStatusLabel('unavailable')).toBe('Environment is unavailable')
+    } finally {
+      setLocalePreference('zh-CN')
+    }
   })
 
   it('differentiates environment HTTP error statuses and codes', () => {

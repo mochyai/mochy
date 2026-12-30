@@ -56,7 +56,7 @@
           {{ t('settings.channels.changePreset') }}
         </button>
       </div>
-      <p v-else class="ms-lead">填写渠道地址与 Key，系统会自动识别支持的接口格式与模型列表。</p>
+      <p v-else class="ms-lead">{{ t('settings.channels.customNewLead') }}</p>
       <ChannelForm
         v-model="draft"
         :has-key="false"
