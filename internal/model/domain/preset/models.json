@@ -44,15 +44,15 @@
       "sweet_spot": 272000
     },
     {
-      "id": "claude-opus-5-5",
-      "name": "Claude Opus 5.5",
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
       "description": "Anthropic flagship model",
       "context_window": 1000000,
       "sweet_spot": 400000
     },
     {
-      "id": "claude-sonnet-5-5",
-      "name": "Claude Sonnet 5.5",
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
       "description": "Balanced performance",
       "context_window": 1000000,
       "sweet_spot": 400000
@@ -86,8 +86,8 @@
       "sweet_spot": 512000
     },
     {
-      "id": "gemini-4-hydrogen",
-      "name": "Gemini 4 Hydrogen",
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
       "description": "Fast reasoning for everyday coding and agents",
       "context_window": 1048576,
       "sweet_spot": 512000
@@ -180,6 +180,13 @@
       "id": "kimi-k3.1-pro",
       "name": "Kimi K3.1 Pro",
       "description": "Moonshot AI flagship model",
+      "context_window": 1048576,
+      "sweet_spot": 400000
+    },
+    {
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "description": "Fast multimodal reasoning model",
       "context_window": 1048576,
       "sweet_spot": 400000
     },
@@ -308,7 +315,7 @@
     },
     {
       "name": "gemini",
-      "pattern": "^gemini-4-(hydrogen|neon)($|-)",
+      "pattern": "^gemini-(4-(hydrogen|neon)|helium)($|-)",
       "official": ["low", "medium", "high", "xhigh"]
     },
     {

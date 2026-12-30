@@ -98,13 +98,14 @@ func TestConfiguredProviders(t *testing.T) {
 // is the default; configured models replace it and keep theirs.
 func TestDefaultCatalogDescriptions(t *testing.T) {
 	t.Parallel()
+	builtin := control.DefaultCatalog(nil)
 	cases := []struct {
 		name       string
 		conf       []app.DefaultModel
 		first, see string
 		n          int
 	}{
-		{"builtin", nil, "deepseek-v4-pro", "Advanced reasoning model", len(control.DefaultCatalog(nil)) + 2},
+		{"builtin", nil, builtin[0].ID, builtin[0].Description, len(builtin) + 2},
 		{"configured", []app.DefaultModel{{ID: "own", Name: "Own", Description: "mine"}}, "own", "mine", 3},
 	}
 	for _, c := range cases {
@@ -174,29 +175,31 @@ func TestPresets(t *testing.T) {
 
 func TestBuiltinModelPresets(t *testing.T) {
 	t.Parallel()
-	presets := app.NewCatalog(nil, nil, nil).Presets()
-	for id, window := range map[string]int{
-		"gpt-6.3-astra":        1_050_000,
-		"gpt-6.2-sol":          1_050_000,
-		"gemini-4-neon":        1_048_576,
-		"gemini-nano-banana-3": 131_072,
-		"glm-5.4":              1_000_000,
-		"minimax-m4":           1_000_000,
-		"minimax-m3.1-flash":   1_000_000,
-		"muse-wonder":          1_048_576,
-	} {
-		i := slices.IndexFunc(presets, func(m app.DefaultModel) bool { return m.ID == id })
-		if i < 0 || presets[i].ContextWindow != window {
-			t.Errorf("want preset %s with context window %d", id, window)
+	store := domain.NewBundleStore()
+	if err := store.Apply([]byte(`{
+		"version": 1,
+		"catalog": [
+			{"id": "txt-one", "name": "Text One", "description": "text model", "context_window": 200000, "sweet_spot": 120000},
+			{"id": "img-one", "name": "Image One", "description": "image model", "context_window": 0}
+		],
+		"image_specs": {
+			"img-one": {"modalities": {"in": ["text"], "out": ["image"]}, "supports_tools": false, "max_n": 1}
 		}
+	}`)); err != nil {
+		t.Fatalf("Apply: %v", err)
 	}
-	for _, m := range presets {
-		switch m.ID {
-		case "gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra",
-			"gemini-4-argon", "gemini-3-pro-image", "gemini-nano-banana-2.1",
-			"glm-5.3", "muse-spark-1.3":
-			t.Errorf("superseded preset %s still listed", m.ID)
-		}
+	presets := app.NewCatalog(nil, nil, nil, app.WithBundleStore(store)).Presets()
+	if len(presets) != 2 {
+		t.Fatalf("presets = %+v, want 2 entries", presets)
+	}
+	txt, img := presets[0], presets[1]
+	if txt.ID != "txt-one" || txt.Name != "Text One" || txt.Description != "text model" ||
+		txt.ContextWindow != 200_000 || txt.SweetSpot != 120_000 || txt.Caps.OutputsImage() || !txt.Caps.ToolsSupported() {
+		t.Errorf("text preset = %+v", txt)
+	}
+	if img.ID != "img-one" || img.Name != "Image One" || img.Description != "image model" ||
+		img.ContextWindow != 0 || img.SweetSpot != 0 || !img.Caps.IsPureImage() || img.Caps.ToolsSupported() {
+		t.Errorf("image preset = %+v", img)
 	}
 }
 
@@ -256,11 +259,12 @@ func TestDynamicBuiltinRefreshOnReset(t *testing.T) {
 // the user's.
 func TestNewDeployment(t *testing.T) {
 	t.Parallel()
-	ch := app.SystemChannel{ID: "c", Models: []app.SystemListing{{Model: "deepseek-v4-pro"}, {Model: "only-here"},
-		{Model: "only-here", Upstream: "up-2"}}}
-	d := app.NewDeployment("deepseek-v4-pro", nil, nil, []app.SystemChannel{ch})
 	builtin := control.DefaultCatalog(nil)
-	if d.Defaults.DefaultModel != "deepseek-v4-pro" || len(d.Defaults.Providers) != 0 || len(d.Channels) != 1 {
+	existing := builtin[0].ID
+	ch := app.SystemChannel{ID: "c", Models: []app.SystemListing{{Model: existing}, {Model: "only-here"},
+		{Model: "only-here", Upstream: "up-2"}}}
+	d := app.NewDeployment(existing, nil, nil, []app.SystemChannel{ch})
+	if d.Defaults.DefaultModel != existing || len(d.Defaults.Providers) != 0 || len(d.Channels) != 1 {
 		t.Fatalf("deployment %+v", d)
 	}
 	if got := d.Defaults.EffectiveCatalog(domain.EmbeddedModelBundle()); len(got) != len(builtin)+1 || got[len(got)-1].ID != "only-here" || got[len(got)-1].Name != "only-here" {

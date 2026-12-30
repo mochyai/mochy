@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+
+	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/domain"
 )
 
 func TestCatalogCompactionThresholdAutoAndCustom(t *testing.T) {
@@ -70,6 +73,28 @@ func TestCatalogCompactionThresholdAutoAndCustom(t *testing.T) {
 func TestCatalogCompactionModesReferenceAndPresetsHTTP(t *testing.T) {
 	t.Parallel()
 	env := newFakes()
+	bundles := domain.NewBundleStore()
+	if err := bundles.Apply([]byte(`{
+		"version": 1,
+		"catalog": [
+			{"id": "tier-a", "name": "Tier A", "description": "specialized", "context_window": 1050000, "sweet_spot": 272000},
+			{"id": "ref-b", "name": "Ref B", "description": "default", "context_window": 1000000, "sweet_spot": 400000},
+			{"id": "pure-img", "name": "Pure Img", "description": "image", "context_window": 0}
+		],
+		"thinking_families": [
+			{"name": "ref-b", "pattern": "^ref-", "official": ["low", "medium", "high", "xhigh", "max"]}
+		],
+		"image_specs": {
+			"pure-img": {"modalities": {"in": ["text"], "out": ["image"]}, "supports_tools": false, "max_n": 1}
+		},
+		"default_instruction_template": "Default instructions.",
+		"instruction_templates": [
+			{"name": "tier-a", "pattern": "^tier-", "template": "Specialized instructions."}
+		]
+	}`)); err != nil {
+		t.Fatalf("Apply test bundle: %v", err)
+	}
+	env.services.Catalog = app.NewCatalog(env.catalog, env.channels, env.catalog, app.WithBundleStore(bundles))
 	h := env.handler()
 
 	// Presets expose sweet_spot and official_instructions_template for text models, omitted for pure-image models.
@@ -87,32 +112,32 @@ func TestCatalogCompactionModesReferenceAndPresetsHTTP(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &presets); err != nil {
 		t.Fatal(err)
 	}
-	var sawGPT, sawClaude, sawPureImage bool
+	var sawSpecialized, sawDefault, sawPureImage bool
 	for _, p := range presets {
 		switch p.ID {
-		case "gpt-6.3-astra":
-			sawGPT = true
-			if p.SweetSpot != 272_000 || p.OfficialInstructionsTemplate == "" || p.OfficialInstructionsTemplateDefault {
-				t.Fatalf("gpt preset = %+v", p)
+		case "tier-a":
+			sawSpecialized = true
+			if p.SweetSpot != 272_000 || p.OfficialInstructionsTemplate != "Specialized instructions." || p.OfficialInstructionsTemplateDefault {
+				t.Fatalf("tier-a preset = %+v", p)
 			}
-		case "claude-opus-5-5":
-			sawClaude = true
-			if p.SweetSpot != 400_000 || p.OfficialInstructionsTemplate == "" || !p.OfficialInstructionsTemplateDefault {
-				t.Fatalf("claude preset = %+v", p)
+		case "ref-b":
+			sawDefault = true
+			if p.SweetSpot != 400_000 || p.OfficialInstructionsTemplate != "Default instructions." || !p.OfficialInstructionsTemplateDefault {
+				t.Fatalf("ref-b preset = %+v", p)
 			}
-		case "gpt-image-2.6-sunburst":
+		case "pure-img":
 			sawPureImage = true
 			if p.SweetSpot != 0 || p.OfficialInstructionsTemplate != "" || p.OfficialInstructionsTemplateDefault {
 				t.Fatalf("pure-image preset should omit sweet_spot and template: %+v", p)
 			}
 		}
 	}
-	if !sawGPT || !sawClaude || !sawPureImage {
-		t.Fatalf("missing expected presets: sawGPT=%v sawClaude=%v sawPureImage=%v", sawGPT, sawClaude, sawPureImage)
+	if !sawSpecialized || !sawDefault || !sawPureImage {
+		t.Fatalf("missing expected presets: specialized=%v default=%v pureImage=%v", sawSpecialized, sawDefault, sawPureImage)
 	}
 
-	// Create custom relay referencing claude-opus-5-5 with instructions.
-	res = do(t, h, alice, "POST", "/catalog", `{"key":"relay-opus","name":"Relay Opus","context_window":1000000,"reference_model":"claude-opus-5-5","instructions":"Verify carefully."}`)
+	// Create custom relay referencing ref-b with instructions.
+	res = do(t, h, alice, "POST", "/catalog", `{"key":"relay-b","name":"Relay B","context_window":1000000,"reference_model":"ref-b","instructions":"Verify carefully."}`)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create relay status=%d body=%s", res.Code, res.Body.String())
 	}
@@ -134,8 +159,8 @@ func TestCatalogCompactionModesReferenceAndPresetsHTTP(t *testing.T) {
 	}
 	if got.CompactionMode != "sweet" || got.CompactionThreshold != 0 ||
 		got.SweetCompactionThreshold != 400_000 || got.FullCompactionThreshold != 850_000 ||
-		got.EffectiveCompactionThreshold != 400_000 || got.ReferenceModel != "claude-opus-5-5" ||
-		got.Instructions != "Verify carefully." || got.OfficialInstructionsTemplate == "" ||
+		got.EffectiveCompactionThreshold != 400_000 || got.ReferenceModel != "ref-b" ||
+		got.Instructions != "Verify carefully." || got.OfficialInstructionsTemplate != "Default instructions." ||
 		len(got.OfficialThinkingLevels) == 0 {
 		t.Fatalf("created relay = %+v", got)
 	}
@@ -162,15 +187,16 @@ func TestCatalogCompactionModesReferenceAndPresetsHTTP(t *testing.T) {
 		t.Fatalf("custom 0 status=%d, want 400", res.Code)
 	}
 
-	// Switch reference_model to gpt-6.3-astra and verify specialized template inheritance.
-	res = do(t, h, alice, "PATCH", "/catalog/"+got.ID, `{"version":2,"reference_model":"gpt-6.3-astra","context_window":1050000,"compaction_mode":"sweet"}`)
+	// Switch reference_model to tier-a and verify specialized template inheritance.
+	res = do(t, h, alice, "PATCH", "/catalog/"+got.ID, `{"version":2,"reference_model":"tier-a","context_window":1050000,"compaction_mode":"sweet"}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("patch ref status=%d body=%s", res.Code, res.Body.String())
 	}
 	if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.SweetCompactionThreshold != 272_000 || got.FullCompactionThreshold != 890_000 || got.EffectiveCompactionThreshold != 272_000 {
+	if got.SweetCompactionThreshold != 272_000 || got.FullCompactionThreshold != 890_000 || got.EffectiveCompactionThreshold != 272_000 ||
+		got.OfficialInstructionsTemplate != "Specialized instructions." {
 		t.Fatalf("patched ref thresholds = %+v", got)
 	}
 }

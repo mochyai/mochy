@@ -52,7 +52,6 @@ it('shows the dimension picker immediately and keeps the same totals across both
     total_tokens,
     cached_tokens: 0,
     avg_latency_ms: 0,
-    cost_usd: 0.125,
     failures: 1,
   })
   let resolve!: (cells: UsageCell[]) => void
@@ -67,7 +66,7 @@ it('shows the dimension picker immediately and keeps the same totals across both
     const labels = () => view.findAll('tbody tr').map((row) => row.get('td').text())
     const totals = () => view.findAll('tfoot td').map((td) => td.text())
     expect(labels()).toEqual(['Alice', 'second', 'first', 'b', 'first'])
-    expect(totals()).toEqual(['合计', '3', '3', '11', '14', '$0.375', '3'])
+    expect(totals()).toEqual(['合计', '3', '3', '11', '14', '3'])
     await view.findAll('[role="radio"]')[1]?.trigger('click')
     expect(labels()).toEqual(['first', 'second'])
     expect(
@@ -75,8 +74,8 @@ it('shows the dimension picker immediately and keeps the same totals across both
         .get('tbody tr')
         .findAll('td')
         .map((td) => td.text())
-    ).toEqual(['first', '2', '2', '6', '8', '$0.250', '2'])
-    expect(totals()).toEqual(['合计', '3', '3', '11', '14', '$0.375', '3'])
+    ).toEqual(['first', '2', '2', '6', '8', '2'])
+    expect(totals()).toEqual(['合计', '3', '3', '11', '14', '3'])
     expect(summary).toHaveBeenCalledTimes(1)
   } finally {
     view.unmount()

@@ -14,7 +14,6 @@ import (
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
-	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
 type usageRoutes struct {
@@ -30,18 +29,19 @@ func (h usageRoutes) register(mux *http.ServeMux) {
 }
 
 type usageCellJSON struct {
-	UserID           string  `json:"user_id"`
-	UserName         string  `json:"user_name"`
-	Model            string  `json:"model"`
-	Calls            int64   `json:"calls"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	CachedTokens     int64   `json:"cached_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	TotalTokens      int64   `json:"total_tokens"`
-	AvgLatencyMs     int64   `json:"avg_latency_ms"`
-	Failures         int64   `json:"failures"`
-	CostUSD          float64 `json:"cost_usd"`
+	UserID           string `json:"user_id"`
+	UserName         string `json:"user_name"`
+	Model            string `json:"model"`
+	Calls            int64  `json:"calls"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	CachedTokens     int64  `json:"cached_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	TotalTokens      int64  `json:"total_tokens"`
+	AvgLatencyMs     int64  `json:"avg_latency_ms"`
+	Failures         int64  `json:"failures"`
+	// Kept at 0 for one release so cached PWA bundles predating column removal do not throw on toFixed.
+	CostUSD float64 `json:"cost_usd"`
 }
 
 type usageRow struct {
@@ -152,7 +152,6 @@ func summarizeUsage(rows []usageRow) []usageCellJSON {
 	}
 	out := make([]usageCellJSON, 0, len(byModel))
 	for _, c := range byModel {
-		c.CostUSD = usagedomain.EstimateUSD(c.Model, c.TotalTokens)
 		out = append(out, *c)
 	}
 	slices.SortFunc(out, func(a, b usageCellJSON) int {

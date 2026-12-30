@@ -298,10 +298,10 @@
 
 Neon 的输入与输出共用 1,048,576 tokens，支持 low、medium、high、xhigh。省略思考档位时，上游默认使用 high。[Google 模型说明](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-neon)
 
-### Hydrogen 的思考档位
+### Helium 与 Hydrogen 的思考档位
 
-- `gemini-4-hydrogen` 支持 low、medium、high、xhigh；Google 原生请求通过 `thinkingConfig.thinkingLevel` 传递，模型名不变。其他 Gemini 的已有档位保持不变。
-- 依据：[官方模型说明](https://aistudio.google.com/docs/models/gemini-4-hydrogen)，2026-11-17 核对。默认目录的 `qwen3.8-max` 同时更新为 `qwen4-max`；桌面、单机和多实例使用同一份目录，已有个人目录按原规则独立保存。
+- `gemini-helium` 的上下文窗口为 1,048,576 tokens，档位沿用 `gemini-4-hydrogen`（low、medium、high、xhigh）；默认目录已将 `gemini-4-hydrogen` 替换为 `gemini-helium`，`thinking_families` 同时保留 `gemini-4-hydrogen` 与 `gemini-helium` 的档位匹配以兼容已有个人目录。Google 原生请求通过 `thinkingConfig.thinkingLevel` 传递，模型名不变。其他 Gemini 的已有档位保持不变。
+- 依据：[官方模型说明](https://aistudio.google.com/docs/models/gemini-4-hydrogen)（2026-11-17 核对）与 `generativelanguage.googleapis.com/v1beta/models`（2026-12-29 核对：`gemini-helium` 输入 1,048,576、输出 65,536、`thinking=true`，API 元数据不枚举具体档位名）。默认目录的 `qwen3.8-max` 同时更新为 `qwen4-max`；桌面、单机和多实例使用同一份目录，已有个人目录按原规则独立保存。
 
 ### 必须走原生协议
 

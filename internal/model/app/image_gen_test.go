@@ -23,29 +23,39 @@ import (
 
 func TestCatalogBuiltinImageModelsAndOverlay(t *testing.T) {
 	t.Parallel()
-	presets := control.DefaultCatalog(nil)
-	wantImageKeys := []string{
-		"gemini-nano-banana-3",
-		"gpt-image-2.6-sunburst",
-		"gpt-image-2.6-flare",
-		"minimax-h3-image",
-		"minimax-h3-image-highspeed",
-		"glm-image",
-		"doubao-seedream-5-5",
-		"qwen-image-3.0-pro",
+	bundle := domain.EmbeddedModelBundle()
+	var wantPure, wantMulti int
+	for _, m := range bundle.BuiltinModels() {
+		eff := bundle.EffectiveCapabilities(m.ID, domain.Capabilities{Limits: domain.Limits{ContextWindow: m.ContextWindow}})
+		if !eff.OutputsImage() {
+			continue
+		}
+		if eff.IsPureImage() {
+			wantPure++
+		} else {
+			wantMulti++
+		}
 	}
-	for _, key := range wantImageKeys {
-		idx := slices.IndexFunc(presets, func(m DefaultModel) bool { return m.ID == key })
-		if idx < 0 {
-			t.Fatalf("missing built-in image preset %q", key)
+	presets := control.DefaultCatalog(nil)
+	var sawPure, sawMulti int
+	for _, m := range presets {
+		if !m.Caps.OutputsImage() {
+			continue
 		}
-		m := presets[idx]
 		if m.Caps.Limits.ContextWindow != m.ContextWindow {
-			t.Errorf("%s: Caps.Limits.ContextWindow = %d, want %d", key, m.Caps.Limits.ContextWindow, m.ContextWindow)
+			t.Errorf("%s: Caps.Limits.ContextWindow = %d, want %d", m.ID, m.Caps.Limits.ContextWindow, m.ContextWindow)
 		}
-		if !m.Caps.OutputsImage() || m.Caps.ToolsSupported() {
-			t.Errorf("%s: want OutputsImage=true SupportsTools=false, got %+v", key, m.Caps)
+		if m.Caps.ToolsSupported() {
+			t.Errorf("%s: want SupportsTools=false for image model, got %+v", m.ID, m.Caps)
 		}
+		if m.Caps.IsPureImage() {
+			sawPure++
+		} else {
+			sawMulti++
+		}
+	}
+	if sawPure != wantPure || sawMulti != wantMulti || sawPure < 7 || sawMulti < 1 {
+		t.Fatalf("built-in image presets = (pure=%d, multimodal=%d), want (%d, %d) with pure>=7 multimodal>=1", sawPure, sawMulti, wantPure, wantMulti)
 	}
 
 	// Legacy stored multimodal image row (Out=["text"]) receives read-time overlay

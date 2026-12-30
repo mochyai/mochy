@@ -1,7 +1,6 @@
 import { chatApiClient } from '@/shared/api/base'
 
-// One (user, model) bucket — the finest aggregation grain. Cost is computed
-// server-side (it needs the model), so the frontend never prices tokens itself.
+// One (user, model) bucket — the finest aggregation grain.
 export interface UsageCell {
   user_id: string
   user_name: string // display-name snapshot; falls back to user_id when blank
@@ -13,7 +12,6 @@ export interface UsageCell {
   total_tokens: number
   avg_latency_ms: number
   failures: number
-  cost_usd: number
 }
 
 export interface UsageSummaryParams {
