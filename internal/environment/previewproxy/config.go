@@ -1,18 +1,19 @@
 // Package previewproxy serves user-accessible web previews on strictly
 // isolated origins (distinct eTLD+1 in cloud deployments, non-overlapping
-// subdomain or dedicated port in single-server deployments, and
+// subdomain or per-preview dedicated port in single-server deployments, and
 // <id>.localhost:<port> on loopback Single/Desktop), blocking Service Workers,
 // CSWSH/CSRF, and credential/cookie leakage.
 package previewproxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"golang.org/x/net/publicsuffix"
@@ -32,21 +33,22 @@ const (
 )
 
 // OriginMode selects the mutually exclusive preview origin isolation strategy.
-type OriginMode uint8
+// Its string values mirror host/domain.PreviewOriginKind.
+type OriginMode string
 
 const (
 	// OriginDisabled keeps previews fail-closed.
-	OriginDisabled OriginMode = iota
+	OriginDisabled OriginMode = "disabled"
 	// OriginDomain serves previews on <id>.<PreviewDomain>.
-	OriginDomain
-	// OriginDedicatedPort serves previews on http://<host>:<PreviewPort>.
-	OriginDedicatedPort
+	OriginDomain OriginMode = "domain"
+	// OriginDedicatedPort serves each active preview on its own dedicated HTTP port.
+	OriginDedicatedPort OriginMode = "dedicated_port"
 	// OriginLoopback serves previews on http://<id>.localhost:<ListenPort>.
-	OriginLoopback
+	OriginLoopback OriginMode = "loopback"
 )
 
 var (
-	// ErrInvalidPreviewDomain reports a malformed preview domain configuration.
+	// ErrInvalidPreviewDomain reports a malformed preview domain or mode configuration.
 	ErrInvalidPreviewDomain = errors.New("previewproxy: invalid preview domain")
 	// ErrSameOriginPreviewDomain reports that the configured preview domain
 	// overlaps the main site or violates the required domain separation boundary.
@@ -55,8 +57,7 @@ var (
 
 // OriginConfig describes how preview origins are formed and matched.
 type OriginConfig struct {
-	// Mode selects the active origin isolation mode. When zero and
-	// PreviewDomain is non-empty, OriginDomain is inferred.
+	// Mode selects the active origin isolation mode explicitly.
 	Mode OriginMode
 	// PreviewDomain is the wildcard preview domain (e.g. "mochyai.app" or
 	// "preview.example.com") used in OriginDomain mode (<id>.<PreviewDomain>).
@@ -68,8 +69,11 @@ type OriginConfig struct {
 	// SiteURLs are the main site URLs checked against PreviewDomain and used
 	// for fixed external host resolution in OriginDedicatedPort mode.
 	SiteURLs []string
-	// PreviewPort is the TCP port used in OriginDedicatedPort mode.
-	PreviewPort uint16
+	// PreviewPorts are the dedicated TCP ports available in OriginDedicatedPort mode.
+	PreviewPorts []uint16
+	// GrantActive checks whether a port holder's grant is still active so expired
+	// grants can be evicted when all configured dedicated preview ports are full.
+	GrantActive func(ctx context.Context, previewID string) bool
 	// ListenPort is the HTTP port used in OriginLoopback (<id>.localhost:<port>) mode.
 	ListenPort uint16
 	// InsecureHosted uses http:// instead of https:// for OriginDomain (tests only).
@@ -82,19 +86,24 @@ type OriginResolver struct {
 	mode          OriginMode
 	previewDomain string // lowercase without leading/trailing dot; non-empty only in OriginDomain
 	fixedHost     string // optional non-loopback host from SiteURLs in OriginDedicatedPort
-	port          atomic.Uint32
+	grantActive   func(ctx context.Context, previewID string) bool
+	port          atomic.Uint32 // ListenPort in OriginLoopback
 	https         bool
+
+	mu            sync.Mutex
+	ports         []uint16
+	portByPreview map[string]uint16
+	previewByPort map[uint16]string
 }
 
 // NewOriginResolver validates cfg and returns an OriginResolver.
 func NewOriginResolver(cfg OriginConfig) (*OriginResolver, error) {
 	dom := strings.ToLower(strings.TrimSpace(cfg.PreviewDomain))
-	mode := cfg.Mode
-	if mode == OriginDisabled && dom != "" {
-		mode = OriginDomain
-	}
-	switch mode {
-	case OriginDisabled:
+	switch cfg.Mode {
+	case "", OriginDisabled:
+		if dom != "" || len(cfg.PreviewPorts) > 0 {
+			return nil, fmt.Errorf("%w: preview config requires an explicit active mode", ErrInvalidPreviewDomain)
+		}
 		return &OriginResolver{mode: OriginDisabled}, nil
 	case OriginDomain:
 		if err := validateDomainSeparation(dom, cfg.AllowSameRegistrableDomain, cfg.SiteURLs...); err != nil {
@@ -110,12 +119,13 @@ func NewOriginResolver(cfg OriginConfig) (*OriginResolver, error) {
 			return nil, fmt.Errorf("%w: preview domain and dedicated port are mutually exclusive", ErrInvalidPreviewDomain)
 		}
 		r := &OriginResolver{
-			mode:      OriginDedicatedPort,
-			fixedHost: firstNonLoopbackSiteHost(cfg.SiteURLs),
+			mode:          OriginDedicatedPort,
+			fixedHost:     firstNonLoopbackSiteHost(cfg.SiteURLs),
+			grantActive:   cfg.GrantActive,
+			portByPreview: make(map[string]uint16),
+			previewByPort: make(map[uint16]string),
 		}
-		if cfg.PreviewPort > 0 {
-			r.port.Store(uint32(cfg.PreviewPort))
-		}
+		r.SetPreviewPorts(cfg.PreviewPorts)
 		return r, nil
 	case OriginLoopback:
 		if dom != "" {
@@ -127,7 +137,7 @@ func NewOriginResolver(cfg OriginConfig) (*OriginResolver, error) {
 		}
 		return r, nil
 	default:
-		return nil, fmt.Errorf("%w: unknown preview origin mode %d", ErrInvalidPreviewDomain, mode)
+		return nil, fmt.Errorf("%w: unknown preview origin mode %q", ErrInvalidPreviewDomain, cfg.Mode)
 	}
 }
 
@@ -140,16 +150,7 @@ func (r *OriginResolver) SetListenPort(port uint16) {
 	r.port.Store(uint32(port))
 }
 
-// SetPreviewPort updates the bound HTTP port used for OriginDedicatedPort
-// origins when bound with port :0.
-func (r *OriginResolver) SetPreviewPort(port uint16) {
-	if r == nil || r.mode != OriginDedicatedPort || port == 0 {
-		return
-	}
-	r.port.Store(uint32(port))
-}
-
-// IsDedicatedPort reports whether previews are served on a dedicated listener port.
+// IsDedicatedPort reports whether previews are served on dedicated listener ports.
 func (r *OriginResolver) IsDedicatedPort() bool {
 	return r != nil && r.mode == OriginDedicatedPort
 }
@@ -170,7 +171,9 @@ func (r *OriginResolver) Enabled() bool {
 	switch r.mode {
 	case OriginDomain:
 		return r.previewDomain != ""
-	case OriginDedicatedPort, OriginLoopback:
+	case OriginDedicatedPort:
+		return r.hasPorts()
+	case OriginLoopback:
 		return r.port.Load() > 0
 	default:
 		return false
@@ -197,15 +200,11 @@ func (r *OriginResolver) OriginForRequest(previewID, requestHost string) (string
 		}
 		return fmt.Sprintf("%s://%s.%s", scheme, previewID, r.previewDomain), nil
 	case OriginDedicatedPort:
-		port := strconv.FormatUint(uint64(r.port.Load()), 10)
-		host := r.fixedHost
-		if host == "" {
-			host = normalizeRequestHost(requestHost)
-			if host == "" {
-				host = "localhost"
-			}
+		p := r.portForDisplay(previewID)
+		if p == 0 {
+			return "", app.ErrPreviewsDisabled
 		}
-		return "http://" + net.JoinHostPort(host, port), nil
+		return formatDedicatedHTTPOrigin(r.dedicatedHost(requestHost), p), nil
 	case OriginLoopback:
 		return fmt.Sprintf("http://%s.localhost:%d", previewID, r.port.Load()), nil
 	default:
@@ -214,20 +213,30 @@ func (r *OriginResolver) OriginForRequest(previewID, requestHost string) (string
 }
 
 // AuthURL validates availability and constructs the preview auth exchange URL
-// for previewID and ticket. When ticket is empty, it validates availability and
-// returns the preview origin URL.
-func (r *OriginResolver) AuthURL(previewID, ticket, requestHost string) (string, error) {
-	origin, err := r.OriginForRequest(previewID, requestHost)
+// for previewID and ticket. When ticket is empty, it validates availability
+// without claiming a dedicated port and returns the preview origin URL.
+func (r *OriginResolver) AuthURL(ctx context.Context, previewID, ticket, requestHost string) (string, error) {
+	if ticket == "" || r == nil || r.mode != OriginDedicatedPort {
+		origin, err := r.OriginForRequest(previewID, requestHost)
+		if err != nil {
+			return "", err
+		}
+		if ticket == "" {
+			return origin, nil
+		}
+		return origin + AuthPath + "?ticket=" + ticket, nil
+	}
+	if !r.Enabled() {
+		return "", app.ErrPreviewsDisabled
+	}
+	if !validLabel(previewID) {
+		return "", fmt.Errorf("%w: invalid preview id %q", ErrInvalidPreviewDomain, previewID)
+	}
+	port, err := r.allocateDedicatedPort(ctx, previewID)
 	if err != nil {
 		return "", err
 	}
-	if ticket == "" {
-		return origin, nil
-	}
-	if r.mode == OriginDedicatedPort {
-		return origin + AuthPath + "?preview=" + previewID + "&ticket=" + ticket, nil
-	}
-	return origin + AuthPath + "?ticket=" + ticket, nil
+	return formatDedicatedHTTPOrigin(r.dedicatedHost(requestHost), port) + AuthPath + "?ticket=" + ticket, nil
 }
 
 // ParseHost classifies an incoming HTTP Host header on the main listener:
@@ -283,25 +292,6 @@ func (r *OriginResolver) ExpectedOrigin(hostHeader string) string {
 		scheme = "https"
 	}
 	return scheme + "://" + strings.ToLower(strings.TrimSpace(hostHeader))
-}
-
-// ExpectedDedicatedOrigin validates hostHeader on the dedicated plain-HTTP
-// preview listener and returns its canonical Origin. Requests whose Host port
-// does not match the active dedicated preview port are rejected.
-func (r *OriginResolver) ExpectedDedicatedOrigin(hostHeader string) (string, bool) {
-	if !r.Enabled() || r.mode != OriginDedicatedPort {
-		return "", false
-	}
-	raw := strings.ToLower(strings.TrimSpace(hostHeader))
-	host, portStr, err := net.SplitHostPort(raw)
-	if err != nil || host == "" || normalizeRequestHost(host) == "" {
-		return "", false
-	}
-	port, err := strconv.ParseUint(portStr, 10, 16)
-	if err != nil || uint32(port) != r.port.Load() {
-		return "", false
-	}
-	return "http://" + net.JoinHostPort(host, portStr), true
 }
 
 // validateDomainSeparation verifies previewDomain against siteURLs.
@@ -376,6 +366,9 @@ func firstNonLoopbackSiteHost(siteURLs []string) string {
 
 func normalizeRequestHost(raw string) string {
 	h := strings.ToLower(strings.TrimSpace(stripPort(raw)))
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
 	if h == "" || strings.ContainsAny(h, "/\\@ \t\r\n") {
 		return ""
 	}

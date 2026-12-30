@@ -63,6 +63,7 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 	t.Parallel()
 	// Distinct eTLD+1 passes.
 	r, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		Mode:          previewproxy.OriginDomain,
 		PreviewDomain: "mochy-preview.net",
 		SiteURLs:      []string{"https://app.mochy.dev", "https://mochy.dev:8443"},
 	})
@@ -86,11 +87,20 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 	// Same eTLD+1 fails closed!
 	for _, bad := range []string{"preview.mochy.dev", "mochy.dev", "a.b.mochy.dev"} {
 		if _, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+			Mode:          previewproxy.OriginDomain,
 			PreviewDomain: bad,
 			SiteURLs:      []string{"https://app.mochy.dev"},
 		}); !errors.Is(err, previewproxy.ErrSameOriginPreviewDomain) {
 			t.Errorf("same eTLD+1 %q err = %v, want ErrSameOriginPreviewDomain", bad, err)
 		}
+	}
+
+	// Disabled mode rejects implicit inference from PreviewDomain.
+	if _, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		Mode:          previewproxy.OriginDisabled,
+		PreviewDomain: "mochy-preview.net",
+	}); !errors.Is(err, previewproxy.ErrInvalidPreviewDomain) {
+		t.Fatalf("disabled mode with domain err = %v, want ErrInvalidPreviewDomain", err)
 	}
 
 	// Loopback mode uses <id>.localhost:<port> and never matches bare localhost.
@@ -116,7 +126,7 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 	if err != nil || dis.Enabled() || dis.Mode() != previewproxy.ModeDisabled {
 		t.Fatalf("disabled mode = %+v, %v", dis, err)
 	}
-	if _, err := dis.AuthURL("pv1", "", ""); !errors.Is(err, app.ErrPreviewsDisabled) {
+	if _, err := dis.AuthURL(t.Context(), "pv1", "", ""); !errors.Is(err, app.ErrPreviewsDisabled) {
 		t.Fatalf("disabled AuthURL err = %v, want ErrPreviewsDisabled", err)
 	}
 }

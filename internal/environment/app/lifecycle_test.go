@@ -264,7 +264,7 @@ func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.
 		Lifecycle:      lc,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		AuthURL: func(id, ticket, _ string) (string, error) {
+		AuthURL: func(_ context.Context, id, ticket, _ string) (string, error) {
 			origin := "http://" + id + ".localhost:8080"
 			if ticket == "" {
 				return origin, nil

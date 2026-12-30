@@ -8,8 +8,6 @@ import (
 	titlesapp "github.com/mochyai/mochy/internal/titles/app"
 	"io"
 	"log/slog"
-	"net"
-	"strconv"
 	"sync"
 
 	actapp "github.com/mochyai/mochy/internal/activity/app"
@@ -279,7 +277,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if s.Worlds, err = newExecRegistry(s.Machine.Provider.Driver(), cat, plan); err != nil {
 		return nil, err
 	}
-	if err = s.buildEnvironment(db, plan, opt); err != nil {
+	if err = s.buildEnvironment(db, plan); err != nil {
 		return nil, err
 	}
 	if s.web, err = toolsdata.New(db, keys.KeyID, keys.WebCred); err != nil {
@@ -338,7 +336,7 @@ func askPolicy(t hostdomain.Timings) inboxdomain.AwayPolicy {
 
 // buildEnvironment wires Lifecycle, Previews, and OriginResolver on db and the
 // plan's sandbox/preview policy.
-func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, opt Options) error {
+func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan) error {
 	worldsRepo := environmentdata.NewWorldsRepo(db)
 	providerStateRepo := environmentdata.NewProviderStateRepo(db)
 	previewsRepo := environmentdata.NewPreviewsRepo(db)
@@ -375,63 +373,35 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 		IsolatedReclaimAfter:       plan.SandboxPolicy.IsolatedReclaimAfter,
 	})
 
-	listenPort := parseListenPort(plan.Cfg.Listen)
-	previewPort := parseListenPort(plan.SandboxPolicy.PreviewListen)
-	siteURLs := []string{plan.Cfg.SiteURL, plan.Cfg.BaseURL}
-	if siteURLs[0] == "" {
-		siteURLs[0] = opt.SiteURL
-	}
-	if siteURLs[1] == "" {
-		siteURLs[1] = opt.BaseURL
-	}
-	var originMode previewproxy.OriginMode
-	switch plan.SandboxPolicy.PreviewOrigin {
-	case hostdomain.PreviewOriginDomain:
-		originMode = previewproxy.OriginDomain
-	case hostdomain.PreviewOriginDedicatedPort:
-		originMode = previewproxy.OriginDedicatedPort
-	case hostdomain.PreviewOriginLoopback:
-		originMode = previewproxy.OriginLoopback
-	default:
-		originMode = previewproxy.OriginDisabled
-	}
+	pol := plan.SandboxPolicy
 	originRes, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		Mode:                       originMode,
-		PreviewDomain:              plan.SandboxPolicy.PreviewDomain,
-		AllowSameRegistrableDomain: plan.Form == hostdomain.FormSingle,
-		SiteURLs:                   siteURLs,
-		PreviewPort:                previewPort,
-		ListenPort:                 listenPort,
+		Mode:                       previewproxy.OriginMode(pol.PreviewOrigin),
+		PreviewDomain:              pol.PreviewDomain,
+		AllowSameRegistrableDomain: pol.PreviewAllowSameSiteDomain,
+		SiteURLs:                   pol.PreviewSiteURLs,
+		PreviewPorts:               pol.PreviewPorts,
+		ListenPort:                 pol.PreviewListenPort,
+		GrantActive: func(ctx context.Context, id string) bool {
+			return s.Previews != nil && s.Previews.IsActive(ctx, id)
+		},
 	})
 	if err != nil {
 		return err
 	}
 	s.PreviewOrigin = originRes
-	var authURL func(previewID, ticket, requestHost string) (string, error)
-	if originMode != previewproxy.OriginDisabled {
+	var authURL func(ctx context.Context, previewID, ticket, requestHost string) (string, error)
+	if pol.PreviewOrigin != hostdomain.PreviewOriginDisabled {
 		authURL = originRes.AuthURL
 	}
 	s.Previews = envapp.NewPreviews(envapp.PreviewsConfig{
-		DB:              db,
-		Store:           previewsRepo,
-		Lifecycle:       s.Lifecycle,
-		Machines:        s.Machine.Service,
-		SelfListenPort:  listenPort,
-		SelfPreviewPort: previewPort,
-		AuthURL:         authURL,
-		Clock:           s.Clock,
+		DB:               db,
+		Store:            previewsRepo,
+		Lifecycle:        s.Lifecycle,
+		Machines:         s.Machine.Service,
+		SelfListenPort:   pol.PreviewListenPort,
+		SelfPreviewPorts: pol.PreviewPorts,
+		AuthURL:          authURL,
+		Clock:            s.Clock,
 	})
 	return nil
-}
-
-func parseListenPort(addr string) uint16 {
-	_, p, err := net.SplitHostPort(addr)
-	if err != nil {
-		return 0
-	}
-	n, err := strconv.ParseUint(p, 10, 16)
-	if err != nil {
-		return 0
-	}
-	return uint16(n)
 }

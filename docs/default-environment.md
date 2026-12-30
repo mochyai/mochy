@@ -201,7 +201,7 @@ system prompt 和审批模型没改；工具描述的改动见 3.5。`host/` 只
 - 代理工具 `Preview` 与环境面板创建的预览（`environment_previews`）强制在独立源上提供服务，按部署形态分四级：
   1. 云端（`cloud`）：须配置与主站不同可注册主域（`eTLD+1`）的通配符预览域 `https://<preview_id>.<preview_domain>`；
   2. 单机有域名（`single` + `--preview-domain`）：允许同 `eTLD+1` 的非重叠通配符子域（如主站 `mochy.example.com` 搭配 `preview.example.com`），拒绝与主站重叠的命名空间；
-  3. 单机无域名（`single` + `--preview-listen`）：启用独立预览 HTTP 监听端口 `http://<host>:<preview_port>`，按端口隔离浏览器源，在 `/_mochy_preview_auth?preview=<id>&ticket=<nonce>` 签发绑定预览 ID 的隔离 Cookie；
+  3. 单机无域名（`single` + `--preview-listen`）：支持单端口 `host:port` 或端口池 `host:start-end`（上限 64 个端口），每个活跃预览独占一个独立 HTTP 端口源 `http://<host>:<preview_port>`（80 端口省略 `:80`），在 `/_mochy_preview_auth?ticket=<nonce>` 签发按端口隔离的 Cookie（`mochy_preview_<port>`）；端口池占满时返回 `409 Conflict`（`preview_ports_exhausted`），不覆盖已有活跃预览；
   4. 桌面与本机回环单机（`desktop` 或监听回环且未配公网 `SiteURL` 的 `single`）：零配置使用 `http://<preview_id>.localhost:<port>`；非回环单机未配置 `--preview-domain` 或 `--preview-listen` 时默认关闭（`preview_mode = "disabled"`，fail-closed）。
 - 打开预览先通过主站鉴权接口 `POST /api/environments/previews/{id}/open-ticket` 签发一次性短时票据，在预览源 `/_mochy_preview_auth` 原子核销并种下绑定预览 ID 与会话/进程启动 ID 的隔离 Cookie。
 - 顶层 `host/httpapi` 在 CORS、`/api/` 与 SPA 之前按 `Host` 分发预览流量，未知预览子域恒返 404 不穿透到主站；代理层无条件拦截 `Service-Worker: script`（403 + `Vary: Service-Worker`），校验写请求和 WebSocket 的 `Origin`，剥离主站 Cookie 与 `Authorization` 头，吊销后即时切断访问。

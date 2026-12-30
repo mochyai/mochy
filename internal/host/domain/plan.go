@@ -5,7 +5,6 @@ import (
 	"maps"
 	"net"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -110,16 +109,21 @@ const (
 // SandboxPolicy holds the form-derived sandbox and preview defaults resolved
 // once by Plan.
 type SandboxPolicy struct {
-	AllowedTiers           []string
-	AllowedProfiles        []string
-	RequireFirewall        bool
-	IdleSleepAfter         time.Duration
-	IsolatedIdleSleepAfter time.Duration
-	IsolatedReclaimAfter   time.Duration
-	PreviewOrigin          PreviewOriginKind
-	PreviewDomain          string
-	PreviewListen          string
-	PreviewMode            string
+	AllowedTiers               []string
+	AllowedProfiles            []string
+	RequireFirewall            bool
+	IdleSleepAfter             time.Duration
+	IsolatedIdleSleepAfter     time.Duration
+	IsolatedReclaimAfter       time.Duration
+	PreviewOrigin              PreviewOriginKind
+	PreviewDomain              string
+	PreviewAllowSameSiteDomain bool
+	PreviewListen              string
+	PreviewListenAddrs         []string
+	PreviewPorts               []uint16
+	PreviewListenPort          uint16
+	PreviewSiteURLs            []string
+	PreviewMode                string
 }
 
 // HintTransport carries the store's wake-up Hints between processes. It
@@ -403,13 +407,14 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 	if err := checkMetricsAddr(cfg.MetricsAddr, cfg.Listen, rule.listen); err != nil {
 		return DeploymentPlan{}, err
 	}
-	if err := checkPreviewConfig(cfg, listen); err != nil {
+	previewPol, err := planPreviewPolicy(cfg, listen)
+	if err != nil {
 		return DeploymentPlan{}, err
 	}
 	if err := cfg.Timings.Validate(); err != nil {
 		return DeploymentPlan{}, err
 	}
-	sbPolicy, err := planSandboxPolicy(cfg, rule)
+	sbPolicy, err := planSandboxPolicy(cfg, rule, previewPol)
 	if err != nil {
 		return DeploymentPlan{}, err
 	}
@@ -430,7 +435,7 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 	}, nil
 }
 
-func planSandboxPolicy(cfg RawConfig, rule formRule) (SandboxPolicy, error) {
+func planSandboxPolicy(cfg RawConfig, rule formRule, previewPol previewPolicy) (SandboxPolicy, error) {
 	if cfg.SandboxIdleSleep < 0 {
 		return SandboxPolicy{}, fmt.Errorf("%w: sandbox idle sleep %v cannot be negative", ErrInvalidConfig, cfg.SandboxIdleSleep)
 	}
@@ -471,36 +476,22 @@ func planSandboxPolicy(cfg RawConfig, rule formRule) (SandboxPolicy, error) {
 		reclaimAfter = DefaultIsolatedReclaimWait
 	}
 
-	previewDomain := strings.TrimSpace(cfg.PreviewDomain)
-	previewListen := strings.TrimSpace(cfg.PreviewListen)
-	previewOrigin := PreviewOriginDisabled
-	switch {
-	case previewDomain != "":
-		previewOrigin = PreviewOriginDomain
-	case previewListen != "":
-		previewOrigin = PreviewOriginDedicatedPort
-	case cfg.Form == FormDesktop:
-		previewOrigin = PreviewOriginLoopback
-	case cfg.Form == FormSingle && isLoopbackListen(cfg.Listen) &&
-		isEmptyOrLoopbackURL(cfg.SiteURL) && isEmptyOrLoopbackURL(cfg.BaseURL):
-		previewOrigin = PreviewOriginLoopback
-	}
-	previewMode := PreviewModeDisabled
-	if previewOrigin != PreviewOriginDisabled {
-		previewMode = PreviewModeIsolatedProxy
-	}
-
 	return SandboxPolicy{
-		AllowedTiers:           tiers,
-		AllowedProfiles:        profiles,
-		RequireFirewall:        requireFirewall,
-		IdleSleepAfter:         idleSleep,
-		IsolatedIdleSleepAfter: isolatedSleep,
-		IsolatedReclaimAfter:   reclaimAfter,
-		PreviewOrigin:          previewOrigin,
-		PreviewDomain:          previewDomain,
-		PreviewListen:          previewListen,
-		PreviewMode:            previewMode,
+		AllowedTiers:               tiers,
+		AllowedProfiles:            profiles,
+		RequireFirewall:            requireFirewall,
+		IdleSleepAfter:             idleSleep,
+		IsolatedIdleSleepAfter:     isolatedSleep,
+		IsolatedReclaimAfter:       reclaimAfter,
+		PreviewOrigin:              previewPol.origin,
+		PreviewDomain:              previewPol.domain,
+		PreviewAllowSameSiteDomain: previewPol.allowSameSiteDomain,
+		PreviewListen:              previewPol.listen,
+		PreviewListenAddrs:         previewPol.listenAddrs,
+		PreviewPorts:               previewPol.ports,
+		PreviewListenPort:          previewPol.listenPort,
+		PreviewSiteURLs:            previewPol.siteURLs,
+		PreviewMode:                previewPol.mode,
 	}, nil
 }
 
@@ -592,57 +583,4 @@ func isLoopbackHost(host string) bool {
 	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.Unmap().IsLoopback()
-}
-
-func isLoopbackListen(addr string) bool {
-	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
-	return err == nil && isLoopbackHost(host)
-}
-
-func isEmptyOrLoopbackURL(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return true
-	}
-	s := raw
-	if !strings.Contains(s, "://") {
-		s = "https://" + s
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
-	return host != "" && isLoopbackHost(host)
-}
-
-func checkPreviewConfig(cfg RawConfig, scope ListenScope) error {
-	dom := strings.TrimSpace(cfg.PreviewDomain)
-	addr := strings.TrimSpace(cfg.PreviewListen)
-	if cfg.Form == FormDesktop && (dom != "" || addr != "") {
-		return fmt.Errorf("%w: desktop form uses loopback previews only", ErrAxisProviderNotAllowed)
-	}
-	if addr != "" && cfg.Form != FormSingle {
-		return fmt.Errorf("%w: %s does not allow dedicated preview listener %q", ErrAxisProviderNotAllowed, cfg.Form, addr)
-	}
-	if dom != "" && addr != "" {
-		return fmt.Errorf("%w: preview domain and preview listen are mutually exclusive", ErrInvalidConfig)
-	}
-	if addr == "" {
-		return nil
-	}
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("%w: preview listen %q: %v", ErrInvalidConfig, addr, err)
-	}
-	if port == "" {
-		return fmt.Errorf("%w: preview listen %q: missing port", ErrInvalidConfig, addr)
-	}
-	if scope != ListenAny && !isLoopbackHost(host) {
-		return fmt.Errorf("%w: preview listen %q is not loopback", ErrAxisProviderNotAllowed, addr)
-	}
-	if port != "0" && (addr == cfg.Listen || (cfg.MetricsAddr != "" && addr == cfg.MetricsAddr)) {
-		return fmt.Errorf("%w: preview listen %q must differ from listen and metrics addresses", ErrInvalidConfig, addr)
-	}
-	return nil
 }

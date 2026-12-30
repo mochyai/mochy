@@ -248,7 +248,10 @@ func (ticketStore) Get(context.Context, string) (domain.PreviewGrant, error) {
 }
 func TestLockedSandboxCannotMintTicket(t *testing.T) {
 	plan := SandboxPlan{Provider: "sandbox", Gate: func(context.Context, store.Snapshot, kernel.OwnerID) (bool, error) { return false, nil }}
-	s := NewPreviews(PreviewsConfig{Store: ticketStore{}, Lifecycle: &Lifecycle{plan: plan}, AuthURL: func(string, string, string) (string, error) { t.Fatal("issued origin"); return "", nil }})
+	s := NewPreviews(PreviewsConfig{Store: ticketStore{}, Lifecycle: &Lifecycle{plan: plan}, AuthURL: func(context.Context, string, string, string) (string, error) {
+		t.Fatal("issued origin")
+		return "", nil
+	}})
 	if err := s.CheckAccess(t.Context(), domain.PreviewGrant{Owner: owner, TargetKind: domain.TargetLocalHost}); err != nil {
 		t.Fatal(err)
 	}

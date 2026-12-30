@@ -133,7 +133,7 @@ func TestWorldsAndPreviewsHTTPAPI(t *testing.T) {
 		DB:        db,
 		Store:     prevRepo,
 		Lifecycle: lc,
-		AuthURL: func(id, ticket, _ string) (string, error) {
+		AuthURL: func(_ context.Context, id, ticket, _ string) (string, error) {
 			origin := "http://" + id + ".localhost:8080"
 			if ticket == "" {
 				return origin, nil

@@ -77,7 +77,7 @@ docker compose -f compose.single.yaml up -d
 - **独立源 Web 预览（分级支持）**：
   - 本机回环启动（桌面版或监听 `127.0.0.1` 且未配公网 `MOCHY_SITE_URL` 的单机版）：零配置自动使用 `http://<id>.localhost:<端口>`。
   - 单机自建有 1 个域名（如 `mochy.example.com`）：无需另买第二主域，在 `.env` 配置同主域非重叠泛解析子域 `MOCHY_PREVIEW_DOMAIN=preview.example.com`，并在外层 HTTPS 反向代理中将 `*.preview.example.com` 与主站同样转发到 `127.0.0.1:52538` 即可（`web` 容器会自动按 `MOCHY_PREVIEW_DOMAIN` 将预览子域透传给后端），预览运行在 `https://<id>.preview.example.com`。
-  - 单机自建无域名（局域网/裸 IP）：在 `.env` 配置独立预览端口 `MOCHY_PREVIEW_LISTEN=:52539` 并映射对应端口，预览运行在独立端口源 `http://<访问主机>:52539`（与主站分端口隔离并自动剥离主站会话 Cookie）。
+  - 单机自建无域名（局域网/裸 IP）：在 `.env` 配置独立预览端口池 `MOCHY_PREVIEW_LISTEN=:52540-52549`（若仅需同时打开 1 个预览，也可配置单端口 `:52539`）并映射对应端口段，每个活跃预览独占一个端口源 `http://<访问主机>:<端口>` 与按端口隔离的 Cookie（`mochy_preview_<端口>`），多标签并发互不串用，且自动剥离主站会话 Cookie。
   - 远端单机未配置上述任一项时，预览保持默认关闭（`preview_mode: disabled`）；多实例云端（`--form=cloud`）强制要求不同根域（`eTLD+1`）的 `MOCHY_PREVIEW_DOMAIN`。
 
 ## 接入 OIDC

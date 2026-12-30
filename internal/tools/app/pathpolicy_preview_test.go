@@ -235,7 +235,7 @@ func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 	listM := envapp.NewListMachines(staticMachines{}, repos, staticMachines{}, plan)
 	previews := envapp.NewPreviews(envapp.PreviewsConfig{
 		DB: db, Store: prevRepo, Lifecycle: lc, Clock: clk,
-		AuthURL: func(id, ticket, _ string) (string, error) {
+		AuthURL: func(_ context.Context, id, ticket, _ string) (string, error) {
 			origin := "http://" + id + ".localhost:8080"
 			if ticket == "" {
 				return origin, nil

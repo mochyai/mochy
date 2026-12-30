@@ -169,19 +169,24 @@ func (h *Handler) WatchHints(ctx context.Context) {
 // ServeHTTP handles preview origin requests on the main listener (domain or
 // loopback subdomain modes).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, false)
+	h.serve(w, r, 0)
 }
 
-// DedicatedHandler returns an http.Handler for the dedicated preview listener
-// port (--preview-listen). The active preview ID is bound via the signed
-// preview cookie on /_mochy_preview_auth?preview=<id>&ticket=<nonce>.
-func (h *Handler) DedicatedHandler() http.Handler {
+// DedicatedPortHandler returns an http.Handler for one dedicated preview
+// listener port (--preview-listen). Each active preview claims its own port
+// from the configured pool and authenticates with a port-scoped cookie.
+func (h *Handler) DedicatedPortHandler(boundPort uint16) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.serve(w, r, true)
+		if boundPort == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		h.serve(w, r, boundPort)
 	})
 }
 
-func (h *Handler) serve(w http.ResponseWriter, r *http.Request, dedicated bool) {
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16) {
+	dedicated := boundPort > 0
 	if h == nil || h.resolver == nil || !h.resolver.Enabled() || h.resolver.IsDedicatedPort() != dedicated {
 		http.NotFound(w, r)
 		return
@@ -193,7 +198,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, dedicated bool) 
 	)
 	if dedicated {
 		var ok bool
-		expectedOrigin, ok = h.resolver.ExpectedDedicatedOrigin(r.Host)
+		expectedOrigin, ok = h.resolver.ExpectedDedicatedOrigin(r.Host, boundPort)
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -217,13 +222,13 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, dedicated bool) 
 
 	if r.URL.Path == AuthPath {
 		if dedicated {
-			previewID = strings.TrimSpace(r.URL.Query().Get("preview"))
-			if !validLabel(previewID) {
-				http.Error(w, "missing or invalid preview id", http.StatusBadRequest)
+			previewID = h.resolver.PreviewForPort(boundPort)
+			if previewID == "" {
+				http.Error(w, "preview ticket invalid or expired", http.StatusUnauthorized)
 				return
 			}
 		}
-		h.handleAuth(w, r, previewID)
+		h.handleAuth(w, r, previewID, boundPort)
 		return
 	}
 
@@ -238,7 +243,10 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, dedicated bool) 
 		err    error
 	)
 	if dedicated {
-		claims, err = h.signer.verifyAny(r, now)
+		claims, err = h.signer.verifyPort(r, boundPort, now)
+		if err == nil && !h.resolver.EnsurePortPreview(boundPort, claims.PreviewID) {
+			err = errInvalidCookie
+		}
 		previewID = claims.PreviewID
 	} else {
 		claims, err = h.signer.verify(r, previewID, now)
@@ -298,7 +306,7 @@ func (h *Handler) serveAuthenticatedPreview(w http.ResponseWriter, r *http.Reque
 	h.proxyRequest(w, r, grant, cg, claims, expectedOrigin)
 }
 
-func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string) {
+func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string, boundPort uint16) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -329,7 +337,7 @@ func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID s
 		http.Error(w, "invalid preview target path", http.StatusBadRequest)
 		return
 	}
-	cookie, err := h.signer.issue(grant.ID, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now())
+	cookie, err := h.signer.issue(grant.ID, boundPort, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now())
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "previewproxy: issue cookie failed", "err", err)
 		http.Error(w, "failed to issue preview cookie", http.StatusInternalServerError)

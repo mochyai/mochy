@@ -661,7 +661,7 @@ func TestPlanPreviewTiers(t *testing.T) {
 		t.Fatalf("single with public BaseURL and no preview config = %+v, want disabled", pProxiedBase.SandboxPolicy)
 	}
 
-	// Tier 2: single with PreviewDomain uses PreviewOriginDomain.
+	// Tier 2: single with PreviewDomain uses PreviewOriginDomain and allows same-eTLD+1.
 	tier2 := proxied
 	tier2.PreviewDomain = "preview.example.com"
 	pTier2, err := Plan(BinaryServer, tier2)
@@ -669,11 +669,24 @@ func TestPlanPreviewTiers(t *testing.T) {
 		t.Fatalf("single tier 2 Plan: %v", err)
 	}
 	if pTier2.SandboxPolicy.PreviewOrigin != PreviewOriginDomain ||
+		!pTier2.SandboxPolicy.PreviewAllowSameSiteDomain ||
+		!slices.Equal(pTier2.SandboxPolicy.PreviewSiteURLs, []string{"https://mochy.example.com"}) ||
 		pTier2.SandboxPolicy.PreviewMode != PreviewModeIsolatedProxy {
 		t.Fatalf("single tier 2 policy = %+v", pTier2.SandboxPolicy)
 	}
 
-	// Tier 3: remote single with PreviewListen enables dedicated-port previews.
+	// Tier 1: cloud with PreviewDomain never allows same-eTLD+1.
+	tier1 := cloudBase
+	tier1.PreviewDomain = "mochyai.app"
+	pTier1, err := Plan(BinaryServer, tier1)
+	if err != nil {
+		t.Fatalf("cloud tier 1 Plan: %v", err)
+	}
+	if pTier1.SandboxPolicy.PreviewOrigin != PreviewOriginDomain || pTier1.SandboxPolicy.PreviewAllowSameSiteDomain {
+		t.Fatalf("cloud tier 1 policy = %+v", pTier1.SandboxPolicy)
+	}
+
+	// Tier 3: remote single with PreviewListen enables dedicated-port previews (single port & range).
 	tier3 := singleRemote
 	tier3.PreviewListen = "0.0.0.0:52539"
 	pTier3, err := Plan(BinaryServer, tier3)
@@ -681,8 +694,35 @@ func TestPlanPreviewTiers(t *testing.T) {
 		t.Fatalf("single tier 3 Plan: %v", err)
 	}
 	if pTier3.SandboxPolicy.PreviewListen != "0.0.0.0:52539" || pTier3.SandboxPolicy.PreviewOrigin != PreviewOriginDedicatedPort ||
+		!slices.Equal(pTier3.SandboxPolicy.PreviewListenAddrs, []string{"0.0.0.0:52539"}) ||
+		!slices.Equal(pTier3.SandboxPolicy.PreviewPorts, []uint16{52539}) ||
 		pTier3.SandboxPolicy.PreviewMode != PreviewModeIsolatedProxy {
 		t.Fatalf("single tier 3 policy = %+v", pTier3.SandboxPolicy)
+	}
+
+	tier3Range := singleRemote
+	tier3Range.PreviewListen = "0.0.0.0:52540-52549"
+	pTier3Range, err := Plan(BinaryServer, tier3Range)
+	if err != nil {
+		t.Fatalf("single tier 3 range Plan: %v", err)
+	}
+	if len(pTier3Range.SandboxPolicy.PreviewListenAddrs) != 10 || len(pTier3Range.SandboxPolicy.PreviewPorts) != 10 ||
+		pTier3Range.SandboxPolicy.PreviewListenAddrs[0] != "0.0.0.0:52540" ||
+		pTier3Range.SandboxPolicy.PreviewListenAddrs[9] != "0.0.0.0:52549" ||
+		pTier3Range.SandboxPolicy.PreviewPorts[0] != 52540 ||
+		pTier3Range.SandboxPolicy.PreviewPorts[9] != 52549 {
+		t.Fatalf("single tier 3 range policy = %+v", pTier3Range.SandboxPolicy)
+	}
+
+	tier3Ephemeral := singleLoopback
+	tier3Ephemeral.PreviewListen = "127.0.0.1:0"
+	pTier3Eph, err := Plan(BinaryServer, tier3Ephemeral)
+	if err != nil {
+		t.Fatalf("single tier 3 ephemeral Plan: %v", err)
+	}
+	if !slices.Equal(pTier3Eph.SandboxPolicy.PreviewListenAddrs, []string{"127.0.0.1:0"}) ||
+		len(pTier3Eph.SandboxPolicy.PreviewPorts) != 0 {
+		t.Fatalf("single tier 3 ephemeral policy = %+v", pTier3Eph.SandboxPolicy)
 	}
 
 	// Unauthenticated single local enforces loopback-only PreviewListen.
@@ -694,7 +734,7 @@ func TestPlanPreviewTiers(t *testing.T) {
 		t.Fatalf("unauth single non-loopback preview listen err = %v, want ErrAxisProviderNotAllowed", err)
 	}
 
-	// Mutual exclusion, port collisions, and form restrictions.
+	// Mutual exclusion, port collisions, invalid ranges, and form restrictions.
 	for _, tc := range []struct {
 		name    string
 		bin     Binary
@@ -723,12 +763,63 @@ func TestPlanPreviewTiers(t *testing.T) {
 			wantErr: ErrInvalidConfig,
 		},
 		{
+			name: "preview listen range collides with listen",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleRemote
+				c.PreviewListen = "0.0.0.0:52535-52540"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
 			name: "preview listen collides with metrics",
 			bin:  BinaryServer,
 			cfg: func() RawConfig {
 				c := singleLoopback
 				c.MetricsAddr = "127.0.0.1:9090"
 				c.PreviewListen = "127.0.0.1:9090"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "preview listen range collides with metrics",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleLoopback
+				c.MetricsAddr = "127.0.0.1:9090"
+				c.PreviewListen = "127.0.0.1:9085-9095"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "preview listen range end before start",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleRemote
+				c.PreviewListen = "0.0.0.0:52550-52540"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "preview listen range starting at zero",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleRemote
+				c.PreviewListen = "0.0.0.0:0-5"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "preview listen range exceeds max ports",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleRemote
+				c.PreviewListen = "0.0.0.0:52500-52600"
 				return c
 			}(),
 			wantErr: ErrInvalidConfig,
