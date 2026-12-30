@@ -258,6 +258,8 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		s.extension, err = build(ctx, ExtensionDeps{
 			DB: db, Clock: s.Clock, Channels: s.Model.Metered,
 			DeploymentChannels:       s.Model.System.Keys(),
+			DeploymentListings:       s.Model.System.Listings(),
+			ResolveSourceOrder:       s.Model.System.ResolveGroupSourceOrder,
 			ChannelCurrencies:        s.Model.System.Currencies(),
 			ChannelBalances:          s.Model.System.BalanceKeys(),
 			AccountTimeZone:          s.Profiles.TimeZone,
@@ -271,6 +273,11 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 		}
 		if s.extension.ChannelGate != nil {
 			s.Model.System.SetGate(s.extension.ChannelGate)
+		}
+		if len(s.extension.ListingPolicies) > 0 {
+			if err := s.Model.System.SetListingPolicies(s.extension.ListingPolicies); err != nil {
+				return nil, err
+			}
 		}
 		if s.extension.OnTimeZoneChanged != nil {
 			s.Profiles.SetTimeZoneHook(s.extension.OnTimeZoneChanged)

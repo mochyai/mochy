@@ -1,5 +1,7 @@
 package domain
 
+import "github.com/mochyai/mochy/internal/kernel"
+
 // Verdict is what one failed model call leads to.
 type Verdict int
 
@@ -131,6 +133,10 @@ type Failure struct {
 	// Sent reports that the request may have reached upstream (egress
 	// Observation.Sent). Evaluated with NonIdempotent to prevent double billing.
 	Sent bool
+	// AggregatePass marks an outer failure rolled up from an aggregate pass
+	// that exhausted its inner sources; source faults were already recorded on
+	// the cursor.
+	AggregatePass bool
 }
 
 // ChannelFault reports a failure attributable to this channel. A user
@@ -141,6 +147,33 @@ func (f Failure) ChannelFault() bool {
 		(!f.Skipped || f.HardTimeout || f.FaultBeforeSkip)
 }
 
+// HealthBlame reports whether this single attempt failure faults channel
+// health on a candidate of candScope called by owner, and under which
+// Scope to record it. Personal channels blame their own scope on any
+// ChannelFault; system channels share upstream and channel faults under
+// SystemScope, isolate caller first-frame timeout redlines to
+// OwnerScope(owner), and ignore caller credit exhaustion, request-content
+// refusals (400 / content_filtered), and rolled-up AggregatePass failures
+// (whose inner source faults were already merged onto the cursor).
+func (f Failure) HealthBlame(candScope Scope, owner kernel.OwnerID) (bool, Scope) {
+	if f.AggregatePass || !f.ChannelFault() {
+		return false, Scope{}
+	}
+	if !candScope.IsSystem() {
+		return true, candScope
+	}
+	if f.HardTimeout {
+		if owner != "" {
+			return true, OwnerScope(owner)
+		}
+		return true, SystemScope()
+	}
+	if f.Setup == ReasonCreditsExhausted || f.Class == FailBadRequest || f.Class == FailContentFiltered {
+		return false, Scope{}
+	}
+	return true, SystemScope()
+}
+
 // Chain is the call's place on its channels when it failed.
 type Chain struct {
 	// Calls is how many calls the channel failed in a row, this one
@@ -148,8 +181,13 @@ type Chain struct {
 	Calls, Budget int
 	// Manual: the user switches channels by hand.
 	Manual bool
-	// HadFailure records a channel fault since entering this candidate.
+	// HadFailure records an unrecovered channel health fault since entering
+	// this candidate; PriorBlame is the Scope that prior fault belonged to.
 	HadFailure bool
+	PriorBlame Scope
+	// Scope is the current candidate's scope; Owner is the caller's owner id.
+	Scope Scope
+	Owner kernel.OwnerID
 	// Next: there is a channel to move to (the one a switch names, or the
 	// next from the top not spent).
 	Next bool
@@ -172,6 +210,8 @@ type Decision struct {
 	// Blame marks a channel given up on its own failure, including when
 	// the user interrupts retries before the budget runs out.
 	Blame bool
+	// BlameScope is the health Scope to mark when Blame is true.
+	BlameScope Scope
 	// Path: giving the channel up gives up every channel sent from the
 	// same place with it (SentFrom).
 	Path   bool
@@ -229,11 +269,19 @@ func Decide(f Failure, c Chain) Decision {
 		return Decision{Verdict: End}
 	}
 	path := f.Path != ""
-	d := Decision{Verdict: Switch, Blame: f.ChannelFault(), Path: path, Reason: ReasonRetriesExhausted}
+	fault, scope := f.HealthBlame(c.Scope, c.Owner)
+	var blame bool
+	var blameScope Scope
+	switch {
+	case fault:
+		blame, blameScope = true, scope
+	case c.HadFailure && (f.Skipped || f.ChannelFault()):
+		blame, blameScope = true, c.PriorBlame
+	}
+	d := Decision{Verdict: Switch, Blame: blame, BlameScope: blameScope, Path: path, Reason: ReasonRetriesExhausted}
 	switch {
 	case f.Skipped:
 		d.Reason = ReasonSkipped
-		d.Blame = d.Blame || c.HadFailure
 	case f.Setup != "":
 		d.Reason = f.Setup
 	case path:

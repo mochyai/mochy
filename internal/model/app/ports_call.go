@@ -138,8 +138,9 @@ func (e *OutputTooLong) Unwrap() error { return e.Err }
 // failed, such as a non-streamed Responses reply whose status is failed:
 // the attempt settles Usage once, as it does for a stream's partial usage.
 type UsageError struct {
-	Usage llm.TokenUsage
-	Err   error
+	Usage    llm.TokenUsage
+	Searches int64
+	Err      error
 }
 
 func (e *UsageError) Error() string { return e.Err.Error() }

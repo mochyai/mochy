@@ -34,11 +34,19 @@ func (r ChannelRef) HealthKey() string { return string(r.ID) + "|" + r.Upstream 
 // the channels spent since a call was last served. It survives the run, so
 // a run that continues by hand, or one taken over after a crash, picks up
 // where the last left off.
+// LayerState is the persisted chain state of a single routing layer, shared
+// between the outer public route (RouteState) and an aggregate's InnerRoute.
+type LayerState struct {
+	Channel  ChannelRef
+	Failed   []string
+	ServedAt time.Time
+	WarmAt   time.Time
+	Calls    int
+}
+
 type InnerRoute struct {
-	Model   string `json:"model"`
-	Channel ChannelRef
-	Failed  []string
-	Calls   int `json:"calls,omitempty"`
+	Model string
+	LayerState
 }
 
 // RouteStop records how a run stopped on its channels so that after salvaged
@@ -86,6 +94,30 @@ type RouteState struct {
 	// Stopped records a pending channel stop (StopAllChannels / StopChannelFailed)
 	// deferred until salvaged tools from the stopped round finish executing.
 	Stopped *RouteStop
+}
+
+// SetLayer copies a single-layer persisted snapshot into s.
+func (s *RouteState) SetLayer(l LayerState) {
+	s.Channel = l.Channel
+	s.Failed = l.Failed
+	s.ServedAt = l.ServedAt
+	s.WarmAt = l.WarmAt
+	s.Calls = l.Calls
+}
+
+// InnerState projects the recorded inner source chain for pub when s applies
+// to pub (no outer switch pending and the inner group model matches).
+func (s *RouteState) InnerState(pub Candidate) *RouteState {
+	if s == nil || s.Switch || pub.Group == nil || !pub.Matches(s.Channel) || s.Inner == nil || s.Inner.Model != pub.Group.Model {
+		return nil
+	}
+	out := &RouteState{
+		Model: s.Model,
+		Run:   s.Run,
+		Admit: s.Admit,
+	}
+	out.SetLayer(s.Inner.LayerState)
+	return out
 }
 
 // Switched is where a continue with a switch away from s starts, admitted

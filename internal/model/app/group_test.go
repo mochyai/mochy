@@ -87,7 +87,7 @@ func TestGroupIsOnePublicAttempt(t *testing.T) {
 				if a.ChannelID == "own" {
 					continue
 				}
-				if a.ChannelID != "managed:public" || a.UpstreamModel != "m1" || a.Price != officialPrice.Usage() || a.LogicalID == "" || a.SourceAttempt != i%6+1 {
+				if a.ChannelID != "managed:public" || a.UpstreamModel != "m1" || !a.Price.Equal(officialPrice.Usage()) || a.LogicalID == "" || a.SourceAttempt != i%6+1 {
 					t.Fatalf("attempt %d: %+v", i, a)
 				}
 			}
@@ -242,7 +242,7 @@ func TestGroupResumeAndExplicitSwitch(t *testing.T) {
 			}
 			keys := firstGroupSourceKeys(s)
 			st := domain.RouteState{Model: "m1", Channel: domain.ChannelRef{ID: "managed:public", Upstream: "m1"}, Run: "previous",
-				Inner: &domain.InnerRoute{Model: "m1", Channel: domain.ChannelRef{ID: domain.ChannelID(keys[1]), Upstream: "m1"}}}
+				Inner: &domain.InnerRoute{Model: "m1", LayerState: domain.LayerState{Channel: domain.ChannelRef{ID: domain.ChannelID(keys[1]), Upstream: "m1"}}}}
 			if tc.sameRun {
 				st.Run = e.spec.Run
 			}
@@ -299,7 +299,7 @@ func TestGroupKeepsSalvageCountersUntilTheRoundCommits(t *testing.T) {
 	}
 	public := route.Candidates[0]
 	e.states.routes[e.spec.Branch] = domain.RouteState{Model: "m1", Run: e.spec.Run, Channel: public.Ref(), Calls: 1,
-		Inner: &domain.InnerRoute{Model: public.Group.Model, Channel: public.Group.Candidates[0].Ref(), Calls: 1}}
+		Inner: &domain.InnerRoute{Model: public.Group.Model, LayerState: domain.LayerState{Channel: public.Group.Candidates[0].Ref(), Calls: 1}}}
 	// The same run reclaims a row whose saved admit key is absent.
 	e.spec.Admit = "current"
 	e.spec.AllowSalvage = true
@@ -347,7 +347,7 @@ func TestGroupRetryRecordsSourceBeforeSendAndRefreshesHealth(t *testing.T) {
 				return fmt.Errorf("before sending the new pass, route = %+v", st)
 			}
 			newer = time.Now()
-			return e.states.MarkFailed(ctx, owner, keys[0]+"|m1", newer)
+			return e.states.MarkFailed(ctx, domain.SystemScope(), keys[0]+"|m1", newer)
 		}
 		return nil
 	})
@@ -367,7 +367,7 @@ func TestGroupRetryRecordsSourceBeforeSendAndRefreshesHealth(t *testing.T) {
 	}
 	// Another round on the same bound model reads current health before retrying:
 	// the suspect source gets fixed 2-request silent probing before switching to b.
-	delete(e.states.failures, keys[1]+"|m1")
+	e.states.clearFailure(domain.SystemScope(), keys[1]+"|m1")
 	e.sender.script[keys[0]] = failing(3, 503, "busy")
 	if _, err = agentRun(t, b, false, &switches); err != nil {
 		t.Fatal(err)

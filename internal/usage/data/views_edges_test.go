@@ -211,31 +211,36 @@ func TestRequestsCostMicroAndMultiAttemptFolding(t *testing.T) {
 		must(t, "finish single-unknown", u.finish.Do(ctx, app.FinishInput{RequestID: "single-unknown", Failure: &app.Failure{}}))
 
 		// 4. Multi-attempt logical request: attempt 1 charges 1 micro-credit (rounded up
-		// from fractional), attempt 2 charges 7 micro-credits; folded total must be 8,
-		// matching usage_balances exactly (not attempt1.Price.Cost(summed) == 1).
+		// from fractional) + 1 search at 10 micro-credits = 11; attempt 2 charges 7
+		// micro-credits + 2 searches at 10 micro-credits = 27; folded total must be 38
+		// with Searches == 3, matching usage_balances exactly.
 		u.clock.AdvanceTo(t0.Add(3 * time.Minute))
 		f1 := attr("o-cost", ref)
 		f1.ChannelID = "managed:a"
 		f1.LogicalID, f1.SourceAttempt, f1.SourceID = "lg-cost", 1, "src-1"
-		f1.Price = domain.Price{Input: 1}
+		f1.Price = domain.Price{Input: 1, Search: 10}
 		must(t, "begin fold-1", u.begin.Do(ctx, app.BeginInput{RequestID: "fold-1", Lease: ref, Attribution: f1}))
 		u.clock.AdvanceTo(t0.Add(3*time.Minute + 10*time.Second))
-		must(t, "finish fold-1", u.finish.Do(ctx, app.FinishInput{RequestID: "fold-1", Usage: known(1, 0), Failure: &app.Failure{}}))
+		u1 := known(1, 0)
+		u1.Searches = 1
+		must(t, "finish fold-1", u.finish.Do(ctx, app.FinishInput{RequestID: "fold-1", Usage: u1, Failure: &app.Failure{}}))
 
 		u.clock.AdvanceTo(t0.Add(4 * time.Minute))
 		f2 := attr("o-cost", ref)
 		f2.ChannelID = "managed:a"
 		f2.LogicalID, f2.SourceAttempt, f2.SourceID = "lg-cost", 2, "src-2"
-		f2.Price = domain.Price{Input: 1, Output: 3 * domain.MicroCredits}
+		f2.Price = domain.Price{Input: 1, Output: 3 * domain.MicroCredits, Search: 10}
 		must(t, "begin fold-2", u.begin.Do(ctx, app.BeginInput{RequestID: "fold-2", Lease: ref, Attribution: f2}))
 		end2 := t0.Add(4*time.Minute + 15*time.Second)
 		u.clock.AdvanceTo(end2)
-		must(t, "finish fold-2", u.finish.Do(ctx, app.FinishInput{RequestID: "fold-2", Usage: known(1, 2)}))
+		u2 := known(1, 2)
+		u2.Searches = 2
+		must(t, "finish fold-2", u.finish.Do(ctx, app.FinishInput{RequestID: "fold-2", Usage: u2}))
 
-		// Total balance deduction must equal sum of listed CostMicro (200 + 0 + 0 + 8 = 208).
+		// Total balance deduction must equal sum of listed CostMicro (200 + 0 + 0 + 38 = 238).
 		charged := grant - balance(t, db, "o-cost", "managed:a", 0)
-		if charged != 208 {
-			t.Fatalf("balance charged = %d, want 208", charged)
+		if charged != 238 {
+			t.Fatalf("balance charged = %d, want 238", charged)
 		}
 
 		for _, desc := range []bool{false, true} {
@@ -259,8 +264,10 @@ func TestRequestsCostMicroAndMultiAttemptFolding(t *testing.T) {
 					byID["single-priced"].CostMicro, byID["single-free"].CostMicro, byID["single-unknown"].CostMicro)
 			}
 			folded := byID["fold-1"]
-			if folded.Status != domain.StatusCompleted || !folded.EndedAt.Equal(end2) || folded.Usage != known(2, 2) || folded.CostMicro != 8 {
-				t.Fatalf("desc=%v: folded = %+v, want completed at %v usage (2,2) cost 8", desc, folded, end2)
+			wantFoldedUsage := known(2, 2)
+			wantFoldedUsage.Searches = 3
+			if folded.Status != domain.StatusCompleted || !folded.EndedAt.Equal(end2) || folded.Usage != wantFoldedUsage || folded.CostMicro != 38 {
+				t.Fatalf("desc=%v: folded = %+v, want completed at %v usage (2,2,searches=3) cost 38", desc, folded, end2)
 			}
 			wantFirst := domain.RequestID("single-priced")
 			if desc {

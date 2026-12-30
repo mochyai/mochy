@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -10,11 +11,11 @@ func TestRestoreRoundTrip(t *testing.T) {
 	if _, _, err := r.Interrupt(validAttr().AttemptID, t0); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.Finish(Finish{OutcomeCompleted, TokenUsage{Known: true, Output: 4}}, t0); err != nil {
+	if _, _, err := r.Finish(Finish{OutcomeCompleted, TokenUsage{Known: true, Output: 4, Searches: 2}}, t0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Restore(r.Snapshot())
-	if err != nil || got.Snapshot() != r.Snapshot() {
+	if err != nil || !reflect.DeepEqual(got.Snapshot(), r.Snapshot()) {
 		t.Fatalf("Restore = %+v, %v", got, err)
 	}
 }

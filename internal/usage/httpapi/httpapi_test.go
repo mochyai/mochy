@@ -284,9 +284,10 @@ func TestRequestsChannelAndOrder(t *testing.T) {
 func TestRequestsCostMicro(t *testing.T) {
 	v := fixture()
 	d := v.data["o-a"]
-	// Non-zero CostMicro from the domain/view snapshot is serialized directly.
+	// Non-zero CostMicro and Searches are serialized directly.
 	d.requests[0].CostMicro = 42
-	// Zero CostMicro is omitted.
+	d.requests[0].Usage.Searches = 3
+	// Zero CostMicro and Searches are omitted.
 	d.requests[1].CostMicro = 0
 	// Unknown usage with zero CostMicro omits cost_micro.
 	d.requests[2].Usage = domain.TokenUsage{}
@@ -300,6 +301,12 @@ func TestRequestsCostMicro(t *testing.T) {
 	rows := body["requests"].([]any)
 	if got := rows[0].(map[string]any)["cost_micro"]; got != float64(42) {
 		t.Fatalf("cost_micro = %v, want 42", got)
+	}
+	if got := rows[0].(map[string]any)["usage"].(map[string]any)["searches"]; got != float64(3) {
+		t.Fatalf("usage.searches = %v, want 3", got)
+	}
+	if _, present := rows[1].(map[string]any)["usage"].(map[string]any)["searches"]; present {
+		t.Fatalf("zero searches should be omitted, got %v", rows[1])
 	}
 	if _, present := rows[1].(map[string]any)["cost_micro"]; present {
 		t.Fatalf("zero cost_micro should be omitted, got %v", rows[1])

@@ -521,7 +521,7 @@ func responseMessage(r *responses.Response, searching, replaced bool) (*llm.Mess
 		if out.ResponseMeta != nil && out.ResponseMeta.Usage != nil {
 			u = *out.ResponseMeta.Usage
 		}
-		return nil, &app.UsageError{Usage: u, Err: err}
+		return nil, &app.UsageError{Usage: u, Searches: int64(s.search.OK), Err: err}
 	}
 	return out, nil
 }

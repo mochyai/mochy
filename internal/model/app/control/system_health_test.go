@@ -1,6 +1,7 @@
 package control
 
 import (
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -255,13 +256,13 @@ func TestOfficialChannelsModelDetailsDeduplicationAndHealth(t *testing.T) {
 		t.Fatalf("ModelDetails len = %d, want 2: %+v", len(ch.ModelDetails), ch.ModelDetails)
 	}
 	d0, d1 := ch.ModelDetails[0], ch.ModelDetails[1]
-	if d0.ID != "m-alpha" || d0.Price != (OfficialModelPrice{Input: 1.25, Cached: 0.25, CacheWrite: 1.5, Output: 5.0}) {
+	if d0.ID != "m-alpha" || !reflect.DeepEqual(d0.Price, OfficialModelPrice{Input: 1.25, Cached: 0.25, CacheWrite: 1.5, Output: 5.0}) {
 		t.Fatalf("first detail = %+v", d0)
 	}
 	if d0.Health.Status != "healthy" || d0.Health.Total != 1 || d0.Health.Succeeded != 1 || d0.Health.MedianTTFTMs == nil || *d0.Health.MedianTTFTMs != 210 {
 		t.Fatalf("first health = %+v", d0.Health)
 	}
-	if d1.ID != "m-beta" || d1.Price != (OfficialModelPrice{Input: 0.5, Cached: 0.1, Output: 2.0}) || d1.Health.Status != "idle" || d1.Health.MedianTTFTMs != nil {
+	if d1.ID != "m-beta" || !reflect.DeepEqual(d1.Price, OfficialModelPrice{Input: 0.5, Cached: 0.1, Output: 2.0}) || d1.Health.Status != "idle" || d1.Health.MedianTTFTMs != nil {
 		t.Fatalf("second detail = %+v", d1)
 	}
 }

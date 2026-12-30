@@ -129,7 +129,7 @@ func TestUserChannelFirstThenOfficialCharged(t *testing.T) {
 	if got := e.sender.channels(); !slices.Equal(got, []string{"a"}) || l.balance("managed:ds") != 0 {
 		t.Fatalf("sent %v, ds balance %d: the user's channel touched the official balance", got, l.balance("managed:ds"))
 	}
-	if b := l.begins()[0]; b.Metered != nil || b.Attribution.Price != (usagedomain.Price{}) {
+	if b := l.begins()[0]; b.Metered != nil || !b.Attribution.Price.Equal(usagedomain.Price{}) {
 		t.Fatalf("own channel begin %+v", b)
 	}
 	e.sender.script["a"] = failing(11, 503, overloaded)
@@ -143,7 +143,7 @@ func TestUserChannelFirstThenOfficialCharged(t *testing.T) {
 	bs := l.begins()
 	last := bs[len(bs)-1]
 	if len(bs) != 1+11+1 || last.Attribution.ChannelID != "managed:ds" || last.Metered == nil ||
-		last.Metered.Grant != 1000 || last.Attribution.Price != officialPrice.Usage() || last.Attribution.UpstreamModel != "deepseek-flash" {
+		last.Metered.Grant != 1000 || !last.Attribution.Price.Equal(officialPrice.Usage()) || last.Attribution.UpstreamModel != "deepseek-flash" {
 		t.Fatalf("begins %d, last %+v", len(bs), last)
 	}
 }
@@ -251,7 +251,7 @@ func TestUnmeteredOfficialIsNotRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := l.begins()[0]
-	if b.Attribution.ChannelID != "managed:ds" || b.Metered != nil || b.Attribution.Price != officialPrice.Usage() {
+	if b.Attribution.ChannelID != "managed:ds" || b.Metered != nil || !b.Attribution.Price.Equal(officialPrice.Usage()) {
 		t.Fatalf("begin %+v", b)
 	}
 }
@@ -297,8 +297,8 @@ func TestOfficialPricesEachListing(t *testing.T) {
 	}
 	bs := l.begins()
 	first, last := bs[0], bs[len(bs)-1]
-	if first.Attribution.UpstreamModel != "deepseek-flash" || first.Attribution.Price != officialPrice.Usage() ||
-		last.Attribution.UpstreamModel != "deepseek-flash-cheap" || last.Attribution.Price != cheap.Usage() {
+	if first.Attribution.UpstreamModel != "deepseek-flash" || !first.Attribution.Price.Equal(officialPrice.Usage()) ||
+		last.Attribution.UpstreamModel != "deepseek-flash-cheap" || !last.Attribution.Price.Equal(cheap.Usage()) {
 		t.Fatalf("first %+v, last %+v", first.Attribution, last.Attribution)
 	}
 	// The served request: 3 prompt tokens × 1 credit per million = 3 µ.
@@ -337,7 +337,7 @@ func TestListingPriceIncludesCatalogModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		b := l.begins()[i]
-		if b.Attribution.Price != listing.Price.Usage() || b.Attribution.UpstreamModel != "shared" {
+		if !b.Attribution.Price.Equal(listing.Price.Usage()) || b.Attribution.UpstreamModel != "shared" {
 			t.Errorf("%s: attribution %+v", listing.Model, b.Attribution)
 		}
 		wantBalance -= int64(i+1) * 100
@@ -373,7 +373,7 @@ func TestOfficialChargesCancelledStreamsAndBoundTools(t *testing.T) {
 	}
 	sr.Close()
 	bs := l.begins()
-	if len(bs) != 1 || bs[0].Metered == nil || bs[0].Attribution.Price != officialPrice.Usage() {
+	if len(bs) != 1 || bs[0].Metered == nil || !bs[0].Attribution.Price.Equal(officialPrice.Usage()) {
 		t.Fatalf("begins %+v", bs)
 	}
 	select {
@@ -850,13 +850,13 @@ func TestSystemChannelCreditPoolValidationAndMetadata(t *testing.T) {
 	}
 
 	// Terms sets BalanceID to pool key for pooled channels, and "" for solo channel.
-	if _, m := sys.Terms("managed:ch-a", "m1", "m1"); m == nil || m.Grant != usagedomain.ToMicro(10) || m.BalanceID != "managed:shared" {
+	if _, m := sys.Terms("managed:ch-a", "m1", "m1", time.Time{}); m == nil || m.Grant != usagedomain.ToMicro(10) || m.BalanceID != "managed:shared" {
 		t.Fatalf("ch-a terms = %+v", m)
 	}
-	if _, m := sys.Terms("managed:ch-b", "m1", "m1"); m == nil || m.Grant != usagedomain.ToMicro(10) || m.BalanceID != "managed:shared" {
+	if _, m := sys.Terms("managed:ch-b", "m1", "m1", time.Time{}); m == nil || m.Grant != usagedomain.ToMicro(10) || m.BalanceID != "managed:shared" {
 		t.Fatalf("ch-b terms = %+v", m)
 	}
-	if _, m := sys.Terms("managed:solo", "m1", "m1"); m == nil || m.Grant != usagedomain.ToMicro(20) || m.BalanceID != "" {
+	if _, m := sys.Terms("managed:solo", "m1", "m1", time.Time{}); m == nil || m.Grant != usagedomain.ToMicro(20) || m.BalanceID != "" {
 		t.Fatalf("solo terms = %+v", m)
 	}
 

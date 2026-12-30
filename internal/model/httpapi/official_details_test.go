@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -170,7 +171,7 @@ func TestOfficialChannelModelDetailsResponse(t *testing.T) {
 	}
 	fast := ch0.ModelDetails[0]
 	if fast.ID != "model-fast" ||
-		fast.Price != (officialModelPriceJSON{Input: 1.2, Cached: 0.3, CacheWrite: 1.5, Output: 4.8}) ||
+		!reflect.DeepEqual(fast.Price, officialModelPriceJSON{Input: 1.2, Cached: 0.3, CacheWrite: 1.5, Output: 4.8}) ||
 		fast.Health.Status != "healthy" || fast.Health.Total != 3 || fast.Health.Succeeded != 3 || fast.Health.Failed != 0 ||
 		fast.Health.MedianTTFTMs == nil || *fast.Health.MedianTTFTMs != 180 ||
 		len(fast.Health.Buckets) != 24 ||
@@ -180,7 +181,7 @@ func TestOfficialChannelModelDetailsResponse(t *testing.T) {
 	}
 	idle := ch0.ModelDetails[1]
 	if idle.ID != "model-idle" ||
-		idle.Price != (officialModelPriceJSON{Input: 0.5, Cached: 0.1, Output: 2.0}) ||
+		!reflect.DeepEqual(idle.Price, officialModelPriceJSON{Input: 0.5, Cached: 0.1, Output: 2.0}) ||
 		idle.Health.Status != "idle" || idle.Health.Total != 0 || idle.Health.MedianTTFTMs != nil {
 		t.Fatalf("idle detail = %+v", idle)
 	}
@@ -194,9 +195,87 @@ func TestOfficialChannelModelDetailsResponse(t *testing.T) {
 	}
 	dup := ch1.ModelDetails[0]
 	if dup.ID != "model-dup" ||
-		dup.Price != (officialModelPriceJSON{Input: 2.0, Cached: 0.5, Output: 6.0}) ||
+		!reflect.DeepEqual(dup.Price, officialModelPriceJSON{Input: 2.0, Cached: 0.5, Output: 6.0}) ||
 		dup.Health.Status != "unavailable" || dup.Health.Total != 2 || dup.Health.Failed != 2 || dup.Health.MedianTTFTMs != nil {
 		t.Fatalf("dup detail = %+v", dup)
+	}
+}
+
+func TestOfficialChannelModelDetailsTieredAndSearchPricing(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 1, 2, 30, 0, 0, time.UTC)
+
+	sys, err := app.NewSystemChannels([]app.SystemChannel{
+		{
+			ID:       "tiered",
+			Name:     "Tiered Channel",
+			Currency: "USD",
+			Format:   domain.FormatOpenAI,
+			BaseURL:  "https://tiered.example/v1",
+			Key:      kernel.NewSecret("sk-tiered"),
+			Models: []app.SystemListing{
+				{
+					Model: "model-rich",
+					Price: app.Price{
+						Input:      2.0,
+						Cached:     0.2,
+						CacheWrite: 2.5,
+						Output:     10.0,
+						Search:     0.012,
+						Tiers: []app.PriceTier{
+							{AboveTokens: 100_000, Input: 4.0, Cached: 0.4, CacheWrite: 5.0, Output: 15.0},
+						},
+					},
+				},
+				{
+					Model: "model-plain",
+					Price: app.Price{Input: 1.0, Cached: 0.1, Output: 4.0},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f := newFakes()
+	f.services.Settings = app.NewSettings(f.settings,
+		app.WithCatalog(f.services.Catalog),
+		app.WithSystem(sys),
+		app.WithClock(fixedClock{now: now}),
+	)
+
+	w := do(t, f.handler(), alice, "GET", "/channels/official", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /channels/official = %d %s", w.Code, w.Body.String())
+	}
+
+	// Verify omitempty on plain model.
+	var raw struct {
+		Channels []struct {
+			ModelDetails []map[string]any `json:"model_details"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	plainPrice := raw.Channels[0].ModelDetails[1]["price"].(map[string]any)
+	for _, key := range []string{"search", "tiers"} {
+		if _, exists := plainPrice[key]; exists {
+			t.Fatalf("plain model unexpectedly emitted %q: %v", key, plainPrice)
+		}
+	}
+
+	var typed struct {
+		Channels []officialChannelJSON `json:"channels"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &typed); err != nil {
+		t.Fatal(err)
+	}
+	rich := typed.Channels[0].ModelDetails[0].Price
+	if rich.Input != 2.0 || rich.Output != 10.0 || rich.Search != 0.012 ||
+		len(rich.Tiers) != 1 || rich.Tiers[0].AboveTokens != 100_000 || rich.Tiers[0].Input != 4.0 {
+		t.Fatalf("tiered price = %+v", rich)
 	}
 }
 

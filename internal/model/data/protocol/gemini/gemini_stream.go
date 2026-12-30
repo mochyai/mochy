@@ -20,8 +20,15 @@ import (
 )
 
 // geminiSearchKey is where a search reply keeps the web pages its
-// grounding cites, in order; only geminiFound reads it (redundantExtras).
+// grounding cites and its search query count; only geminiFound reads it
+// (redundantExtras).
 const geminiSearchKey = "gemini-search"
+
+type geminiSearchPayload struct {
+	pages           []genai.GroundingChunkWeb
+	queries         int
+	queriesExplicit bool
+}
 
 // geminiTop is a response object's top level, each field as raw JSON, so a
 // field of a bad shape fails only where it is read and the usage beside it
@@ -40,7 +47,8 @@ type geminiCandidate struct {
 	} `json:"content"`
 	FinishReason      genai.FinishReason `json:"finishReason"`
 	GroundingMetadata *struct {
-		GroundingChunks []*struct {
+		WebSearchQueries []string `json:"webSearchQueries"`
+		GroundingChunks  []*struct {
 			Web *genai.GroundingChunkWeb `json:"web"`
 		} `json:"groundingChunks"`
 	} `json:"groundingMetadata"`
@@ -61,9 +69,11 @@ type geminiChunk struct {
 	callSigs    map[string][]byte
 	callSigList [][]byte
 	// lastSig is the last signature on a part that is no call.
-	lastSig []byte
-	finish  string
-	pages   []genai.GroundingChunkWeb
+	lastSig         []byte
+	finish          string
+	pages           []genai.GroundingChunkWeb
+	queries         int
+	queriesExplicit bool
 }
 
 // readGeminiChunk reads one response object, in the order that keeps what
@@ -107,20 +117,24 @@ func readGeminiChunk(data []byte, top *geminiTop, calls *int) (geminiChunk, erro
 	if cand == nil {
 		return c, geminiBroken("its first candidate is null", data)
 	}
-	if cand.Content != nil {
-		for _, raw := range cand.Content.Parts {
-			if err := c.part(raw, calls); err != nil {
-				return c, fmt.Errorf("%w: %s", err, codec.ReplyExcerpt(data))
-			}
-		}
-	}
 	if f := cand.FinishReason; f != "" && f != genai.FinishReasonUnspecified {
 		c.finish = string(f)
 	}
 	if g := cand.GroundingMetadata; g != nil {
+		if g.WebSearchQueries != nil {
+			c.queriesExplicit = true
+			c.queries = len(g.WebSearchQueries)
+		}
 		for _, ch := range g.GroundingChunks {
 			if ch != nil && ch.Web != nil {
 				c.pages = append(c.pages, *ch.Web)
+			}
+		}
+	}
+	if cand.Content != nil {
+		for _, raw := range cand.Content.Parts {
+			if err := c.part(raw, calls); err != nil {
+				return c, fmt.Errorf("%w: %s", err, codec.ReplyExcerpt(data))
 			}
 		}
 	}
@@ -298,21 +312,30 @@ func geminiUsage(raw json.RawMessage) (*llm.TokenUsage, error) {
 		return nil, nil
 	}
 	var u struct {
-		Prompt     json.RawMessage `json:"promptTokenCount"`
-		Cached     json.RawMessage `json:"cachedContentTokenCount"`
-		Candidates json.RawMessage `json:"candidatesTokenCount"`
-		Thoughts   json.RawMessage `json:"thoughtsTokenCount"`
-		ToolUse    json.RawMessage `json:"toolUsePromptTokenCount"`
-		Total      json.RawMessage `json:"totalTokenCount"`
+		Prompt        json.RawMessage `json:"promptTokenCount"`
+		Cached        json.RawMessage `json:"cachedContentTokenCount"`
+		CacheWrite    json.RawMessage `json:"cacheWriteTokenCount"`
+		CacheCreation json.RawMessage `json:"cacheCreationTokenCount"`
+		Candidates    json.RawMessage `json:"candidatesTokenCount"`
+		Thoughts      json.RawMessage `json:"thoughtsTokenCount"`
+		ToolUse       json.RawMessage `json:"toolUsePromptTokenCount"`
+		Total         json.RawMessage `json:"totalTokenCount"`
 	}
 	if err := json.Unmarshal(raw, &u); err != nil {
 		return nil, fmt.Errorf("protocol: gemini usage does not decode: %w", err)
 	}
 	var c codec.UsageCounts
 	thoughts := c.Count(string(u.Thoughts))
+	cwRaw := bytes.TrimSpace(u.CacheWrite)
+	if len(cwRaw) == 0 || string(cwRaw) == "null" {
+		cwRaw = u.CacheCreation
+	}
 	out := &llm.TokenUsage{
-		PromptTokens:            c.Sum(c.Count(string(u.Prompt)), c.Count(string(u.ToolUse))),
-		PromptTokenDetails:      llm.PromptTokenDetails{CachedTokens: c.Count(string(u.Cached))},
+		PromptTokens: c.Sum(c.Count(string(u.Prompt)), c.Count(string(u.ToolUse))),
+		PromptTokenDetails: llm.PromptTokenDetails{
+			CachedTokens:     c.Count(string(u.Cached)),
+			CacheWriteTokens: c.Count(string(cwRaw)),
+		},
 		CompletionTokens:        c.Sum(c.Count(string(u.Candidates)), thoughts),
 		TotalTokens:             c.Count(string(u.Total)),
 		CompletionTokensDetails: llm.CompletionTokensDetails{ReasoningTokens: thoughts},
@@ -331,16 +354,18 @@ func geminiUsage(raw json.RawMessage) (*llm.TokenUsage, error) {
 // reply is whole there once a chunk gave a finish reason, which goes, with
 // a search's pages, on the last chunk.
 type geminiStream struct {
-	emit           func(*llm.Message)
-	searching      bool
-	calls          int
-	signed         bool
-	finish         string
-	filtered       bool
-	filteredReason string
-	settled        bool
-	pages          []genai.GroundingChunkWeb
-	split          geminiSplitState
+	emit            func(*llm.Message)
+	searching       bool
+	calls           int
+	signed          bool
+	finish          string
+	filtered        bool
+	filteredReason  string
+	settled         bool
+	pages           []genai.GroundingChunkWeb
+	queries         int
+	queriesExplicit bool
+	split           geminiSplitState
 }
 
 func (s *geminiStream) handle(data []byte) (end bool, err error) {
@@ -352,6 +377,11 @@ func (s *geminiStream) handle(data []byte) (end bool, err error) {
 	c, err := readGeminiChunk(data, &top, &s.calls)
 	if c.usage != nil {
 		s.emit(&llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{Usage: c.usage}})
+	}
+	s.pages = append(s.pages, c.pages...)
+	s.queries += c.queries
+	if c.queriesExplicit {
+		s.queriesExplicit = true
 	}
 	if err != nil {
 		return false, err
@@ -380,7 +410,6 @@ func (s *geminiStream) handle(data []byte) (end bool, err error) {
 			s.filteredReason = c.finish
 		}
 	}
-	s.pages = append(s.pages, c.pages...)
 	return false, nil
 }
 
@@ -397,7 +426,7 @@ func (s *geminiStream) eof() bool {
 	out := &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: finish}}
 	extra := map[string]any{}
 	if s.searching {
-		extra[geminiSearchKey] = s.pages
+		extra[geminiSearchKey] = geminiSearchPayload{pages: s.pages, queries: s.queries, queriesExplicit: s.queriesExplicit}
 	}
 	if sigs := s.split.allCallSigs(); len(sigs) > 0 {
 		extra[geminiCallSigList] = sigs
@@ -420,7 +449,7 @@ func (s *geminiStream) onAbort() bool {
 			s.settled = true
 			out := &llm.Message{Role: llm.Assistant, ResponseMeta: &llm.ResponseMeta{FinishReason: s.filteredReason}}
 			if s.searching {
-				out.Extra = map[string]any{geminiSearchKey: s.pages}
+				out.Extra = map[string]any{geminiSearchKey: geminiSearchPayload{pages: s.pages, queries: s.queries, queriesExplicit: s.queriesExplicit}}
 			}
 			s.emit(out)
 		}
@@ -430,6 +459,11 @@ func (s *geminiStream) onAbort() bool {
 		return false
 	}
 	s.settled = true
+	if s.searching && (s.queries > 0 || (!s.queriesExplicit && len(s.pages) > 0)) {
+		s.emit(&llm.Message{Role: llm.Assistant, Extra: map[string]any{
+			geminiSearchKey: geminiSearchPayload{pages: s.pages, queries: s.queries, queriesExplicit: s.queriesExplicit},
+		}})
+	}
 	if sp := s.split.buildSplit(""); sp != nil {
 		s.emit(codec.SplitOnlyFrame(sp))
 	}
@@ -460,10 +494,21 @@ func (m *geminiModel) reply(data []byte, top *geminiTop) (*llm.Message, error) {
 	var calls int
 	c, err := readGeminiChunk(data, top, &calls)
 	fail := func(err error) error {
-		if c.usage == nil {
+		var searches int64
+		if m.cfg.Search != nil {
+			searches = int64(c.queries)
+			if searches == 0 && !c.queriesExplicit && len(c.pages) > 0 {
+				searches = 1
+			}
+		}
+		if c.usage == nil && searches == 0 {
 			return err
 		}
-		return &app.UsageError{Usage: *c.usage, Err: err}
+		var u llm.TokenUsage
+		if c.usage != nil {
+			u = *c.usage
+		}
+		return &app.UsageError{Usage: u, Searches: searches, Err: err}
 	}
 	if err != nil {
 		return nil, fail(err)
@@ -488,7 +533,7 @@ func (m *geminiModel) reply(data []byte, top *geminiTop) (*llm.Message, error) {
 		extra[geminiPartSignatures] = c.partSigs
 	}
 	if m.cfg.Search != nil {
-		extra[geminiSearchKey] = c.pages
+		extra[geminiSearchKey] = geminiSearchPayload{pages: c.pages, queries: c.queries, queriesExplicit: c.queriesExplicit}
 	}
 	if domain.ClassifyFinish(c.finish).CutAtLength() {
 		if sp := geminiSplitFromChunk(c); sp != nil {
@@ -507,8 +552,8 @@ func (m *geminiModel) reply(data []byte, top *geminiTop) (*llm.Message, error) {
 // it is a bare host name, as the Gemini API's titles usually are.
 func geminiFound(m *llm.Message) app.SearchFound {
 	var found app.SearchFound
-	pages, _ := m.Extra[geminiSearchKey].([]genai.GroundingChunkWeb)
-	for _, w := range pages {
+	payload, _ := m.Extra[geminiSearchKey].(geminiSearchPayload)
+	for _, w := range payload.pages {
 		if w.URI == "" {
 			continue
 		}
@@ -517,6 +562,10 @@ func geminiFound(m *llm.Message) app.SearchFound {
 			site = w.Title
 		}
 		found.Hits = append(found.Hits, domain.SearchHit{Title: w.Title, URL: w.URI, Site: site})
+	}
+	found.Queries = payload.queries
+	if found.Queries == 0 && !payload.queriesExplicit && len(found.Hits) > 0 {
+		found.Queries = 1
 	}
 	return found
 }

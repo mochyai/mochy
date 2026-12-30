@@ -71,6 +71,11 @@ type (
 	SystemChannel             = control.SystemChannel
 	SystemListing             = control.SystemListing
 	Price                     = control.Price
+	PriceTier                 = control.PriceTier
+	PriceAt                   = control.PriceAt
+	SourceOrderAt             = control.SourceOrderAt
+	ListingPolicy             = control.ListingPolicy
+	DeploymentListing         = control.DeploymentListing
 	SystemChannels            = control.SystemChannels
 	ChannelAccess             = control.ChannelAccess
 	ChannelGate               = control.ChannelGate

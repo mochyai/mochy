@@ -364,7 +364,9 @@ func (m *candidateModel) Generate(ctx context.Context, input []*llm.Message, opt
 		}
 		var billedErr *UsageError
 		if errors.As(err, &billedErr) {
-			return nil, a.failWithUsage(ctx, cause, false, partialUsage(billedErr.Usage))
+			u := partialUsage(billedErr.Usage)
+			u.Searches = billedErr.Searches
+			return nil, a.failWithUsage(ctx, cause, false, u)
 		}
 		return nil, a.fail(ctx, cause, false)
 	}
@@ -388,11 +390,26 @@ func (m *candidateModel) Generate(ctx context.Context, input []*llm.Message, opt
 	return out, nil
 }
 
+func searchQueriesOf(m *llm.Message) int64 {
+	if m == nil {
+		return 0
+	}
+	if found, ok := m.Extra[SearchFoundExtra].(SearchFound); ok && found.Queries > 0 {
+		return int64(found.Queries)
+	}
+	return 0
+}
+
 func usageOf(m *llm.Message) usagedomain.TokenUsage {
-	if m == nil || m.ResponseMeta == nil {
+	if m == nil {
 		return usagedomain.TokenUsage{}
 	}
-	return usageFrom(m.ResponseMeta.Usage)
+	var u usagedomain.TokenUsage
+	if m.ResponseMeta != nil {
+		u = usageFrom(m.ResponseMeta.Usage)
+	}
+	u.Searches = searchQueriesOf(m)
+	return u
 }
 
 // generate bounds the reply by the per-request first-frame limit. An
@@ -420,11 +437,16 @@ func (a *attempt) generate(ctx context.Context, opts []llm.ModelOption) (*llm.Me
 	// that billed first, failed or whole, keeps its usage for the
 	// settlement.
 	var billedErr *UsageError
+	searches := searchQueriesOf(out)
 	switch {
 	case errors.As(err, &billedErr):
-		return out, &UsageError{Usage: billedErr.Usage, Err: cause}
-	case err == nil && out != nil && out.ResponseMeta != nil && out.ResponseMeta.Usage != nil:
-		return out, &UsageError{Usage: *out.ResponseMeta.Usage, Err: cause}
+		return out, &UsageError{Usage: billedErr.Usage, Searches: max(billedErr.Searches, searches), Err: cause}
+	case err == nil && out != nil && ((out.ResponseMeta != nil && out.ResponseMeta.Usage != nil) || searches > 0):
+		var tok llm.TokenUsage
+		if out.ResponseMeta != nil && out.ResponseMeta.Usage != nil {
+			tok = *out.ResponseMeta.Usage
+		}
+		return out, &UsageError{Usage: tok, Searches: searches, Err: cause}
 	}
 	return out, cause
 }

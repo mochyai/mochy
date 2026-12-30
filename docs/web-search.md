@@ -92,7 +92,7 @@ model 上下文导出一个用例：在给定模型的路由上发一次带搜�
 - 域名过滤：anthropic 交给 provider；openairesponses 只把允许名单交给 provider，屏蔽名单在拿到命中后过滤；其他协议在拿到命中后按域名过滤。
 - 候选渠道里协议不支持搜索的，这次调用跳过它；一个都不剩就报“不可用”。
 - 结果格式和 firecrawl 完全相同（`domain.SearchText`），所以模型看不出后端换了。
-- 这次内部调用的 token 记在本轮的租约下，用途 `web_search`。Anthropic 按次收的搜索费不在 token 价格里，用量页面这次不显示它（已知缺口，记进 `docs/verification.md`）。
+- 这次内部调用的 token 和可计费原生搜索次数记在本轮的租约下，用途 `web_search`：`protocol` 按协议统计实际执行的搜索查询数（`anthropic` 计非错误 `web_search_tool_result` 块数、`openairesponses` 计已完成的 `web_search_call` 数、`google` 计 `groundingMetadata.webSearchQueries` 数并在缺省但有 grounding 命中时按 1 次兜底、`openrouter` 每次搜索回复计 1 次），`usage` 持久化 `searches` 并按模型配置的 `search_price` 与 token 费用一并扣费，用量接口返回 `usage.searches`。
 
 ### 5.1 托管搜索提供商
 

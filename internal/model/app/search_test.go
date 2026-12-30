@@ -7,12 +7,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	egressdomain "github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
@@ -400,5 +402,88 @@ func TestSearchFollowsLeaseSourceAcrossHandoff(t *testing.T) {
 	}
 	if !slices.Equal(seen, []kernel.LeaseRef{g1, g2}) {
 		t.Fatalf("leases seen by Begin = %v, want [%v %v]", seen, g1, g2)
+	}
+}
+
+// Router.Search bills per-call native search fees alongside token usage and
+// freezes the channel's configured price at Begin.
+func TestSearchBillsQueriesAndFreezesPrice(t *testing.T) {
+	t.Parallel()
+	e, _ := searchEnv(t, nil)
+	sys, err := NewSystemChannels([]SystemChannel{{
+		ID:      "srv",
+		Format:  domain.FormatGoogle,
+		BaseURL: "https://srv.example",
+		Key:     kernel.NewSecret("k-srv"),
+		Models: []SystemListing{{
+			Model: "m1",
+			Price: Price{
+				Input:  1.0,
+				Output: 5.0,
+				Search: 0.01,
+			},
+		}},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var begun usageapp.BeginInput
+	var finished usageapp.FinishInput
+	log := e.usage.log()
+	origBegin, origFinish := log.Begin, log.Finish
+	log.Begin = beginFunc(func(ctx context.Context, in usageapp.BeginInput) error {
+		begun = in
+		return origBegin.Do(ctx, in)
+	})
+	log.Finish = finishFunc(func(ctx context.Context, in usageapp.FinishInput) error {
+		finished = in
+		return origFinish.Do(ctx, in)
+	})
+
+	at := time.Date(2026, 12, 29, 2, 0, 0, 0, time.UTC)
+	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, log, true,
+		WithSystem(sys), WithClock(logicalclock.New(at)), noBackoff)
+	e.chats.found = &SearchFound{
+		Hits:    []domain.SearchHit{{Title: "ok", URL: "https://go.dev"}},
+		Queries: 2,
+	}
+
+	if _, err := e.router.Search(context.Background(), searchCall(e), SearchQuery{Text: "q"}); err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	wantPrice := usagedomain.Price{
+		Input:  usagedomain.ToMicro(1.0),
+		Output: usagedomain.ToMicro(5.0),
+		Search: usagedomain.ToMicro(0.01),
+	}
+	if !begun.Attribution.Price.Equal(wantPrice) {
+		t.Fatalf("frozen Begin price = %+v, want %+v", begun.Attribution.Price, wantPrice)
+	}
+	if finished.Usage.Searches != 2 || finished.Usage.Input != 3 || finished.Usage.Output != 2 {
+		t.Fatalf("finished usage = %+v, want input=3 output=2 searches=2", finished.Usage)
+	}
+	// Token cost: ceil((3*1_000_000 + 2*5_000_000) / 1_000_000) = 13 micro-credits;
+	// Search cost: 2 * 10_000 = 20_000 micro-credits -> total 20_013 micro-credits.
+	if got, want := begun.Attribution.Price.Cost(finished.Usage), int64(20_013); got != want {
+		t.Fatalf("billed cost = %d micro-credits, want %d", got, want)
+	}
+
+	// Cancel race: if context cancels right as the upstream search reply lands,
+	// failed settlement must still record the executed search queries.
+	ctx, cancel := context.WithCancel(context.Background())
+	e.chats.foundFor = func(ModelConfig) *SearchFound {
+		cancel()
+		return &SearchFound{
+			Hits:    []domain.SearchHit{{Title: "late", URL: "https://go.dev"}},
+			Queries: 2,
+		}
+	}
+	finished = usageapp.FinishInput{}
+	if _, err := e.router.Search(ctx, searchCall(e), SearchQuery{Text: "q"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Search err = %v, want context.Canceled", err)
+	}
+	if finished.Failure == nil || !finished.Failure.Cancelled || finished.Usage.Searches != 2 || finished.Usage.Input != 3 {
+		t.Fatalf("canceled settlement = %+v, want cancelled with input=3 searches=2", finished)
 	}
 }

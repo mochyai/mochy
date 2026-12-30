@@ -43,14 +43,16 @@ type SearchRequest struct {
 // SearchFound. A client asked to search always sets it.
 const SearchFoundExtra = "_mochy_search_found"
 
-// SearchFound is what one request's search found. Failure is the
-// provider's reason when no search it ran succeeded; FailureClass, when
-// non-empty, marks a transient upstream search failure (such as
-// too_many_requests or unavailable) that should retry and fail over while
-// keeping the request's billed token usage. Empty Hits with no Failure is
-// a search that ran and found nothing.
+// SearchFound is what one request's search found. Queries is the count of
+// billable provider web search queries executed in this call (0 when no search
+// ran or every search failed). Failure is the provider's reason when no search
+// it ran succeeded; FailureClass, when non-empty, marks a transient upstream
+// search failure (such as too_many_requests or unavailable) that should retry
+// and fail over while keeping the request's billed token usage. Empty Hits
+// with no Failure is a search that ran and found nothing.
 type SearchFound struct {
 	Hits         []domain.SearchHit
+	Queries      int
 	Failure      string
 	FailureClass domain.FailureClass
 }

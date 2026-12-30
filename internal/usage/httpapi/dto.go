@@ -22,6 +22,7 @@ type tokensJSON struct {
 	CacheWrite  int64 `json:"cache_write"`
 	Output      int64 `json:"output"`
 	Reasoning   int64 `json:"reasoning"`
+	Searches    int64 `json:"searches,omitempty"`
 }
 
 func countsOut(c domain.Counts) countsJSON {
@@ -29,7 +30,7 @@ func countsOut(c domain.Counts) countsJSON {
 }
 
 func tokensOut(t domain.Tokens) tokensJSON {
-	return tokensJSON{t.Input, t.CachedInput, t.CacheWrite, t.Output, t.Reasoning}
+	return tokensJSON{Input: t.Input, CachedInput: t.CachedInput, CacheWrite: t.CacheWrite, Output: t.Output, Reasoning: t.Reasoning}
 }
 
 type hourJSON struct {
@@ -96,6 +97,7 @@ func requestOut(s app.RequestRow) requestJSON {
 	}
 	if s.Usage.Known {
 		t := tokensOut(s.Usage.Counted())
+		t.Searches = s.Usage.Searches
 		out.Usage = &t
 	}
 	return out

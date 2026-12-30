@@ -6,6 +6,7 @@ import type {
   OfficialChannelModelHealth,
   OfficialChannelModelHealthBucket,
   OfficialChannelModelPrice,
+  OfficialModelPriceTier,
   ProbeResult,
   ProbeTarget,
   Provider,
@@ -222,11 +223,21 @@ export const reorderProviders = async (ids: string[]): Promise<void> => {
   await chatApiClient.post('/api/channels/reorder', { ids })
 }
 
+interface ApiOfficialPriceTier {
+  above_tokens: number
+  input?: number
+  cached?: number
+  cache_write?: number
+  output?: number
+}
+
 interface ApiOfficialChannelModelPrice {
   input?: number
   cached?: number
   cache_write?: number
   output?: number
+  search?: number
+  tiers?: ApiOfficialPriceTier[]
 }
 
 interface ApiOfficialChannelModelHealthBucket {
@@ -269,12 +280,28 @@ const OFFICIAL_HEALTH_STATUSES = new Set<OfficialChannelModelHealth['status']>([
   'unavailable',
 ])
 
+const officialPriceTiersFromApi = (
+  tiers?: ApiOfficialPriceTier[]
+): OfficialModelPriceTier[] | undefined => {
+  if (!Array.isArray(tiers) || tiers.length === 0) return undefined
+  return tiers.map((t) => ({
+    aboveTokens: t.above_tokens,
+    input: t.input ?? 0,
+    cached: t.cached ?? 0,
+    output: t.output ?? 0,
+    ...(t.cache_write != null ? { cacheWrite: t.cache_write } : {}),
+  }))
+}
+
 const officialChannelModelFromApi = (m: ApiOfficialChannelModel): OfficialChannelModel => {
+  const tiers = officialPriceTiersFromApi(m.price?.tiers)
   const price: OfficialChannelModelPrice = {
     input: m.price?.input ?? 0,
     cached: m.price?.cached ?? 0,
     output: m.price?.output ?? 0,
     ...(m.price?.cache_write != null ? { cacheWrite: m.price.cache_write } : {}),
+    ...(m.price?.search != null ? { search: m.price.search } : {}),
+    ...(tiers ? { tiers } : {}),
   }
   const status =
     m.health?.status && OFFICIAL_HEALTH_STATUSES.has(m.health.status) ? m.health.status : 'idle'

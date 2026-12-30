@@ -26,7 +26,9 @@ var callbackRegistrationPoints = map[string]string{
 // permitted when wired by an extension and are not flagged as stale when no
 // extension is linked.
 var extensionCallbackRegistrationPoints = map[string]string{
-	"environment/app.SandboxGate": "environment checks an optional deployment-extension gate before opening a sandbox; environment knows nothing of policy extensions",
+	"environment/app.SandboxGate":     "environment checks an optional deployment-extension gate before opening a sandbox; environment knows nothing of policy extensions",
+	"model/app/control.PriceAt":       "model resolves per-request deployment pricing via an optional deployment-extension hook; model knows nothing of commercial pricing strategies",
+	"model/app/control.SourceOrderAt": "model resolves dynamic aggregate source priority via an optional deployment-extension hook; model knows nothing of commercial routing schedules",
 }
 
 // callbackEdge is one statically resolved wiring of a higher-or-equal-layer

@@ -5,16 +5,48 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
+type modelSourceOrder struct {
+	base   []domain.BindingRef
+	policy SourceOrderAt
+}
+
 type sourceGroup struct {
-	orders  map[string][]domain.BindingRef
+	byID    map[string]domain.ChannelID
+	routes  map[string]modelSourceOrder
 	sources *SystemChannels
 	policy  domain.RetryPolicy
+}
+
+func resolveSourceOrder(prefs []domain.BindingRef, bindings []domain.ModelBinding, byID map[string]domain.ChannelID, model string) ([]domain.BindingRef, error) {
+	if len(prefs) == 0 {
+		return nil, nil
+	}
+	out := make([]domain.BindingRef, 0, len(prefs))
+	for _, pref := range prefs {
+		ch := byID[string(pref.Channel)]
+		matched := false
+		for _, b := range bindings {
+			if b.Channel != ch || pref.Upstream != "" && pref.Upstream != b.Upstream {
+				continue
+			}
+			if slices.Contains(out, b.Ref()) {
+				return nil, fmt.Errorf("duplicate binding in source order on %q", model)
+			}
+			out = append(out, b.Ref())
+			matched = true
+		}
+		if !matched {
+			return nil, fmt.Errorf("unknown binding in source order on %q", model)
+		}
+	}
+	return out, nil
 }
 
 func compileGroup(sc SystemChannel, hashKey []byte) (*sourceGroup, error) {
@@ -44,7 +76,7 @@ func compileGroup(sc SystemChannel, hashKey []byte) (*sourceGroup, error) {
 		inner.entries[i].ID = source.ID
 		byID[source.ID] = inner.entries[i].id
 	}
-	orders := map[string][]domain.BindingRef{}
+	routes := map[string]modelSourceOrder{}
 	published := map[string]bool{}
 	for _, l := range sc.Models {
 		key := l.Upstream
@@ -55,29 +87,17 @@ func compileGroup(sc SystemChannel, hashKey []byte) (*sourceGroup, error) {
 			return nil, fmt.Errorf("invalid published model %q in %q", l.Model, sc.ID)
 		}
 		bindings, _ := inner.Bindings(key)
-		for _, pref := range l.SourceOrder {
-			ch := byID[string(pref.Channel)]
-			matched := false
-			for _, b := range bindings {
-				if b.Channel != ch || pref.Upstream != "" && pref.Upstream != b.Upstream {
-					continue
-				}
-				if slices.Contains(orders[l.Model], b.Ref()) {
-					return nil, fmt.Errorf("duplicate binding in source order on %q", l.Model)
-				}
-				orders[l.Model] = append(orders[l.Model], b.Ref())
-				matched = true
-			}
-			if !matched {
-				return nil, fmt.Errorf("unknown binding in source order on %q", l.Model)
-			}
+		baseOrder, err := resolveSourceOrder(l.SourceOrder, bindings, byID, l.Model)
+		if err != nil {
+			return nil, err
 		}
+		routes[l.Model] = modelSourceOrder{base: baseOrder}
 		published[l.Model] = true
 	}
-	return &sourceGroup{orders: orders, sources: inner, policy: p}, nil
+	return &sourceGroup{byID: byID, routes: routes, sources: inner, policy: p}, nil
 }
 
-func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.CatalogModel, bs []domain.ModelBinding, ready map[domain.Location]domain.Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel, search bool) map[domain.BindingRef]*domain.SourceRoute {
+func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.CatalogModel, bs []domain.ModelBinding, ready map[domain.Location]domain.Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel, search bool, userPolicy domain.RoutingPolicy, now time.Time) map[domain.BindingRef]*domain.SourceRoute {
 	var out map[domain.BindingRef]*domain.SourceRoute
 	for _, b := range bs {
 		e := s.entry(b.Channel)
@@ -85,21 +105,30 @@ func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.
 			continue
 		}
 		bindings, channels := e.group.sources.Bindings(b.Upstream)
-		snap := model.Snapshot()
-		snap.Caps = model.EffectiveCapabilities(bundle)
-		snap.ClientKey = b.Upstream
-		snap.Bindings = bindings
-		snap.Priority = domain.Priority{Enabled: true, Order: e.group.orders[model.ClientKey()]}
-		inner := domain.RestoreCatalogModel(snap)
-		var (
-			route domain.Route
-			err   error
-		)
-		if search {
-			route, err = domain.ResolveSearchOrdered(bundle, inner, channels, nil, nil, ready, owner, want)
-		} else {
-			route, err = domain.ResolveOrdered(bundle, inner, channels, nil, nil, ready, owner, want) // an unavailable internal route marks only its entry unavailable
+		mso := e.group.routes[model.ClientKey()]
+		baseSnap := model.Snapshot()
+		baseSnap.Caps = model.EffectiveCapabilities(bundle)
+		baseSnap.ClientKey = b.Upstream
+		baseSnap.Bindings = bindings
+		resolveOrder := func(order []domain.BindingRef) (domain.Route, error) {
+			snap := baseSnap
+			snap.Priority = domain.Priority{Enabled: true, Order: order}
+			inner := domain.RestoreCatalogModel(snap)
+			if search {
+				return domain.ResolveSearchWithGroups(bundle, inner, channels, nil, nil, ready, owner, want, nil, userPolicy)
+			}
+			return domain.ResolveWithGroups(bundle, inner, channels, nil, nil, ready, owner, want, nil, userPolicy) // an unavailable internal route marks only its entry unavailable
 		}
+		order := mso.base
+		var nextChange time.Time
+		if mso.policy != nil && !now.IsZero() {
+			var dyn []domain.BindingRef
+			dyn, nextChange = mso.policy(now)
+			if dyn != nil {
+				order = dyn
+			}
+		}
+		route, err := resolveOrder(order)
 		var skip domain.SkipReason
 		if err != nil {
 			route.Candidates = nil
@@ -107,10 +136,59 @@ func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.
 				skip = domain.SkipFormat
 			}
 		}
+		var primaryUntil time.Time
+		if err == nil && len(route.Candidates) > 0 && mso.policy != nil && !nextChange.IsZero() && !now.IsZero() && userPolicy.StickyTTL > 0 {
+			const maxLookaheadSteps = 32
+			avail := make(map[domain.BindingRef]domain.ChannelRef, len(route.Candidates))
+			for _, c := range route.Candidates {
+				ref := domain.BindingRef{Channel: c.Channel, Upstream: c.Upstream}
+				if _, seen := avail[ref]; !seen {
+					avail[ref] = c.Ref()
+				}
+			}
+			var defaultTop domain.ChannelRef
+			for _, bb := range bindings {
+				if ch, ok := avail[bb.Ref()]; ok {
+					defaultTop = ch
+					break
+				}
+			}
+			topFor := func(ord []domain.BindingRef) domain.ChannelRef {
+				for _, ref := range ord {
+					if ch, ok := avail[ref]; ok {
+						return ch
+					}
+				}
+				return defaultTop
+			}
+			curTop := route.Candidates[0].Ref()
+			horizon := now.Add(userPolicy.StickyTTL + 15*time.Minute)
+			for steps, t := 0, nextChange; steps < maxLookaheadSteps && !t.IsZero() && t.After(now) && !t.After(horizon); steps++ {
+				nextOrder, afterT := mso.policy(t)
+				if nextOrder == nil {
+					nextOrder = mso.base
+				}
+				if top := topFor(nextOrder); top.ID != "" && top != curTop {
+					primaryUntil = t
+					break
+				}
+				if !afterT.After(t) {
+					break
+				}
+				t = afterT
+			}
+		}
 		if out == nil {
 			out = map[domain.BindingRef]*domain.SourceRoute{}
 		}
-		out[b.Ref()] = &domain.SourceRoute{Name: e.Name, Model: b.Upstream, Location: domain.Location{Kind: egressdomain.LocationServer}, Candidates: route.Candidates, Skip: skip}
+		out[b.Ref()] = &domain.SourceRoute{
+			Name:         e.Name,
+			Model:        b.Upstream,
+			Location:     domain.Location{Kind: egressdomain.LocationServer},
+			Candidates:   route.Candidates,
+			Skip:         skip,
+			PrimaryUntil: primaryUntil,
+		}
 	}
 	return out
 }

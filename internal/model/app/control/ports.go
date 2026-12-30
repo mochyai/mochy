@@ -110,8 +110,9 @@ type RouteSource interface {
 }
 
 // RouteInputs: Order is the owner's global channel order, Manual the
-// owner's manual_channel_switch, and RoutingPolicy the owner's effective
-// default routing policy.
+// owner's manual_channel_switch, RoutingPolicy the owner's effective default
+// routing policy, and Failures the active channel failures visible to the
+// owner keyed by (Scope, HealthKey).
 type RouteInputs struct {
 	Model         *domain.CatalogModel
 	Order         []domain.ChannelID
@@ -119,7 +120,7 @@ type RouteInputs struct {
 	Route         *domain.RouteState
 	Manual        bool
 	RoutingPolicy domain.RoutingPolicy
-	Failures      map[string]time.Time
+	Failures      domain.HealthMap
 }
 
 // RouteRepo stores the branch chains and channel health. Route reads a
@@ -130,12 +131,15 @@ type RouteInputs struct {
 // may still be failing a call it started before it slept. A nil lease
 // writes unfenced, for a continue recording its start before any attempt
 // exists. ForgetBranchesIn deletes the chains of branches that are gone,
-// in the caller's Tx. MarkFailed records that the owner's channel spent its retries at
-// at, once per channel, keeping the later time when one is recorded;
-// MarkServed forgets a failure recorded at or before at, the time the
-// channel served. So a write that arrives late, from any run, neither
+// in the caller's Tx. MarkFailed records that a channel in scope spent its
+// retries at at, once per (scope, channel), keeping the later time when one is
+// recorded; MarkServed forgets a failure recorded at or before at, the time
+// the channel served. User-owned channels record health under
+// OwnerScope(owner) (isolated per owner), while system channels and aggregate
+// sources record shared upstream faults under SystemScope() (shared across
+// owners and processes). So a write that arrives late, from any run, neither
 // shortens nor clears a later failure's SuspectWindow. Channel health is
-// the owner's, not the branch's, so it is not fenced.
+// scoped to the channel, not the branch, so it is not fenced.
 //
 // PublishSwitch sends a switch-now to every process of the store, this
 // one included, as a committed Hint: it may be lost, repeated or late.
@@ -147,8 +151,8 @@ type RouteRepo interface {
 		lease *kernel.LeaseRef) error
 	SaveRouteIn(ctx context.Context, tx store.Tx, owner kernel.OwnerID, branch kernel.BranchID, s domain.RouteState) error
 	ForgetBranchesIn(ctx context.Context, tx store.Tx, bs []kernel.BranchID) error
-	MarkFailed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error
-	MarkServed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error
+	MarkFailed(ctx context.Context, scope domain.Scope, key string, at time.Time) error
+	MarkServed(ctx context.Context, scope domain.Scope, key string, at time.Time) error
 	PublishSwitch(ctx context.Context, s SwitchHint) error
 	Switches(ctx context.Context) <-chan SwitchHint
 }

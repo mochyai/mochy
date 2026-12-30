@@ -88,10 +88,10 @@ func (r *memRouteRepo) ForgetBranchesIn(_ context.Context, tx store.Tx, bs []ker
 	return nil
 }
 
-func (r *memRouteRepo) MarkFailed(context.Context, kernel.OwnerID, string, time.Time) error {
+func (r *memRouteRepo) MarkFailed(context.Context, modeldomain.Scope, string, time.Time) error {
 	return nil
 }
-func (r *memRouteRepo) MarkServed(context.Context, kernel.OwnerID, string, time.Time) error {
+func (r *memRouteRepo) MarkServed(context.Context, modeldomain.Scope, string, time.Time) error {
 	return nil
 }
 func (r *memRouteRepo) PublishSwitch(context.Context, modelapp.SwitchHint) error { return nil }

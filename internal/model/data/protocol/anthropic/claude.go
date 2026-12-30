@@ -134,6 +134,7 @@ func collectStream(sr *llm.StreamReader[*llm.Message]) (*llm.Message, error) {
 	var (
 		chunks   []*llm.Message
 		usage    llm.TokenUsage
+		searches int64
 		reported bool
 	)
 	for {
@@ -143,17 +144,22 @@ func collectStream(sr *llm.StreamReader[*llm.Message]) (*llm.Message, error) {
 			break
 		}
 		if err != nil {
-			return nil, &app.UsageError{Usage: usage, Err: err}
+			return nil, &app.UsageError{Usage: usage, Searches: searches, Err: err}
 		}
-		if c != nil && c.ResponseMeta != nil && c.ResponseMeta.Usage != nil {
-			app.MergeUsage(&usage, c.ResponseMeta.Usage)
-			reported = true
+		if c != nil {
+			if c.ResponseMeta != nil && c.ResponseMeta.Usage != nil {
+				app.MergeUsage(&usage, c.ResponseMeta.Usage)
+				reported = true
+			}
+			if sf, ok := c.Extra[app.SearchFoundExtra].(app.SearchFound); ok && int64(sf.Queries) > searches {
+				searches = int64(sf.Queries)
+			}
 		}
 		chunks = append(chunks, c)
 	}
 	out, err := llm.ConcatMessages(chunks)
 	if err != nil {
-		return nil, &app.UsageError{Usage: usage, Err: err}
+		return nil, &app.UsageError{Usage: usage, Searches: searches, Err: err}
 	}
 	if reported && out != nil {
 		if out.ResponseMeta == nil {

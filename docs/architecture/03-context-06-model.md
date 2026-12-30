@@ -148,7 +148,7 @@ RouteState 记下一个分支上某个目录模型的调用走到了哪条渠道
 - Failed：用尽的渠道，按 HealthKey（渠道加上游模型名）排序。
 - Chosen：用户选的渠道，它给满重试次数。
 - Switch、Target：继续时要换渠道。Switch 表示从 Channel 和 Failed 之后开始；Target 是用户指名的 client key。
-- ServedAt：非首选渠道最近一次在该分支成功服务时的尝试开始时间；首选渠道服务或失败停止时清零。
+- ServedAt：非首选渠道（含高优先级机器节点离线时的临时递补，以及 `PrimaryUntil` 落在 `StickyTTL` 内即将让出首选位时的临时首选）最近一次在该分支成功服务时的尝试开始时间；稳态首选渠道服务或失败停止时清零。聚合渠道的内部来源 `InnerRoute` 复用同一套单层状态（`Channel`、`Failed`、`ServedAt`、`WarmAt`、`Calls`），跨运行粘性与缓存冷热与外层一致（仅公开的 `RoutePreview` 不暴露内部来源，且手动切换模式只作用于外层）。
 - WarmAt：当前渠道（不论首选或非首选）最近一次在该分支成功服务时的尝试开始时间，仅用于判断跨运行缓存热度，不参与 `StartChain` 粘性与 `RoutePreview`；首选渠道仅在首次认领或距上次持久化满 `StickyTTL/2` 时刷新，失败停止时清零。
 
 起点由纯函数 `StartChain(candidates, state, caller)` 算，必须满足这些规则：
@@ -161,7 +161,7 @@ RouteState 记下一个分支上某个目录模型的调用走到了哪条渠道
 - 手动切走的渠道加入本次用尽名单，不自动切回。候选用尽时运行停止，点「继续」清空用尽名单，从头再选，保留渠道健康记录。
 - 一次调用成功就清空失败名单。名单变了、这一行还不是这个 run 的、非首选渠道需要刷新 ServedAt，或回到健康首选渠道需要清零旧 ServedAt 时，把链写回这一行；换渠道和停下时也写。
 
-渠道健康按 `(owner, 渠道 id|上游模型名)` 记在 `model_channel_failures`。用户切走时，本次调用有过一次尚未恢复的渠道故障才记。聚合入口记住来源的失败，切换来源后不把上一个来源的失败算在新来源上。30 分钟内它在还有别的既没用尽也没被标记的渠道、且不是用户选的时，进入固定静默探活（`SuspectRetries`=1 次快速重试、共 2 个请求，内外层统一，期间不发普通 `run_retry`）。服务一次成功就忘掉它。晚到的写不会让观察期倒退：记失败取较晚的时间，记成功只删不晚于成功时刻的记录。
+渠道健康按 `(scope, 渠道 id|上游模型名)` 记在 `model_channel_failures`（个人渠道记在 `Owner(owner)` 名下互不干扰；系统部署渠道及聚合内部来源记在 `System` 作用域 `owner=''` 下跨用户与多实例共享）。用户切走时，本次调用有过一次尚未恢复的渠道故障才记；系统作用域渠道仅因渠道/上游自身故障（不含调用方个人余额耗尽、请求内容拒绝 400/内容过滤；调用方路由策略的 `FirstFrameTimeout` 红线超时记在调用方 `Owner(owner)` 作用域下）记入共享健康。聚合入口记住来源的失败，切换来源后不把上一个来源的失败算在新来源上。30 分钟内它在还有别的既没用尽也没被标记的渠道、且不是用户选的时，进入固定静默探活（`SuspectRetries`=1 次快速重试、共 2 个请求，内外层统一，期间不发普通 `run_retry`）。服务一次成功就按观测到的作用域清零 `failed_at` 并推进 `cleared_at` 水位。晚到的写不会让观察期倒退也不会复活已恢复记录：记失败要求严格晚于 `failed_at` 与 `cleared_at`，记成功只清除不晚于成功时刻的记录。
 
 命令：
 
@@ -419,16 +419,17 @@ type RouteInputs struct {
 // 分支的渠道链和渠道健康。Route 读分支的链（没有为 nil）和 owner 的手动切换开关。
 // SaveRoute 整行覆盖。attempt 带自己的租约围栏写：新 attempt 已夺走分支的写者钥匙时返回
 // store.ErrLeaseLost 且不改任何东西；lease 为 nil 表示不带围栏，给还没有 attempt 的继续记意图用。
-// MarkFailed 把 owner 的渠道在 at 时用尽记一次，已有记录时留较晚的时间；MarkServed 删掉不晚于 at 的失败记录。
-// 所以晚到的写不会让观察期倒退或被清掉。渠道健康是 owner 的，不是分支的，所以不带围栏。
+// MarkFailed 按作用域把渠道在 at 时用尽记一次（个人渠道按 Owner，系统部署渠道与聚合来源按 System 跨用户共享），
+// 已有记录时留较晚的时间；MarkServed 删掉该作用域内不晚于 at 的失败记录。
+// 所以晚到的写不会让观察期倒退或被清掉。渠道健康按渠道作用域记，不按分支，所以不带围栏。
 // PublishSwitch 把立即切换作为提交的 Hint 送给 store 的每个进程（包括本进程），可能丢、重复或晚到；
 // Switches 收这些 Hint 直到 ctx 结束，返回前已经订阅。
 type RouteRepo interface {
 	Route(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID) (*domain.RouteState, bool, error)
 	SaveRoute(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, s domain.RouteState,
 		lease *kernel.LeaseRef) error
-	MarkFailed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error
-	MarkServed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error
+	MarkFailed(ctx context.Context, scope domain.Scope, key string, at time.Time) error
+	MarkServed(ctx context.Context, scope domain.Scope, key string, at time.Time) error
 	PublishSwitch(ctx context.Context, s SwitchHint) error
 	Switches(ctx context.Context) <-chan SwitchHint
 }

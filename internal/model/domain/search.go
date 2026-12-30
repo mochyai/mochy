@@ -28,19 +28,15 @@ func (h SearchHit) Host() string {
 	return strings.ToLower(u.Hostname())
 }
 
-// ResolveSearchOrdered resolves m's bindings for a built-in search call,
-// picking the first allowed format with a built-in search on each channel.
-// It returns ErrNoSearchCandidate when no visible binding has a searchable
-// format, and NoReadyError when a searchable binding exists but is not ready.
-func ResolveSearchOrdered(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
-	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel) (Route, error) {
-	return resolveWithGroups(b, m, chans, order, system, ready, owner, want, nil, DefaultRoutingPolicy(), true)
-}
-
 // ResolveSearchWithGroups is ResolveWithGroups picking, on each channel,
-// the first allowed format with a built-in search.
+// the first allowed format with a built-in search. It returns
+// ErrNoSearchCandidate when no visible binding has a searchable format, and
+// NoReadyError when a searchable binding exists but is not ready.
 func ResolveSearchWithGroups(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
 	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel,
 	groups map[BindingRef]*SourceRoute, userPolicy RoutingPolicy) (Route, error) {
+	if m != nil && m.EffectiveCapabilities(b).IsPureImage() {
+		return Route{}, ErrNoSearchCandidate
+	}
 	return resolveWithGroups(b, m, chans, order, system, ready, owner, want, groups, userPolicy, true)
 }

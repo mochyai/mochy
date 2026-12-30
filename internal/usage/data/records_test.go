@@ -25,6 +25,21 @@ func testRecordRoundTrip(t *testing.T, db store.DB) {
 			a.TreeID, a.BranchID, a.Lineage, a.ThinkingLevel = "", "", domain.Lineage{}, ""
 			return a
 		}()},
+		{"tiered and search price", func() domain.Attribution {
+			a := attr("o-rt", ref)
+			a.Price = domain.Price{
+				Input:      domain.ToMicro(1),
+				Cached:     domain.ToMicro(0.1),
+				CacheWrite: domain.ToMicro(1.25),
+				Output:     domain.ToMicro(5),
+				Search:     domain.ToMicro(0.01),
+				Tiers: []domain.PriceTier{
+					{AboveTokens: 100_000, Input: domain.ToMicro(2), Cached: domain.ToMicro(0.2), CacheWrite: domain.ToMicro(2.5), Output: domain.ToMicro(10)},
+					{AboveTokens: 272_000, Input: domain.ToMicro(4), Cached: domain.ToMicro(0.4), CacheWrite: domain.ToMicro(5), Output: domain.ToMicro(15)},
+				},
+			}
+			return a
+		}()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := "rt-" + tc.name
@@ -36,7 +51,7 @@ func testRecordRoundTrip(t *testing.T, db store.DB) {
 			}
 			sameSnap(t, "open", got.Snapshot(), rec.Snapshot())
 			if _, _, err := rec.Finish(domain.Finish{Outcome: domain.OutcomeCompleted,
-				Usage: domain.TokenUsage{Known: true, Input: 10, CachedInput: 4, CacheWrite: 2, Output: 7, Reasoning: 3}},
+				Usage: domain.TokenUsage{Known: true, Input: 10, CachedInput: 4, CacheWrite: 2, Output: 7, Reasoning: 3, Searches: 2}},
 				t0.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}

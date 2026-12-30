@@ -375,13 +375,14 @@ func TestResponsesSearch(t *testing.T) {
 		name    string
 		reply   wireReply
 		hits    []string
+		queries int
 		failure string
 	}{
 		{"cited then sources", reply(ws("completed", `{"type":"url","url":"https://cloudwego.io/b"},{"type":"url","url":"https://cloudwego.io/a"}`) + "," + cited),
-			[]string{"A https://cloudwego.io/a", " https://cloudwego.io/b"}, ""},
-		{"searched and found nothing", reply(ws("completed", "") + "," + respMessage("none")), nil, ""},
-		{"search failed", reply(ws("failed", "") + "," + respMessage("sorry")), nil, "web search did not complete"},
-		{"no search ran", reply(respMessage("from memory")), nil, "model did not run web search"},
+			[]string{"A https://cloudwego.io/a", " https://cloudwego.io/b"}, 1, ""},
+		{"searched and found nothing", reply(ws("completed", "") + "," + respMessage("none")), nil, 1, ""},
+		{"search failed", reply(ws("failed", "") + "," + respMessage("sorry")), nil, 0, "web search did not complete"},
+		{"no search ran", reply(respMessage("from memory")), nil, 0, "model did not run web search"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -395,8 +396,8 @@ func TestResponsesSearch(t *testing.T) {
 			for _, h := range found.Hits {
 				hits = append(hits, h.Title+" "+h.URL)
 			}
-			if strings.Join(hits, "|") != strings.Join(c.hits, "|") || found.Failure != c.failure {
-				t.Fatalf("found %+v, want hits %v failure %q", found, c.hits, c.failure)
+			if strings.Join(hits, "|") != strings.Join(c.hits, "|") || found.Queries != c.queries || found.Failure != c.failure {
+				t.Fatalf("found %+v, want hits %v queries %d failure %q", found, c.hits, c.queries, c.failure)
 			}
 			body := up.requests()[0].Body
 			tool := body["tools"].([]any)[0].(map[string]any)

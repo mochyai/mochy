@@ -69,6 +69,7 @@ func claudeFound(m *llm.Message) app.SearchFound {
 			continue
 		}
 		succeeded = true
+		found.Queries++
 		found.Hits = append(found.Hits, r.Hits...)
 	}
 	if !succeeded {

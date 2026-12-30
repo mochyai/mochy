@@ -17,38 +17,70 @@ import (
 
 var _ app.RouteRepo = (*Routes)(nil)
 
+// innerRow is the rollback-compatible stored form of domain.InnerRoute.
+// The existing JSON keys ("model", "Channel", "Failed", "calls") stay
+// byte-compatible with earlier releases, while optional UnixMilli timestamps
+// ("served_at", "warm_at") are omitted when zero and safely ignored on rollback.
+type innerRow struct {
+	Model    string            `json:"model"`
+	Channel  domain.ChannelRef `json:"Channel"`
+	Failed   []string          `json:"Failed"`
+	ServedAt int64             `json:"served_at,omitempty"`
+	WarmAt   int64             `json:"warm_at,omitempty"`
+	Calls    int               `json:"calls,omitempty"`
+}
+
 // routeRow is the stored form of a domain.RouteState: one JSON document per
 // (owner, branch), read with the route inputs and written whole.
 type routeRow struct {
-	Inner    *domain.InnerRoute `json:"inner,omitempty"`
-	Model    string             `json:"model"`
-	Run      string             `json:"run,omitempty"`
-	Admit    string             `json:"admit,omitempty"`
-	Channel  string             `json:"channel,omitempty"`
-	Upstream string             `json:"upstream,omitempty"`
-	Key      string             `json:"key,omitempty"`
-	Name     string             `json:"name,omitempty"`
-	Failed   []string           `json:"failed,omitempty"`
-	Chosen   bool               `json:"chosen,omitempty"`
-	Switch   bool               `json:"switch,omitempty"`
-	Target   string             `json:"target,omitempty"`
-	ServedAt int64              `json:"served_at,omitempty"`
-	WarmAt   int64              `json:"warm_at,omitempty"`
-	Calls    int                `json:"calls,omitempty"`
-	Stopped  *domain.RouteStop  `json:"stopped,omitempty"`
+	Inner    *innerRow         `json:"inner,omitempty"`
+	Model    string            `json:"model"`
+	Run      string            `json:"run,omitempty"`
+	Admit    string            `json:"admit,omitempty"`
+	Channel  string            `json:"channel,omitempty"`
+	Upstream string            `json:"upstream,omitempty"`
+	Key      string            `json:"key,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Failed   []string          `json:"failed,omitempty"`
+	Chosen   bool              `json:"chosen,omitempty"`
+	Switch   bool              `json:"switch,omitempty"`
+	Target   string            `json:"target,omitempty"`
+	ServedAt int64             `json:"served_at,omitempty"`
+	WarmAt   int64             `json:"warm_at,omitempty"`
+	Calls    int               `json:"calls,omitempty"`
+	Stopped  *domain.RouteStop `json:"stopped,omitempty"`
+}
+
+func encodeTimeMilli(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func decodeTimeMilli(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
 }
 
 func encodeRoute(s domain.RouteState) (string, error) {
-	var servedAt, warmAt int64
-	if !s.ServedAt.IsZero() {
-		servedAt = s.ServedAt.UnixMilli()
+	var inner *innerRow
+	if s.Inner != nil {
+		inner = &innerRow{
+			Model:    s.Inner.Model,
+			Channel:  s.Inner.Channel,
+			Failed:   s.Inner.Failed,
+			ServedAt: encodeTimeMilli(s.Inner.ServedAt),
+			WarmAt:   encodeTimeMilli(s.Inner.WarmAt),
+			Calls:    s.Inner.Calls,
+		}
 	}
-	if !s.WarmAt.IsZero() {
-		warmAt = s.WarmAt.UnixMilli()
-	}
-	r := routeRow{Inner: s.Inner, Model: string(s.Model), Run: string(s.Run), Admit: s.Admit, Channel: string(s.Channel.ID),
+	r := routeRow{Inner: inner, Model: string(s.Model), Run: string(s.Run), Admit: s.Admit, Channel: string(s.Channel.ID),
 		Upstream: s.Channel.Upstream, Key: s.Channel.Key, Name: s.Channel.Name, Failed: s.Failed, Chosen: s.Chosen,
-		Switch: s.Switch, Target: s.Target, ServedAt: servedAt, WarmAt: warmAt, Calls: s.Calls, Stopped: s.Stopped}
+		Switch: s.Switch, Target: s.Target, ServedAt: encodeTimeMilli(s.ServedAt), WarmAt: encodeTimeMilli(s.WarmAt),
+		Calls: s.Calls, Stopped: s.Stopped}
 	b, err := json.Marshal(r)
 	return string(b), err
 }
@@ -58,16 +90,23 @@ func decodeRoute(raw string) (*domain.RouteState, error) {
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
 		return nil, fmt.Errorf("model: route state: %w", err)
 	}
-	var servedAt, warmAt time.Time
-	if r.ServedAt != 0 {
-		servedAt = time.UnixMilli(r.ServedAt).UTC()
+	var inner *domain.InnerRoute
+	if r.Inner != nil {
+		inner = &domain.InnerRoute{
+			Model: r.Inner.Model,
+			LayerState: domain.LayerState{
+				Channel:  r.Inner.Channel,
+				Failed:   r.Inner.Failed,
+				ServedAt: decodeTimeMilli(r.Inner.ServedAt),
+				WarmAt:   decodeTimeMilli(r.Inner.WarmAt),
+				Calls:    r.Inner.Calls,
+			},
+		}
 	}
-	if r.WarmAt != 0 {
-		warmAt = time.UnixMilli(r.WarmAt).UTC()
-	}
-	s := &domain.RouteState{Inner: r.Inner, Model: domain.ModelID(r.Model), Run: kernel.RunID(r.Run), Admit: r.Admit,
+	s := &domain.RouteState{Inner: inner, Model: domain.ModelID(r.Model), Run: kernel.RunID(r.Run), Admit: r.Admit,
 		Channel: domain.ChannelRef{ID: domain.ChannelID(r.Channel), Upstream: r.Upstream, Key: r.Key, Name: r.Name},
-		Failed:  r.Failed, Chosen: r.Chosen, Switch: r.Switch, Target: r.Target, ServedAt: servedAt, WarmAt: warmAt,
+		Failed:  r.Failed, Chosen: r.Chosen, Switch: r.Switch, Target: r.Target,
+		ServedAt: decodeTimeMilli(r.ServedAt), WarmAt: decodeTimeMilli(r.WarmAt),
 		Calls: r.Calls, Stopped: r.Stopped}
 	return s, nil
 }
@@ -145,23 +184,33 @@ func (r *Routes) ForgetBranchesIn(_ context.Context, tx store.Tx, bs []kernel.Br
 	return err
 }
 
-// MarkFailed upserts the channel's row; an existing failed_at moves only
-// forward, so a late write of an earlier failure leaves it.
-func (r *Routes) MarkFailed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error {
+// MarkFailed upserts the channel's row under scope; failed_at moves only
+// forward past both any recorded failed_at and any cleared_at watermark, so a
+// late write of an earlier failure neither shortens a newer window nor
+// resurrects a healed row.
+func (r *Routes) MarkFailed(ctx context.Context, scope domain.Scope, key string, at time.Time) error {
 	return write(ctx, r.db, func(tx store.Tx) error {
-		_, err := query.Of(tx).Exec(`INSERT INTO model_channel_failures (owner, channel, failed_at) VALUES (?, ?, ?)
+		_, err := query.Of(tx).Exec(`INSERT INTO model_channel_failures (owner, channel, failed_at, cleared_at) VALUES (?, ?, ?, 0)
 			ON CONFLICT (owner, channel) DO UPDATE SET failed_at = excluded.failed_at
-			WHERE excluded.failed_at > model_channel_failures.failed_at`, string(owner), key, at.UnixMilli())
+			WHERE excluded.failed_at > model_channel_failures.failed_at
+			  AND excluded.failed_at > model_channel_failures.cleared_at`,
+			ownerCol(scope), key, at.UnixMilli())
 		return err
 	})
 }
 
-// MarkServed deletes the channel's row unless it records a failure after
-// at.
-func (r *Routes) MarkServed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error {
+// MarkServed clears any active failure at or before at under scope and
+// advances the row's cleared_at watermark, preventing delayed earlier
+// MarkFailed writes from resurrecting a healed channel while leaving failures
+// strictly after at intact and never re-inserting rows for deleted channels.
+func (r *Routes) MarkServed(ctx context.Context, scope domain.Scope, key string, at time.Time) error {
+	ms := at.UnixMilli()
 	return write(ctx, r.db, func(tx store.Tx) error {
-		_, err := query.Of(tx).Exec(`DELETE FROM model_channel_failures WHERE owner = ? AND channel = ? AND failed_at <= ?`,
-			string(owner), key, at.UnixMilli())
+		_, err := query.Of(tx).Exec(`UPDATE model_channel_failures
+			SET failed_at = 0,
+			    cleared_at = CASE WHEN ? > cleared_at THEN ? ELSE cleared_at END
+			WHERE owner = ? AND channel = ? AND failed_at <= ?`,
+			ms, ms, ownerCol(scope), key, ms)
 		return err
 	})
 }

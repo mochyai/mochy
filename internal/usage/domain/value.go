@@ -97,6 +97,16 @@ type Attribution struct {
 // BalanceID when set, otherwise ChannelID.
 func (a Attribution) ChargeChannel() string { return cmp.Or(a.BalanceID, a.ChannelID) }
 
+// Equal reports whether a and o carry identical attribution fields and frozen price.
+func (a Attribution) Equal(o Attribution) bool {
+	return a.LogicalID == o.LogicalID && a.SourceID == o.SourceID && a.SourceModel == o.SourceModel &&
+		a.SourceAttempt == o.SourceAttempt && a.Owner == o.Owner && a.TreeID == o.TreeID &&
+		a.BranchID == o.BranchID && a.Lineage == o.Lineage && a.AttemptID == o.AttemptID &&
+		a.Purpose == o.Purpose && a.CatalogModelID == o.CatalogModelID && a.ChannelID == o.ChannelID &&
+		a.BalanceID == o.BalanceID && a.UpstreamModel == o.UpstreamModel &&
+		a.ThinkingLevel == o.ThinkingLevel && a.Price.Equal(o.Price)
+}
+
 // Validate checks the required fields, the lineage shape and the AttemptID.
 func (a Attribution) Validate() error {
 	for _, f := range []struct{ name, v string }{
@@ -126,26 +136,32 @@ func (a Attribution) Validate() error {
 			return fmt.Errorf("%w: %w", ErrInvalidAttribution, err)
 		}
 	}
+	if err := a.Price.Validate(); err != nil {
+		return err
+	}
 	return a.Lineage.validate()
 }
 
-// TokenUsage holds the normalized token counts. Input includes cached
-// input. Known=false means the upstream reported nothing; all counts are 0.
+// TokenUsage holds the normalized token counts and billable native web search
+// query count. Input includes cached input. Known=false means the upstream
+// reported nothing; all counts are 0.
 type TokenUsage struct {
-	Known                                             bool
-	Input, CachedInput, CacheWrite, Output, Reasoning int64
+	Known                                                       bool
+	Input, CachedInput, CacheWrite, Output, Reasoning, Searches int64
 }
 
 // MaxTokens is the most one token count may say in a live Finish: 2^28,
 // about 270M tokens, far past any context window. A count past it is an
-// upstream's fault, not usage, and is refused rather than charged. It keeps
-// Price.Cost inside int64: a request costs at most 3 × MaxTokens × price
-// (the prompt side may add up to 2 × MaxTokens, the output 1), so a price
-// up to 10_000 credits per million tokens cannot overflow.
+// upstream's fault, not usage, and is refused rather than charged. Combined
+// with 128-bit intermediate accumulation in Price.Cost, charges stay exact
+// and well within int64 for every rate up to MaxPriceRate.
 const MaxTokens = 1 << 28
 
-func (u TokenUsage) counts() [5]int64 {
-	return [5]int64{u.Input, u.CachedInput, u.CacheWrite, u.Output, u.Reasoning}
+// MaxSearches bounds the billable web search queries reported by a single request.
+const MaxSearches = 1_000
+
+func (u TokenUsage) counts() [6]int64 {
+	return [6]int64{u.Input, u.CachedInput, u.CacheWrite, u.Output, u.Reasoning, u.Searches}
 }
 
 // Validate rejects counts on unknown usage and negative counts. Fields are
@@ -169,10 +185,13 @@ func (u TokenUsage) validateReported() error {
 	if err := u.Validate(); err != nil {
 		return err
 	}
-	for _, v := range u.counts() {
+	for _, v := range [5]int64{u.Input, u.CachedInput, u.CacheWrite, u.Output, u.Reasoning} {
 		if v > MaxTokens {
 			return fmt.Errorf("%w: count %d above %d", ErrInvalidUsage, v, MaxTokens)
 		}
+	}
+	if u.Searches > MaxSearches {
+		return fmt.Errorf("%w: searches %d above %d", ErrInvalidUsage, u.Searches, MaxSearches)
 	}
 	return nil
 }

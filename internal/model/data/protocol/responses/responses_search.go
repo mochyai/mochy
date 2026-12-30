@@ -75,7 +75,10 @@ func responsesFound(m *llm.Message) app.SearchFound {
 	case v.OK == 0:
 		return app.SearchFound{Failure: "web search did not complete"}
 	}
-	found := app.SearchFound{Hits: append([]domain.SearchHit(nil), v.Cited...)}
+	found := app.SearchFound{
+		Hits:    append([]domain.SearchHit(nil), v.Cited...),
+		Queries: v.OK,
+	}
 	for _, u := range v.Sources {
 		found.Hits = append(found.Hits, domain.SearchHit{URL: u})
 	}

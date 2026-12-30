@@ -15,29 +15,9 @@ func sameChannel(r domain.ChannelRef, c domain.Candidate) bool {
 	return c.Matches(r)
 }
 
-func (c *call) isNonPrimaryLocked() bool {
-	return c.At > 0 || c.higherHopSkipped
-}
-
-// place starts the chain on the candidates from state s: Bind's recorded
-// one, or a later round's own chain. Caller holds mu, or owns the call alone.
-func (c *call) place(s *domain.RouteState) (domain.Start, error) {
-	st, err := domain.StartChain(c.Candidates, s, domain.Caller{Run: c.spec.Run, Admit: c.spec.Admit, Model: c.model,
-		Manual: c.Manual, Now: c.r.opts.Clock.Now()})
-	if err != nil {
-		return domain.Start{}, err
-	}
-	c.At, c.Spent, c.Chosen = st.At, st.Failed, st.Chosen
-	if c.Failures == nil {
-		c.Failures = map[string]time.Time{}
-	}
-	return st, nil
-}
-
-// Entering a new public candidate also clears its last user-facing error and
-// path failure memory.
-func (c *call) enter(now time.Time) {
-	c.RouteCursor.Enter(now, !c.warmLocked(c.Candidates[c.At], now))
+// resetAttemptStateLocked clears outer call-level error and retry state when
+// entering a public candidate. Caller holds mu (or owns the call alone).
+func (c *call) resetAttemptStateLocked() {
 	c.lastErr = nil
 	c.lastPath = ""
 	c.slowNotified = false
@@ -97,11 +77,11 @@ func (c *call) reload(ctx context.Context) error {
 		c.caps = in.Model.EffectiveCapabilities(bundle)
 		c.modelKey = in.Model.ClientKey()
 	}
-	prev := c.Candidates[c.At]
+	now := c.r.opts.Clock.Now()
 	st := c.routeState()
-	c.Candidates, c.Manual, c.Failures = route.Candidates, in.Manual, in.Failures
+	c.Manual = in.Manual
 	c.higherHopSkipped = higherHopSkipped(route.Hops)
-	placed, err := c.place(&st)
+	placed, changed, err := c.chainLayer.reload(route.Candidates, in.Failures, c.Policy, &st, c.outerCaller(now), c.warmKeys)
 	if err != nil {
 		c.mu.Unlock()
 		var goneErr *domain.ChannelGoneError
@@ -111,19 +91,16 @@ func (c *call) reload(ctx context.Context) error {
 		return startError(err)
 	}
 	var fb *Fallback
-	if !sameChannel(prev.Ref(), c.Candidates[c.At]) {
+	if changed {
 		c.claimed = false
-		c.servedAt = time.Time{}
-		c.savedServedAt = time.Time{}
-		c.warmAt = time.Time{}
-		c.savedWarmAt = time.Time{}
+		c.inner = nil
 		if placed.Gone != nil && !c.r.opts.System.ChannelHidden(acc, placed.Gone.ID) {
-			fb = &Fallback{From: *placed.Gone, To: c.Candidates[c.At].Ref(), Reason: domain.ReasonChannelUnavailable,
+			fb = &Fallback{From: *placed.Gone, To: c.current().Ref(), Reason: domain.ReasonChannelUnavailable,
 				Attempt: c.At, Err: &domain.ChannelGoneError{Channel: *placed.Gone}}
 		}
 	}
-	c.enter(c.r.opts.Clock.Now())
-	err = c.restoreInner(&st)
+	c.resetAttemptStateLocked()
+	err = c.reloadInner(&st, now)
 	c.mu.Unlock()
 	if fb != nil {
 		c.notifySwitch(*fb)
@@ -232,10 +209,7 @@ func (c *call) consumeRouteClearLocked() *domain.RouteState {
 	if s != nil {
 		c.hadPersistedCalls = false
 		c.claimed = true
-		if sameChannel(s.Channel, c.Candidates[c.At]) {
-			c.savedServedAt = s.ServedAt
-			c.savedWarmAt = s.WarmAt
-		}
+		c.markRouteSavedLocked(*s)
 	}
 	return s
 }

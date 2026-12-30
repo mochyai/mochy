@@ -16,55 +16,79 @@ func (c *call) delay(p domain.RetryPolicy, n int) time.Duration {
 	return p.Delay(n)
 }
 
-func (c *call) restoreInner(saved *domain.RouteState) error {
-	pub := c.Candidates[c.At]
+func (c *call) resetInnerPassLocked(now time.Time) {
+	c.logicalID = ""
+	c.innerStarted = now
+	c.slowNotified = false
+}
+
+func (c *call) initInner(saved *domain.RouteState, now time.Time) error {
+	pub := c.current()
 	if pub.Group == nil {
 		c.inner = nil
 		return nil
 	}
-	in := &domain.RouteCursor{Candidates: pub.Group.Candidates, Failures: c.Failures, Policy: c.r.opts.System.GroupPolicy(pub.Channel)}
-	var state *domain.RouteState
-	if saved != nil && !saved.Switch && pub.Matches(saved.Channel) && saved.Inner != nil && saved.Inner.Model == pub.Group.Model {
-		state = &domain.RouteState{Model: saved.Model, Run: saved.Run, Admit: saved.Admit, Channel: saved.Inner.Channel, Failed: saved.Inner.Failed}
+	in := &chainLayer{
+		RouteCursor: domain.RouteCursor{
+			Candidates: pub.Group.Candidates,
+			Owner:      c.spec.Owner,
+			Failures:   c.Failures,
+			Policy:     c.r.opts.System.GroupPolicy(pub.Channel),
+		},
+		primaryUntil: pub.Group.PrimaryUntil,
 	}
-	start, err := domain.StartChain(pub.Group.Candidates, state, domain.Caller{Model: c.model, Run: c.spec.Run, Admit: c.spec.Admit})
+	_, innerClaimed, innerRestored, err := in.bind(saved.InnerState(pub), c.innerCaller(now), c.spec.AllowSalvage, c.warmKeys)
 	if err != nil {
 		return err
 	}
-	in.At, in.Spent = start.At, start.Failed
-	if state == nil || !in.Candidates[in.At].Matches(state.Channel) {
+	if !innerClaimed {
 		c.claimed = false
 	}
-	now := c.r.opts.Clock.Now()
-	in.Enter(now, false)
-	if c.spec.AllowSalvage && c.spec.Run != "" && saved != nil && saved.Run == c.spec.Run && !saved.Switch && pub.Matches(saved.Channel) &&
-		saved.Inner != nil && saved.Inner.Model == pub.Group.Model &&
-		in.Candidates[in.At].Matches(saved.Inner.Channel) && saved.Inner.Calls > 0 {
-		in.Calls = saved.Inner.Calls
+	if innerRestored {
 		c.hadPersistedCalls = true
 	}
-	c.logicalID = ""
-	c.innerStarted = now
-	c.slowNotified = false
+	c.resetInnerPassLocked(now)
 	c.inner = in
+	return nil
+}
+
+func (c *call) reloadInner(saved *domain.RouteState, now time.Time) error {
+	pub := c.current()
+	if pub.Group == nil {
+		c.inner = nil
+		return nil
+	}
+	if c.inner == nil {
+		return c.initInner(saved, now)
+	}
+	c.inner.primaryUntil = pub.Group.PrimaryUntil
+	_, changed, err := c.inner.reload(pub.Group.Candidates, c.Failures, c.r.opts.System.GroupPolicy(pub.Channel),
+		saved.InnerState(pub), c.innerCaller(now), c.warmKeys)
+	if err != nil {
+		return err
+	}
+	if changed {
+		c.claimed = false
+	}
+	c.resetInnerPassLocked(now)
 	return nil
 }
 
 func (c *call) next(ctx context.Context, streaming bool) (domain.Candidate, error) {
 	c.mu.Lock()
-	if !c.pending && !c.innerPending {
-		c.slowNotified = false
+	if !c.pending && (c.inner == nil || !c.inner.pending) {
 		if c.inner != nil {
-			c.logicalID = ""
-			c.innerStarted = c.r.opts.Clock.Now()
+			c.resetInnerPassLocked(c.r.opts.Clock.Now())
+		} else {
+			c.slowNotified = false
 		}
 	}
-	if c.innerPending {
-		c.innerPending = false
+	if c.inner != nil && c.inner.pending {
+		c.inner.pending = false
 		in := c.inner
-		leaf := in.Candidates[in.At]
-		pub := c.Candidates[c.At]
-		d := c.innerDecision
+		leaf := in.current()
+		pub := c.current()
+		d := in.decision
 		n := in.Calls
 		c.mu.Unlock()
 		var delay time.Duration
@@ -97,12 +121,12 @@ func (c *call) next(ctx context.Context, streaming bool) (domain.Candidate, erro
 	}
 	c.mu.Lock()
 	if c.inner == nil {
-		if err := c.restoreInner(nil); err != nil {
+		if err := c.initInner(nil, c.r.opts.Clock.Now()); err != nil {
 			c.mu.Unlock()
 			return domain.Candidate{}, err
 		}
 	}
-	leaf := c.inner.Candidates[c.inner.At]
+	leaf := c.inner.current()
 	if !c.claimed {
 		state := c.routeState()
 		// Reclaiming a source must not spend the retry budget the last round
@@ -125,23 +149,19 @@ func (c *call) judgeSource(leaf domain.Candidate, f domain.Failure, now time.Tim
 	next := domain.NextFrom(in.Candidates, in.At, in.Spent)
 	d := in.Judge(f, next, now)
 	// The public channel retains the failure across source changes.
-	c.HadFailure = c.HadFailure || in.HadFailure
+	c.MergeFault(&in.RouteCursor)
 	if d.Inline {
 		c.media.Refuse(leaf.Channel)
 	}
 	if d.Verdict == domain.End {
-		c.verdict = d
+		c.decision = d
 		return d, nil
 	}
-	c.innerPending = d.Verdict == domain.Retry || d.Verdict == domain.Switch
-	c.innerDecision = d
+	in.pending = d.Verdict == domain.Retry || d.Verdict == domain.Switch
+	in.decision = d
 	if d.Verdict == domain.Switch {
-		in.At = next
-		in.Enter(now, false)
-		state := c.routeState()
-		if c.hadPersistedCalls {
-			state.Calls = c.Calls
-		}
+		in.advanceTo(next, false, now, c.warmKeys)
+		state := c.routeStateLocked(c.hadPersistedCalls, false)
 		return d, &state
 	}
 	return d, nil

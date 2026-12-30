@@ -39,13 +39,13 @@ func (h *healthWrites) note(counter *int, err error) error {
 	return err
 }
 
-func (h *healthWrites) MarkFailed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error {
-	err := h.RouteRepo.MarkFailed(ctx, owner, key, at)
+func (h *healthWrites) MarkFailed(ctx context.Context, scope domain.Scope, key string, at time.Time) error {
+	err := h.RouteRepo.MarkFailed(ctx, scope, key, at)
 	return h.note(&h.failed, err)
 }
 
-func (h *healthWrites) MarkServed(ctx context.Context, owner kernel.OwnerID, key string, at time.Time) error {
-	err := h.RouteRepo.MarkServed(ctx, owner, key, at)
+func (h *healthWrites) MarkServed(ctx context.Context, scope domain.Scope, key string, at time.Time) error {
+	err := h.RouteRepo.MarkServed(ctx, scope, key, at)
 	return h.note(&h.done, err)
 }
 
@@ -142,7 +142,7 @@ func TestConcurrentCallsShareHealth(t *testing.T) {
 			t.Fatal(err)
 		}
 		key := string(channels[0]) + "|chat"
-		if len(state.Failures) != 1 || !state.Failures[key].Equal(at) {
+		if len(state.Failures) != 1 || !state.Failures[domain.HealthEntry{Scope: scope, Key: key}].Equal(at) {
 			t.Fatalf("shared health=%+v", state.Failures)
 		}
 		if len(b.Requests()) != 50 {

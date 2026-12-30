@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -41,6 +42,33 @@ func TestMatchBegin(t *testing.T) {
 	a.ChannelID = "c2"
 	if err := r.MatchBegin(a); !errors.Is(err, ErrBeginConflict) {
 		t.Errorf("other channel: %v", err)
+	}
+
+	// Price tiers and search rate are part of frozen attribution.
+	tp := validAttr()
+	tp.Price = Price{
+		Input:  micro(1),
+		Search: micro(0.01),
+		Tiers:  []PriceTier{{AboveTokens: 100_000, Input: micro(2), Output: micro(6)}},
+	}
+	rTier, chTier, err := Begin("req-tier", tp, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mutating Tiers returned on Begin's Change must not mutate the frozen record.
+	chTier.Transition.Attribution.Price.Tiers[0].Input = micro(99)
+	if err := rTier.MatchBegin(tp); err != nil {
+		t.Errorf("same tiered price after mutating Change tiers: %v", err)
+	}
+	diffTier := tp
+	diffTier.Price.Tiers = []PriceTier{{AboveTokens: 200_000, Input: micro(2), Output: micro(6)}}
+	if err := rTier.MatchBegin(diffTier); !errors.Is(err, ErrBeginConflict) {
+		t.Errorf("different tier threshold: %v", err)
+	}
+	diffSearch := tp
+	diffSearch.Price.Search = micro(0.02)
+	if err := rTier.MatchBegin(diffSearch); !errors.Is(err, ErrBeginConflict) {
+		t.Errorf("different search price: %v", err)
 	}
 }
 
@@ -84,7 +112,7 @@ func TestFinishTransitions(t *testing.T) {
 		}
 		s := r.Snapshot()
 		if !changed {
-			if s != before {
+			if !reflect.DeepEqual(s, before) {
 				t.Errorf("%s: unchanged Finish mutated record", tt.name)
 			}
 			continue
@@ -158,6 +186,18 @@ func TestFinishBoundsEachCount(t *testing.T) {
 			if _, err := Restore(snap); err != nil {
 				t.Errorf("%s = %d: stored record no longer loads: %v", name, v, err)
 			}
+		}
+	}
+
+	// Search count has its own bound MaxSearches; live Finish refuses above it while Restore still loads.
+	if _, _, err := begun(t).Finish(Finish{OutcomeCompleted, TokenUsage{Known: true, Searches: MaxSearches}}, t0); err != nil {
+		t.Errorf("searches at MaxSearches: %v", err)
+	}
+	for _, v := range []int64{-1, MaxSearches + 1, math.MaxInt64} {
+		over := TokenUsage{Known: true, Searches: v}
+		r := begun(t)
+		if _, changed, err := r.Finish(Finish{OutcomeCompleted, over}, t0); !errors.Is(err, ErrInvalidUsage) || changed {
+			t.Errorf("searches = %d: changed %v, err %v", v, changed, err)
 		}
 	}
 }

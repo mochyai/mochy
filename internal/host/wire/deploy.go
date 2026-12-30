@@ -60,6 +60,12 @@ type DeployChannel struct {
 	UserIDField                                string
 }
 
+// DeployPriceTier is a context-length rate tier in credits per million tokens.
+type DeployPriceTier struct {
+	AboveTokens                       int64
+	Input, Cached, CacheWrite, Output float64
+}
+
 // DeployBinding serves catalog model ID as APIModelID ("" is ID) at the
 // prices, in credits per million tokens.
 type DeployBinding struct {
@@ -67,6 +73,8 @@ type DeployBinding struct {
 	Formats                           []domain.Format
 	ID, APIModelID                    string
 	Input, Cached, CacheWrite, Output float64
+	Search                            float64
+	Tiers                             []DeployPriceTier
 }
 
 type DeployModel struct {
@@ -137,7 +145,14 @@ func systemChannels(cs []DeployChannel) ([]modelapp.SystemChannel, error) {
 			Grant: ch.Grant, CreditPool: ch.CreditPool, UserIDField: ch.UserIDField}
 		for _, b := range ch.Models {
 			sc.Models = append(sc.Models, modelapp.SystemListing{SourceOrder: b.SourceOrder, Formats: b.Formats, Model: b.ID, Upstream: b.APIModelID,
-				Price: modelapp.Price{Input: b.Input, Cached: b.Cached, CacheWrite: b.CacheWrite, Output: b.Output}})
+				Price: modelapp.Price{
+					Input:      b.Input,
+					Cached:     b.Cached,
+					CacheWrite: b.CacheWrite,
+					Output:     b.Output,
+					Search:     b.Search,
+					Tiers:      deployTiers(b.Tiers),
+				}})
 		}
 		sc.Retry = ch.Retry
 		sc.Sources, err = systemChannels(ch.Sources)
@@ -147,4 +162,21 @@ func systemChannels(cs []DeployChannel) ([]modelapp.SystemChannel, error) {
 		channels = append(channels, sc)
 	}
 	return channels, nil
+}
+
+func deployTiers(tiers []DeployPriceTier) []modelapp.PriceTier {
+	if len(tiers) == 0 {
+		return nil
+	}
+	out := make([]modelapp.PriceTier, len(tiers))
+	for i, t := range tiers {
+		out[i] = modelapp.PriceTier{
+			AboveTokens: t.AboveTokens,
+			Input:       t.Input,
+			Cached:      t.Cached,
+			CacheWrite:  t.CacheWrite,
+			Output:      t.Output,
+		}
+	}
+	return out
 }
