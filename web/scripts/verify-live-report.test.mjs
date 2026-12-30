@@ -27,15 +27,18 @@ function reports() {
     suites: [{ suites }],
   }
   const summary = {
-    tests: EXPECTED_CASES.map(({ file, title, project, prompts }) => ({
-      file,
-      title,
-      project,
-      status: 'passed',
-      realApiCount: 3,
-      upstreamRequestCount: prompts.length,
-      upstreamPrompts: [...prompts],
-    })),
+    tests: EXPECTED_CASES.map(({ file, title, project, prompts, requiredPrompts }) => {
+      const recordedPrompts = requiredPrompts ?? prompts ?? []
+      return {
+        file,
+        title,
+        project,
+        status: 'passed',
+        realApiCount: 3,
+        upstreamRequestCount: recordedPrompts.length,
+        upstreamPrompts: [...recordedPrompts],
+      }
+    }),
   }
   return { report, summary, suites, first: suites[0].specs[0].tests[0], traffic: summary.tests[0] }
 }
@@ -44,6 +47,20 @@ test('matches nested results to traffic by scenario, independent of report order
   const { report, summary } = reports()
   summary.tests.reverse()
   verifyLiveReport(report, summary)
+})
+
+test('allows extra retry or probe requests for requiredPrompts scenarios in order', () => {
+  const { report, summary } = reports()
+  const chatLive = summary.tests.find((entry) => entry.title.startsWith('chat live i18n:'))
+  assert.ok(chatLive)
+  chatLive.upstreamPrompts.push('Trigger real upstream failure')
+  chatLive.upstreamRequestCount = chatLive.upstreamPrompts.length
+  verifyLiveReport(report, summary)
+
+  chatLive.upstreamPrompts.pop()
+  chatLive.upstreamPrompts.pop()
+  chatLive.upstreamRequestCount = chatLive.upstreamPrompts.length
+  assert.throws(() => verifyLiveReport(report, summary), /upstream traffic/)
 })
 
 for (const [name, corrupt, reason] of [

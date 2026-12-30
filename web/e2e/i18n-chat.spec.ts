@@ -168,17 +168,17 @@ for (const lang of ['en', 'zh-CN'] as const) {
         }
       }, run)
       try {
+        const expectedRetry = (l: 'en' | 'zh-CN') =>
+          l === 'en' ? 'Request failed, retrying (1/3)...' : '请求失败，正在重试（1/3）...'
         await page.goto('/chat/c/tree-a')
         await page
           .getByRole('textbox', { name: en ? 'Message' : '消息', exact: true })
           .fill('Retry')
         await page.getByRole('button', { name: en ? 'Send message' : '发送消息' }).click()
-        await expect(
-          page.getByText(
-            en ? 'Request failed, retrying (1/3)...' : '请求失败，正在重试（1/3）...',
-            { exact: true }
-          )
-        ).toBeVisible()
+        await expect(page.getByRole('status').filter({ hasText: expectedRetry(lang) })).toHaveCount(
+          1
+        )
+        await expect(page.getByText(expectedRetry(lang), { exact: true }).last()).toBeVisible()
         await audit(page, lang, 'active retry')
 
         const flipped = en ? 'zh-CN' : 'en'
@@ -190,11 +190,9 @@ for (const lang of ['en', 'zh-CN'] as const) {
           )
         }, flipped)
         await expect(
-          page.getByText(
-            flipped === 'en' ? 'Request failed, retrying (1/3)...' : '请求失败，正在重试（1/3）...',
-            { exact: true }
-          )
-        ).toBeVisible()
+          page.getByRole('status').filter({ hasText: expectedRetry(flipped) })
+        ).toHaveCount(1)
+        await expect(page.getByText(expectedRetry(flipped), { exact: true }).last()).toBeVisible()
         await audit(page, flipped, 'active retry flipped locale')
       } finally {
         hold.release()

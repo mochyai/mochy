@@ -223,19 +223,20 @@ for (const lang of ['en', 'zh-CN'] as const) {
       const dialog = page.getByRole('alertdialog')
       await expect(dialog).toBeVisible()
       const confirmBtn = page.getByTestId('preview-discard-confirm')
-      const confirmBox = await confirmBtn.boundingBox()
-      expect(confirmBox).toBeTruthy()
-      const hitInDialog = await page.evaluate(
-        ({ x, y }) => {
-          const hit = document.elementFromPoint(x, y)
-          return Boolean(hit?.closest('[role="alertdialog"]'))
-        },
-        {
-          x: (confirmBox?.x ?? 0) + (confirmBox?.width ?? 0) / 2,
-          y: (confirmBox?.y ?? 0) + (confirmBox?.height ?? 0) / 2,
-        }
-      )
-      expect(hitInDialog).toBe(true)
+      await expect
+        .poll(async () => {
+          const box = await confirmBtn.boundingBox()
+          if (!box || box.width <= 0 || box.height <= 0) return false
+          const x = box.x + box.width / 2
+          const y = box.y + box.height / 2
+          if (x < 0 || y < 0 || x > 360 || y > 800) return false
+          return await page.evaluate(
+            ({ px, py }) =>
+              Boolean(document.elementFromPoint(px, py)?.closest('[role="alertdialog"]')),
+            { px: x, py: y }
+          )
+        })
+        .toBe(true)
       await audit(page, lang, 'mobile discard dialog')
       await confirmBtn.click()
       await expect(sheet).toBeHidden()
@@ -245,19 +246,17 @@ for (const lang of ['en', 'zh-CN'] as const) {
       await installAgentApi(page)
       await page.route('**/api/environments/terminal-container/previews*', (route) =>
         route.fulfill({
-          json: {
-            previews: [
-              {
-                id: 'pv-mobile-1',
-                environment_id: 'terminal-container',
-                port: 5173,
-                initial_path: '/dashboard/overview/metrics',
-                title: 'Frontend Dev Server Preview',
-                expires_at: '2099-01-01T00:00:00Z',
-                created_at: '2026-08-04T00:00:00Z',
-              },
-            ],
-          },
+          json: [
+            {
+              id: 'pv-mobile-1',
+              environment_id: 'terminal-container',
+              port: 5173,
+              initial_path: '/dashboard/overview/metrics',
+              title: 'Frontend Dev Server Preview',
+              expires_at: '2099-01-01T00:00:00Z',
+              created_at: '2026-08-04T00:00:00Z',
+            },
+          ],
         })
       )
       await page.goto('/chat/environments')

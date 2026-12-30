@@ -1679,7 +1679,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
           </button>
 
           <div class="relative ml-auto flex shrink-0 items-center gap-2 text-ink-2">
-            <slot name="header-actions" />
+            <slot v-if="!showSharePreview" name="header-actions" />
             <!-- Sharing starts from the host's session panel; this is its way out. -->
             <button
               v-if="showSharePreview"

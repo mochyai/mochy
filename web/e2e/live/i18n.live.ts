@@ -20,7 +20,7 @@ import { createServer as createTcpServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
-import { expect, test } from './fixtures'
+import { appendLiveSummary, expect, test } from './fixtures'
 import {
   LIVE_MODEL_ID,
   LIVE_MODEL_NAME,
@@ -754,7 +754,7 @@ async function switchDisplayLanguage(
 // ===========================================================================
 test('builtin password auth: en-US login, 401 alert, live language toggle, pre-paint lang, and logout locale persistence', async ({
   browser,
-}) => {
+}, testInfo) => {
   test.setTimeout(90_000)
   const { binaryPath, ownedDir } = resolveServerBinary()
   const frontendDir = resolveFrontendDir()
@@ -768,6 +768,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
   })
 
   const pageErrors: string[] = []
+  let realApiCount = 0
   const prePaintLangScript = `
     window.__capturedLangs = [];
     window.__capturedLangs.push({ stage: 'initScript', lang: document.documentElement ? document.documentElement.lang : '' });
@@ -777,6 +778,15 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
   `
   const { context, page } = await openLocalizedContext(browser, 'en-US', prePaintLangScript)
   page.on('pageerror', (e) => pageErrors.push(e.message))
+  page.on('response', (response) => {
+    const url = new URL(response.url())
+    if (
+      url.origin === authServer.baseUrl &&
+      (url.pathname === '/api' || url.pathname.startsWith('/api/'))
+    ) {
+      realApiCount += 1
+    }
+  })
 
   try {
     // 1) en-US context lands on /login in English.
@@ -854,6 +864,15 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
 
     expect(pageErrors).toEqual([])
     expect(authServer.readLog()).not.toContain('WARNING: DATA RACE')
+    appendLiveSummary({
+      title: testInfo.title,
+      file: path.relative(path.resolve(import.meta.dirname), testInfo.file).replaceAll('\\', '/'),
+      project: testInfo.project.name,
+      status: 'passed',
+      realApiCount,
+      upstreamRequestCount: 0,
+      upstreamPrompts: [],
+    })
   } finally {
     await context.close()
     await authServer.stop()
@@ -868,7 +887,7 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
 // ===========================================================================
 test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstream failure banner, and live locale switching', async ({
   browser,
-}) => {
+}, testInfo) => {
   test.setTimeout(120_000)
   const { binaryPath, ownedDir } = resolveServerBinary()
   const frontendDir = resolveFrontendDir()
@@ -879,8 +898,18 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     upstreamBaseUrl: upstream.baseUrl,
   })
   const pageErrors: string[] = []
+  let realApiCount = 0
   const { context, page } = await openLocalizedContext(browser, 'en-US')
   page.on('pageerror', (e) => pageErrors.push(e.message))
+  page.on('response', (response) => {
+    const url = new URL(response.url())
+    if (
+      url.origin === server.baseUrl &&
+      (url.pathname === '/api' || url.pathname.startsWith('/api/'))
+    ) {
+      realApiCount += 1
+    }
+  })
 
   try {
     await page.goto(`${server.baseUrl}/chat`)
@@ -1003,6 +1032,21 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
 
     expect(pageErrors).toEqual([])
     expect(server.readLog()).not.toContain('WARNING: DATA RACE')
+    const recorded = upstream.requests()
+    appendLiveSummary({
+      title: testInfo.title,
+      file: path.relative(path.resolve(import.meta.dirname), testInfo.file).replaceAll('\\', '/'),
+      project: testInfo.project.name,
+      status: 'passed',
+      realApiCount,
+      upstreamRequestCount: recorded.length,
+      upstreamPrompts: recorded.map((req) =>
+        req.messages
+          .filter((m) => m.role === 'user')
+          .map((m) => m.text)
+          .join('\n')
+      ),
+    })
   } finally {
     await context.close()
     await server.stop()

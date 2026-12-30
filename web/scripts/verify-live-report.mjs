@@ -32,6 +32,46 @@ export const EXPECTED_CASES = [
       'Live plain chat prompt',
     ],
   },
+  {
+    project: 'chromium',
+    file: 'i18n.live.ts',
+    title:
+      'builtin password auth: en-US login, 401 alert, live language toggle, pre-paint lang, and logout locale persistence',
+    prompts: [],
+  },
+  {
+    project: 'chromium',
+    file: 'i18n.live.ts',
+    title:
+      'chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstream failure banner, and live locale switching',
+    requiredPrompts: [
+      'Create a report file in my file space',
+      'Edited prompt creating a forked branch',
+      'Stream something and let me stop it',
+      'Trigger real upstream failure',
+    ],
+  },
+  {
+    project: 'chromium',
+    file: 'i18n.live.ts',
+    title:
+      'file space & online editor CRUD, discard unsaved dialog, context menu, and composer space picker in en & zh-CN',
+    prompts: ['Please inspect attached space files'],
+  },
+  {
+    project: 'chromium',
+    file: 'i18n.live.ts',
+    title:
+      'settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset, Display prefs, and Usage Stats',
+    requiredPrompts: ['Seed usage statistics'],
+  },
+  {
+    project: 'chromium',
+    file: 'i18n.live.ts',
+    title:
+      'preview proxy 4-tier locale negotiation: q-weighted Accept-Language, signed lang cookie, and error responses',
+    prompts: [],
+  },
 ]
 
 function caseKey({ project, file, title }) {
@@ -84,7 +124,7 @@ export function verifyLiveReport(report, summary) {
     throw new Error('Expected only Chromium with zero retries')
   }
 
-  const required = new Map(EXPECTED_CASES.map((entry) => [caseKey(entry), entry.prompts]))
+  const required = new Map(EXPECTED_CASES.map((entry) => [caseKey(entry), entry]))
   if (required.size !== EXPECTED_CASES.length) throw new Error('Duplicate required scenario')
   const missing = new Set(required.keys())
   for (const key of executions(report.suites)) {
@@ -94,8 +134,8 @@ export function verifyLiveReport(report, summary) {
 
   for (const entry of summary.tests) {
     const key = caseKey(entry)
-    const prompts = required.get(key)
-    if (!prompts) throw new Error(`Duplicate or unknown traffic record: ${key}`)
+    const spec = required.get(key)
+    if (!spec) throw new Error(`Duplicate or unknown traffic record: ${key}`)
     required.delete(key)
     if (
       entry.status !== 'passed' ||
@@ -105,15 +145,35 @@ export function verifyLiveReport(report, summary) {
       throw new Error(`Missing passing API traffic: ${key}`)
     }
     if (
-      entry.upstreamRequestCount !== prompts.length ||
+      !Number.isSafeInteger(entry.upstreamRequestCount) ||
       !Array.isArray(entry.upstreamPrompts) ||
-      entry.upstreamPrompts.length !== prompts.length ||
-      prompts.some(
-        (prompt, i) =>
-          typeof entry.upstreamPrompts[i] !== 'string' || !entry.upstreamPrompts[i].includes(prompt)
-      )
+      entry.upstreamPrompts.length !== entry.upstreamRequestCount
     ) {
       throw new Error(`Missing or unexpected upstream traffic: ${key}`)
+    }
+    if (Array.isArray(spec.requiredPrompts)) {
+      let cursor = 0
+      for (const prompt of spec.requiredPrompts) {
+        const found = entry.upstreamPrompts.findIndex(
+          (actual, i) => i >= cursor && typeof actual === 'string' && actual.includes(prompt)
+        )
+        if (found < 0) {
+          throw new Error(`Missing or unexpected upstream traffic: ${key}`)
+        }
+        cursor = found + 1
+      }
+    } else {
+      const prompts = spec.prompts ?? []
+      if (
+        entry.upstreamRequestCount !== prompts.length ||
+        prompts.some(
+          (prompt, i) =>
+            typeof entry.upstreamPrompts[i] !== 'string' ||
+            !entry.upstreamPrompts[i].includes(prompt)
+        )
+      ) {
+        throw new Error(`Missing or unexpected upstream traffic: ${key}`)
+      }
     }
   }
   if (required.size) throw new Error(`Missing traffic record: ${[...required.keys()].join(', ')}`)

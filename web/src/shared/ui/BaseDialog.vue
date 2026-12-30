@@ -379,5 +379,9 @@ const trapTab = (e: KeyboardEvent) => {
   .dialog-panel {
     transition: none;
   }
+  .dialog-enter-from .dialog-panel,
+  .dialog-leave-to .dialog-panel {
+    transform: none;
+  }
 }
 </style>

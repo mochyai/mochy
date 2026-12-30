@@ -620,8 +620,7 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
       })
     if (path === '/environments/terminal-container/files')
       return route.fulfill({ json: { entries: [], current_path: '/' } })
-    if (path === '/environments/terminal-container/previews')
-      return route.fulfill({ json: { previews: [] } })
+    if (path === '/environments/terminal-container/previews') return route.fulfill({ json: [] })
     if (path === '/environments')
       return route.fulfill({
         json: [
