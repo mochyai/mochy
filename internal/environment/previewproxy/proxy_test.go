@@ -1181,8 +1181,8 @@ func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1222,12 +1222,12 @@ func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
 		DB:        db,
 		Store:     prevRepo,
 		Lifecycle: lifecycle,
-		OriginFor: resolver.OriginFor,
+		AuthURL:   resolver.AuthURL,
 		Clock:     clk,
 	})
 
 	alice := kernel.Principal{Owner: "alice"}
-	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{})
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1386,7 +1386,7 @@ func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
 			gateAllow = true
 			gateErr = nil
 			gateMu.Unlock()
-			tk, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{})
+			tk, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "")
 			if err != nil {
 				t.Fatalf("MintOpenTicket: %v", err)
 			}

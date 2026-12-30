@@ -1,5 +1,4 @@
 import type { ShallowRef } from 'vue'
-import { t } from '@/shared/i18n'
 import { legacyToSelection } from '@/shared/lib/legacyAgentSelection'
 import { RECORDED_CHAT_ACTIONS, type ChatActions } from './replayActions'
 
@@ -61,9 +60,9 @@ export function replayChatAction(
   args: unknown[]
 ): unknown {
   const actions = slot.value
-  if (!actions) throw new Error(t('lab.replay.chatNotMounted'))
+  if (!actions) throw new Error('聊天界面尚未挂载')
   if (!(RECORDED_CHAT_ACTIONS as readonly string[]).includes(name))
-    throw new Error(t('lab.replay.unknownChatAction', { name }))
+    throw new Error(`未知聊天操作：${name}`)
   const recordedName = name as RecordedChatAction
   const action = actions[recordedName] as (...a: unknown[]) => unknown
   return action(...normalizeReplayArgs(recordedName, args))

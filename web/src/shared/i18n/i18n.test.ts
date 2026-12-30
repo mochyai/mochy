@@ -186,10 +186,10 @@ describe('shared i18n foundation', () => {
     const i18n = useI18n()
     setLocalePreference('zh-CN')
     expect(i18n.t('common.backTo', { target: '显示' })).toBe('返回显示')
-    expect(i18n.t('lab.modelCalls', { count: 3 })).toBe('模型调用（3）')
+    expect(i18n.t('session.panel.mountAria', { name: 'MacBook' })).toBe('挂载 MacBook')
 
     setLocalePreference('en')
     expect(i18n.t('common.backTo', { target: 'Display' })).toBe('Back to Display')
-    expect(i18n.t('lab.modelCalls', { count: 3 })).toBe('Model calls (3)')
+    expect(i18n.t('session.panel.mountAria', { name: 'MacBook' })).toBe('Mount MacBook')
   })
 })
