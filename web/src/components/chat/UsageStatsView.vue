@@ -1,7 +1,7 @@
 <template>
   <!-- Admin-only usage statistics. Rendered as the 'usage' settings section, so
        the enclosing SettingsPanel owns the header + scroll container. Cells come
-       per (user, model) with server-computed cost; we roll them up client-side. -->
+       per (user, model); we roll them up client-side. -->
   <div class="py-5 md:py-6 space-y-4">
     <!-- Dimension switch -->
     <div class="flex items-center justify-between">
@@ -29,7 +29,7 @@
 
     <!-- Table: the one ruled list in settings. Its dense rows of figures need a line to read
          across, so it keeps full-width rules and no frame round it. The figure columns pad
-         8px a side so all seven, with the model marks, fit the 42rem column unscrolled. -->
+         8px a side so all six, with the model marks, fit the 42rem column unscrolled. -->
     <div v-else class="overflow-x-auto">
       <table class="w-full text-sm">
         <thead>
@@ -41,7 +41,6 @@
             <th class="px-2 py-2 font-normal text-right">输入</th>
             <th class="px-2 py-2 font-normal text-right">输出</th>
             <th class="px-2 py-2 font-normal text-right">总 token</th>
-            <th class="px-2 py-2 font-normal text-right">约成本</th>
             <th class="px-2 py-2 font-normal text-right">失败</th>
           </tr>
         </thead>
@@ -69,7 +68,6 @@
               {{ fmt(row.completion_tokens) }}
             </td>
             <td class="px-2 py-1 text-right tabular-nums">{{ fmt(row.total_tokens) }}</td>
-            <td class="px-2 py-1 text-right tabular-nums">${{ row.cost_usd.toFixed(3) }}</td>
             <td
               class="px-2 py-1 text-right tabular-nums"
               :class="row.failures > 0 ? 'text-danger-ink' : 'text-ink-3'"
@@ -95,9 +93,6 @@
               </td>
               <td class="px-2 py-1 text-right tabular-nums font-medium">
                 {{ fmt(group.total_tokens) }}
-              </td>
-              <td class="px-2 py-1 text-right tabular-nums font-medium">
-                ${{ group.cost_usd.toFixed(3) }}
               </td>
               <td
                 class="px-2 py-1 text-right tabular-nums"
@@ -129,9 +124,6 @@
                 {{ fmt(m.completion_tokens) }}
               </td>
               <td class="px-2 py-1 text-right tabular-nums">{{ fmt(m.total_tokens) }}</td>
-              <td class="px-2 py-1 text-right tabular-nums text-ink-2">
-                ${{ m.cost_usd.toFixed(3) }}
-              </td>
               <td
                 class="px-2 py-1 text-right tabular-nums"
                 :class="m.failures > 0 ? 'text-danger-ink' : 'text-ink-3'"
@@ -153,18 +145,11 @@
               {{ fmt(report.totals.completion_tokens) }}
             </td>
             <td class="px-2 py-1 text-right tabular-nums">{{ fmt(report.totals.total_tokens) }}</td>
-            <td class="px-2 py-1 text-right tabular-nums">
-              ${{ report.totals.cost_usd.toFixed(3) }}
-            </td>
             <td class="px-2 py-1 text-right tabular-nums">{{ fmt(report.totals.failures) }}</td>
           </tr>
         </tfoot>
       </table>
     </div>
-
-    <p class="text-xs text-ink-3 leading-relaxed">
-      成本由后端按 token 粗略估算（固定单价表，仅供量级参考，非账单）。
-    </p>
   </div>
 </template>
 

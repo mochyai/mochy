@@ -110,8 +110,8 @@ func TestAdminUsageSummary(t *testing.T) {
 		cells[1].Calls != 4 || cells[1].Failures != 1 || cells[1].CachedTokens != 200 || cells[1].CacheWriteTokens != 50 {
 		t.Fatalf("cell[1] = %+v", cells[1])
 	}
-	if cells[1].CostUSD != usagedomain.EstimateUSD("claude-opus-5-5", 1500) {
-		t.Fatalf("cost_usd = %v, want %v", cells[1].CostUSD, usagedomain.EstimateUSD("claude-opus-5-5", 1500))
+	if cells[0].CostUSD != 0 || cells[1].CostUSD != 0 {
+		t.Fatalf("cost_usd = (%v, %v), want (0, 0)", cells[0].CostUSD, cells[1].CostUSD)
 	}
 
 	// Inverted range returns empty JSON array [].

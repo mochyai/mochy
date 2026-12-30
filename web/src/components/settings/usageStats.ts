@@ -6,7 +6,6 @@ const empty = (key: string) => ({
   prompt_tokens: 0,
   completion_tokens: 0,
   total_tokens: 0,
-  cost_usd: 0,
   failures: 0,
 })
 
@@ -18,7 +17,6 @@ function addCell(agg: Aggregate, cell: UsageCell) {
   agg.prompt_tokens += cell.prompt_tokens
   agg.completion_tokens += cell.completion_tokens
   agg.total_tokens += cell.total_tokens
-  agg.cost_usd += cell.cost_usd
   agg.failures += cell.failures
 }
 
