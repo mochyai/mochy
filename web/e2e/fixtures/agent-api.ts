@@ -653,3 +653,19 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
   // its turns there, as the server stores them, because the client re-reads at run end.
   return Object.assign(state, { histories })
 }
+
+export async function installSettingsApi(page: Page) {
+  const api = await installAgentApi(page)
+  await page.route(/\/api\/(channels|models)\/presets/, (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/routing-policy', (route) =>
+    route.fulfill({
+      json: {
+        sticky_ttl_sec: 300,
+        slow_ttft_sec: 60,
+        slow_ttft_auto: false,
+        first_frame_timeout_sec: 300,
+      },
+    })
+  )
+  return api
+}

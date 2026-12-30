@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures/cdp'
-import { installAgentApi } from './fixtures/agent-api'
+import { audit } from './fixtures/audit'
+import { gate, installAgentApi } from './fixtures/agent-api'
 import {
   activitySnapshot,
   activityStreamBody,
@@ -23,6 +24,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
 
     const nav = page.getByRole('navigation', { name: 'Primary navigation' })
     await expect(nav).toBeVisible()
+    await audit(page, 'en', 'navigation')
     for (const label of ['Chats', 'Files', 'Environments', 'Settings']) {
       const btn = nav.getByRole('button', { name: label })
       await expect(btn).toBeVisible()
@@ -32,8 +34,10 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
 
     // Navigate to Settings -> Display on mobile
     await nav.getByRole('button', { name: 'Settings' }).click()
+    await audit(page, 'en', 'settings')
     await page.getByRole('button', { name: 'Display' }).click()
     await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await audit(page, 'en', 'display')
 
     const langGroup = page.getByRole('radiogroup', { name: 'Language' })
     await expect(langGroup.getByRole('radio', { name: 'System' })).toHaveAttribute(
@@ -46,10 +50,32 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
     await expect(page.getByRole('heading', { name: '显示' })).toBeVisible()
 
-    // Reload preserves manual 简体中文 choice before first paint
-    await page.reload()
-    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
+    await audit(page, 'zh-CN', 'display')
+    // Hold module requests until the inline bootstrap has painted without Vue.
+    const modules = gate()
+    const pattern = /\.(?:js|ts)(?:\?|$)/
+    const hold = async (route: import('@playwright/test').Route) => {
+      await modules.promise
+      await route.continue()
+    }
+    await page.route(pattern, hold)
+    try {
+      await page.reload({ waitUntil: 'commit' })
+      await page.locator('body').waitFor({ state: 'attached' })
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done()))
+          )
+      )
+      await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
+      await expect(page).toHaveTitle('Mochy')
+    } finally {
+      modules.release()
+      await page.unroute(pattern, hold)
+    }
     await expect(page.getByRole('heading', { name: '显示' })).toBeVisible()
+    await audit(page, 'zh-CN', 'display reload')
 
     // Switch back to 跟随系统 -> returns immediately to English (browser en-US)
     await page
@@ -58,6 +84,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
       .click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await audit(page, 'en', 'display')
   })
 
   test('renders built-in password login in English and toggles live via corner 中文 / EN control', async ({
@@ -89,21 +116,25 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await page.goto('/login')
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByRole('heading', { name: 'Sign in to Mochy' })).toBeVisible()
+    await audit(page, 'en', 'login')
 
     await page.getByPlaceholder('Access password').fill('wrong-pass')
     await page.getByRole('button', { name: 'Sign in' }).click()
     await expect(page.getByRole('alert')).toContainText('Incorrect password. Please try again.')
+    await audit(page, 'en', 'wrong password')
 
     const langSwitch = page.getByTestId('login-language-switch')
     await langSwitch.getByRole('button', { name: '中文' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
     await expect(page.getByRole('heading', { name: '登录 Mochy' })).toBeVisible()
     await expect(page.getByRole('alert')).toContainText('密码不正确，请重试')
+    await audit(page, 'zh-CN', 'translated error')
 
     await langSwitch.getByRole('button', { name: 'EN' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByRole('heading', { name: 'Sign in to Mochy' })).toBeVisible()
     await expect(page.getByRole('alert')).toContainText('Incorrect password. Please try again.')
+    await audit(page, 'en', 'wrong password')
   })
 
   test('renders English chat workspace chrome, composer, and sidebar, and updates live when toggling language', async ({
@@ -117,18 +148,27 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await expect(page.getByPlaceholder('Type a message')).toBeVisible()
     await expect(page.getByRole('button', { name: 'New Chat' })).toBeVisible()
     await expect(page.getByPlaceholder('Search chats')).toBeVisible()
+    await audit(page, 'en', 'chat navigation')
 
     // Toggle to 简体中文 in Settings -> Display and return to Chats
     await page.getByRole('button', { name: 'Settings' }).click()
+    await audit(page, 'en', 'settings')
     await page.getByRole('button', { name: 'Display' }).click()
+    await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await audit(page, 'en', 'display')
     await page
       .getByRole('radiogroup', { name: 'Language' })
       .getByRole('radio', { name: '简体中文' })
       .click()
+    await audit(page, 'zh-CN', 'display')
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
 
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '消息' }).click()
+    await page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('button', { name: '消息' })
+      .click()
     await expect(page.getByPlaceholder('输入消息')).toBeVisible()
+    await audit(page, 'zh-CN', 'composer')
     await expect(page.getByRole('button', { name: '新建对话' })).toBeVisible()
     await expect(page.getByPlaceholder('搜索对话')).toBeVisible()
   })
@@ -220,8 +260,10 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await expect(
       page.getByText('No available channel for this model. Add one in Settings.')
     ).toBeVisible()
+    await audit(page, 'en', 'failure')
     await page.getByRole('button', { name: 'Expand tool details' }).click()
     await expect(page.getByText('# Mochy')).toBeVisible()
+    await audit(page, 'en', 'tool details')
     await page.getByRole('button', { name: 'Collapse tool details' }).click()
 
     // Live switch to Chinese updates both tool card and failure banner without reload
@@ -229,14 +271,22 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
       .getByRole('navigation', { name: 'Primary navigation' })
       .getByRole('button', { name: 'Settings', exact: true })
       .click()
+    await audit(page, 'en', 'settings')
     await page.getByRole('button', { name: 'Display' }).click()
+    await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await audit(page, 'en', 'display')
     await page
       .getByRole('radiogroup', { name: 'Language' })
       .getByRole('radio', { name: '简体中文' })
       .click()
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '消息' }).click()
+    await audit(page, 'zh-CN', 'display')
+    await page
+      .getByRole('navigation', { name: '主导航' })
+      .getByRole('button', { name: '消息' })
+      .click()
     await expect(page.getByText('读取文件')).toBeVisible()
     await expect(page.getByText('没有可用的模型渠道，请先在设置中添加')).toBeVisible()
+    await audit(page, 'zh-CN', 'failure')
   })
 
   test('renders English Settings subpages, Environments, and File Space without CJK leakage or mobile overflow', async ({
@@ -267,6 +317,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
         () => document.documentElement.scrollWidth <= window.innerWidth + 1
       )
       expect(ok, `horizontal overflow on ${label}`).toBe(true)
+      await audit(page, 'en', label)
     }
 
     const nav = page.getByRole('navigation', { name: 'Primary navigation' })
@@ -395,6 +446,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
 
     // Desktop narrow sidebar buttons
     await assertNoElementOverflow('nav[aria-label="Primary navigation"] button', 'desktop nav rail')
+    await audit(page, 'en', 'desktop navigation')
     const newChatBtn = page.getByRole('button', { name: 'New Chat' })
     await expect(newChatBtn).toBeVisible()
     const newChatFits = await newChatBtn.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
@@ -406,14 +458,21 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await expect(toolToggle).toBeVisible()
     const toolHeaderOk = await toolToggle.evaluate((el) => {
       const rect = el.getBoundingClientRect()
-      return rect.left >= 0 && rect.right <= window.innerWidth + 1 && el.scrollWidth <= el.clientWidth + 2
+      return (
+        rect.left >= 0 &&
+        rect.right <= window.innerWidth + 1 &&
+        el.scrollWidth <= el.clientWidth + 2
+      )
     })
     expect(toolHeaderOk, 'desktop tool call header overflowed').toBe(true)
+    await audit(page, 'en', 'desktop tool')
 
     // Settings -> Display PillToggle groups on desktop
     await page.getByRole('button', { name: 'Settings' }).click()
+    await audit(page, 'en', 'settings')
     await page.getByRole('button', { name: 'Display' }).click()
     await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await audit(page, 'en', 'display')
     await assertNoElementOverflow(
       '.settings-display [role="radiogroup"]',
       'desktop Settings -> Display PillToggle track',
@@ -446,19 +505,23 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
         )
       })
     expect(mobileToolOk, 'mobile tool call header overflowed').toBe(true)
+    await audit(page, 'en', 'mobile tool')
 
     // Return to mobile Chats list and bottom navigation
     await page.getByRole('button', { name: 'Open conversation list' }).click()
     const nav = page.getByRole('navigation', { name: 'Primary navigation' })
     await expect(nav).toBeVisible()
+    await audit(page, 'en', 'navigation')
     await assertNoElementOverflow(
       'div:has(> h2):has(button[aria-label="New Chat"])',
       'mobile Chats list top bar'
     )
 
     await nav.getByRole('button', { name: 'Settings' }).click()
+    await audit(page, 'en', 'settings')
     await page.getByRole('button', { name: 'Display' }).click()
     await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible()
+    await audit(page, 'en', 'display')
     await assertNoElementOverflow('div:has(> h2)', 'mobile Settings -> Display top bar')
     await assertNoElementOverflow('h2', 'mobile Settings -> Display heading')
     await assertNoElementOverflow(
@@ -474,6 +537,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
     await page.getByRole('button', { name: 'Back', exact: true }).click()
     await nav.getByRole('button', { name: 'Environments' }).click()
     await expect(page.getByRole('heading', { name: 'Environments' })).toBeVisible()
+    await audit(page, 'en', 'environments')
     await assertNoElementOverflow(
       '[data-testid="environments-master-list"] div:has(> h1)',
       'mobile Environments top bar'
@@ -485,6 +549,7 @@ test.describe('Bilingual auto-detection, live switching, and mobile layout fit',
 
     await nav.getByRole('button', { name: 'Files' }).click()
     await expect(page.getByRole('heading', { name: 'File Space' })).toBeVisible()
+    await audit(page, 'en', 'files')
     await assertNoElementOverflow(
       '[data-testid="file-space-master-tree"] div:has(> h1)',
       'mobile File Space top bar'
