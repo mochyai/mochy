@@ -538,3 +538,225 @@ func TestGroupSalvagePersistedInnerCallsSurvivesOuterPassRetry(t *testing.T) {
 		t.Fatalf("TakeRouteClear = %+v, want cleared Calls=0", cleared)
 	}
 }
+
+func TestGroupDynamicSourceOrderPreservesWarmCacheAndZeroSteadyWrites(t *testing.T) {
+	t.Parallel()
+	tSteady := time.Date(2026, 12, 29, 2, 0, 0, 0, time.UTC)
+	tSwitch := time.Date(2026, 12, 29, 8, 30, 0, 0, time.UTC)
+	tSwitch2 := time.Date(2026, 12, 30, 8, 30, 0, 0, time.UTC)
+	clock := logicalclock.New(tSteady)
+	inner := domain.RetryPolicy{MaxRetries: 3, SuspectWindow: 30 * time.Minute}
+	outer := domain.RetryPolicy{MaxRetries: 3, SuspectWindow: 30 * time.Minute}
+
+	e := newBindEnv(t)
+	srcList := []SystemListing{{Model: "m1"}}
+	ch := SystemChannel{
+		ID:    "public",
+		Grant: credits(100),
+		Retry: &inner,
+		Models: []SystemListing{{
+			Model:       "m1",
+			Price:       Price{Input: 2.0, Cached: 0.2, Output: 10.0},
+			SourceOrder: []domain.BindingRef{{Channel: "s1"}, {Channel: "s2"}},
+		}},
+		Sources: []SystemChannel{
+			{ID: "s1", Format: domain.FormatOpenAI, BaseURL: "https://s1.example", Key: kernel.NewSecret("k1"), Models: srcList},
+			{ID: "s2", Format: domain.FormatOpenAI, BaseURL: "https://s2.example", Key: kernel.NewSecret("k2"), Models: srcList},
+			{ID: "s3", Format: domain.FormatOpenAI, BaseURL: "https://s3.example", Key: kernel.NewSecret("k3"), Disabled: true, Models: srcList},
+		},
+	}
+	sys, err := NewSystemChannels([]SystemChannel{ch}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orderS1First, err := sys.ResolveGroupSourceOrder("managed:public", "m1", []domain.BindingRef{{Channel: "s1"}, {Channel: "s2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orderS2First, err := sys.ResolveGroupSourceOrder("managed:public", "m1", []domain.BindingRef{{Channel: "s2"}, {Channel: "s1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orderDisabledFirst, err := sys.ResolveGroupSourceOrder("managed:public", "m1", []domain.BindingRef{{Channel: "s3"}, {Channel: "s2"}, {Channel: "s1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tNoopChange := time.Date(2026, 12, 29, 8, 28, 0, 0, time.UTC)
+
+	if err := sys.SetListingPolicies(map[ChannelModelBinding]ListingPolicy{
+		{Channel: "managed:public", Model: "m1", Upstream: "m1"}: {
+			PriceAt: func(now time.Time) Price {
+				if now.Before(tSwitch) || (now.After(time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)) && now.Before(tSwitch2)) {
+					return Price{Input: 1.0, Cached: 0.1, Output: 5.0}
+				}
+				return Price{Input: 2.0, Cached: 0.2, Output: 10.0}
+			},
+			SourceOrderAt: func(now time.Time) ([]domain.BindingRef, time.Time) {
+				switch {
+				case now.Before(tNoopChange):
+					// Next configured change at 08:28 promotes disabled s3 ahead of s2;
+					// ResolveGroups must skip the no-op transition and find the real #1 change at 08:30.
+					return orderS2First, tNoopChange
+				case now.Before(tSwitch):
+					return orderDisabledFirst, tSwitch
+				case now.Before(time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)):
+					return orderS1First, time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+				case now.Before(tSwitch2):
+					return orderS2First, tSwitch2
+				default:
+					return orderS1First, time.Time{}
+				}
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ledger := newFakeLedger()
+	e.router = NewRouter(e.routes, e.states, e.sender, e.chats, e.creds, e.images, ledger.log(), true,
+		WithSystem(sys), WithRetryPolicy(outer), WithClock(clock), noBackoff)
+	e.routes.order = []domain.ChannelID{"managed:public"}
+	keys := firstGroupSourceKeys(sys) // keys[0] = s1, keys[1] = s2
+
+	// 1. Steady state (02:00 / 02:01, far before 08:30):
+	// routes to s2, round 2 does 0 extra SaveRoute writes, Inner.ServedAt stays zero, billed at dynamic 1.0 rate.
+	bSteady, err := e.router.Bind(t.Context(), e.spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turn(t, bSteady); err != nil {
+		bSteady.Release()
+		t.Fatalf("steady round 1: %v", err)
+	}
+	savesAfterRound1 := e.states.saves
+	st := e.states.route(e.spec.Branch)
+	if st == nil || st.Inner == nil || string(st.Inner.Channel.ID) != keys[1] || !st.Inner.ServedAt.IsZero() || !st.Inner.WarmAt.Equal(tSteady) {
+		bSteady.Release()
+		t.Fatalf("steady round 1 state = %+v (inner=%+v), want s2 with zero ServedAt", st, st.Inner)
+	}
+	clock.AdvanceTo(tSteady.Add(time.Minute))
+	if _, err := turn(t, bSteady); err != nil {
+		bSteady.Release()
+		t.Fatalf("steady round 2: %v", err)
+	}
+	bSteady.Release()
+	if e.states.saves != savesAfterRound1 {
+		t.Fatalf("steady round 2 saves = %d, want %d (0 extra writes)", e.states.saves, savesAfterRound1)
+	}
+	if !slices.Equal(e.sender.channels(), []string{keys[1], keys[1]}) {
+		t.Fatalf("steady sent = %v, want [%s %s]", e.sender.channels(), keys[1], keys[1])
+	}
+	if begins := ledger.begins(); len(begins) != 2 || begins[0].Attribution.Price.Input != usagedomain.ToMicro(1.0) {
+		t.Fatalf("steady billing prices = %+v, want 1.0", begins)
+	}
+
+	// 2. Pre-transition (08:27, 3m <= 5m StickyTTL before real #1 switch at 08:30;
+	// skips the 08:28 disabled-source transition): branch A records Inner.ServedAt = 08:27.
+	tPre := time.Date(2026, 12, 29, 8, 27, 0, 0, time.UTC)
+	clock.AdvanceTo(tPre)
+	e.sender.sent = nil
+	e.spec.Branch = "branch-a"
+	e.spec.Run, e.spec.Admit = "run-a1", "ka1"
+	if reply, err := e.run(t, nil, true); err != nil || reply != "ok" {
+		t.Fatalf("branch A pre-transition: reply=%q err=%v", reply, err)
+	}
+	st = e.states.route("branch-a")
+	if st == nil || st.Inner == nil || string(st.Inner.Channel.ID) != keys[1] || !st.Inner.ServedAt.Equal(tPre) {
+		t.Fatalf("branch A pre-transition state = %+v (inner=%+v), want s2 with ServedAt=%v", st, st.Inner, tPre)
+	}
+
+	// 3. Post-transition (08:31): active branch A stays sticky on s2, slides ServedAt = 08:31,
+	// and is billed at current wall-clock rate (2.0).
+	tPost := time.Date(2026, 12, 29, 8, 31, 0, 0, time.UTC)
+	clock.AdvanceTo(tPost)
+	e.sender.sent = nil
+	e.spec.Run, e.spec.Admit = "run-a2", "ka2"
+	if reply, err := e.run(t, nil, true); err != nil || reply != "ok" {
+		t.Fatalf("branch A post-transition: reply=%q err=%v", reply, err)
+	}
+	if !slices.Equal(e.sender.channels(), []string{keys[1]}) {
+		t.Fatalf("branch A post-transition sent = %v, want sticky [%s]", e.sender.channels(), keys[1])
+	}
+	st = e.states.route("branch-a")
+	if st == nil || st.Inner == nil || string(st.Inner.Channel.ID) != keys[1] || !st.Inner.ServedAt.Equal(tPost) {
+		t.Fatalf("branch A post-transition state = %+v (inner=%+v), want s2 with ServedAt=%v", st, st.Inner, tPost)
+	}
+	if got := ledger.begins()[len(ledger.begins())-1].Attribution.Price.Input; got != usagedomain.ToMicro(2.0) {
+		t.Fatalf("branch A post-transition price.Input = %d, want 2.0", got)
+	}
+
+	// 4. Fresh branch B at 08:31 routes immediately to new primary s1 with zero ServedAt.
+	e.sender.sent = nil
+	e.spec.Branch = "branch-b"
+	e.spec.Run, e.spec.Admit = "run-b1", "kb1"
+	if reply, err := e.run(t, nil, true); err != nil || reply != "ok" {
+		t.Fatalf("branch B post-transition: reply=%q err=%v", reply, err)
+	}
+	if !slices.Equal(e.sender.channels(), []string{keys[0]}) {
+		t.Fatalf("branch B sent = %v, want new primary [%s]", e.sender.channels(), keys[0])
+	}
+	st = e.states.route("branch-b")
+	if st == nil || st.Inner == nil || string(st.Inner.Channel.ID) != keys[0] || !st.Inner.ServedAt.IsZero() {
+		t.Fatalf("branch B state = %+v (inner=%+v), want s1 with zero ServedAt", st, st.Inner)
+	}
+
+	// 5. Branch A idles >= 5m (08:37): silently moves to s1 and clears ServedAt.
+	tIdle := time.Date(2026, 12, 29, 8, 37, 0, 0, time.UTC)
+	clock.AdvanceTo(tIdle)
+	e.sender.sent = nil
+	e.spec.Branch = "branch-a"
+	e.spec.Run, e.spec.Admit = "run-a3", "ka3"
+	var notices noticeLog
+	if reply, err := e.run(t, &notices, true); err != nil || reply != "ok" {
+		t.Fatalf("branch A after idle: reply=%q err=%v", reply, err)
+	}
+	if !slices.Equal(e.sender.channels(), []string{keys[0]}) {
+		t.Fatalf("branch A after idle sent = %v, want [%s]", e.sender.channels(), keys[0])
+	}
+	if r, fb := notices.snapshot(); len(r) != 0 || len(fb) != 0 {
+		t.Fatalf("branch A idle transition leaked notices: retries=%+v fallbacks=%+v", r, fb)
+	}
+	st = e.states.route("branch-a")
+	if st == nil || st.Inner == nil || string(st.Inner.Channel.ID) != keys[0] || !st.Inner.ServedAt.IsZero() {
+		t.Fatalf("branch A after idle state = %+v (inner=%+v), want s1 with cleared ServedAt", st, st.Inner)
+	}
+
+	// 6. Mid-run reload across 08:30 (next day): round 1 at 08:29, round 2 at 08:31, follow-up run at 08:32.
+	tMid1 := time.Date(2026, 12, 30, 8, 29, 0, 0, time.UTC)
+	clock.AdvanceTo(tMid1)
+	e.sender.sent = nil
+	e.spec.Branch = "branch-c"
+	e.spec.Run, e.spec.Admit = "run-c1", "kc1"
+	bMid, err := e.router.Bind(t.Context(), e.spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turn(t, bMid); err != nil {
+		bMid.Release()
+		t.Fatalf("mid-run round 1: %v", err)
+	}
+	tMid2 := time.Date(2026, 12, 30, 8, 31, 0, 0, time.UTC)
+	clock.AdvanceTo(tMid2)
+	if _, err := turn(t, bMid); err != nil {
+		bMid.Release()
+		t.Fatalf("mid-run round 2: %v", err)
+	}
+	bMid.Release()
+	if !slices.Equal(e.sender.channels(), []string{keys[1], keys[1]}) {
+		t.Fatalf("mid-run sent = %v, want [%s %s]", e.sender.channels(), keys[1], keys[1])
+	}
+	st = e.states.route("branch-c")
+	if st == nil || st.Inner == nil || string(st.Inner.Channel.ID) != keys[1] || !st.Inner.ServedAt.Equal(tMid2) {
+		t.Fatalf("mid-run state = %+v (inner=%+v), want s2 with ServedAt=%v", st, st.Inner, tMid2)
+	}
+	tFollow := time.Date(2026, 12, 30, 8, 32, 0, 0, time.UTC)
+	clock.AdvanceTo(tFollow)
+	e.sender.sent = nil
+	e.spec.Run, e.spec.Admit = "run-c2", "kc2"
+	if reply, err := e.run(t, nil, true); err != nil || reply != "ok" {
+		t.Fatalf("branch C follow-up: reply=%q err=%v", reply, err)
+	}
+	if !slices.Equal(e.sender.channels(), []string{keys[1]}) {
+		t.Fatalf("branch C follow-up sent = %v, want sticky [%s]", e.sender.channels(), keys[1])
+	}
+}

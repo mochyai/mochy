@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/mochyai/mochy/internal/egress"
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
@@ -15,8 +16,10 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
+	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
 func TestExtensionUsesServerEgress(t *testing.T) {
@@ -123,5 +126,63 @@ func TestExtensionChannelAccessSeams(t *testing.T) {
 			}
 		}))
 		wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	})
+}
+
+func TestExtensionListingPoliciesSeam(t *testing.T) {
+	matrix.One(t, Migrations(), func(t *testing.T, db store.DB) {
+		plan := testPlan(t, hostdomain.BinaryServer, hostdomain.FormSingle, "")
+		var gotListings []modelapp.DeploymentListing
+		opt := Options{
+			Deploy: &DeployConfig{
+				Channels: []DeployChannel{
+					{
+						ID:       "pub",
+						Currency: "USD",
+						Models: []DeployBinding{{
+							ID:          "m1",
+							Input:       2.0,
+							Output:      10.0,
+							SourceOrder: []modeldomain.BindingRef{{Channel: "s1"}, {Channel: "s2"}},
+						}},
+						Sources: []DeployChannel{
+							{ID: "s1", Format: "openai", BaseURL: "https://s1.example/v1", Key: kernel.NewSecret("k1"), Models: []DeployBinding{{ID: "m1"}}},
+							{ID: "s2", Format: "openai", BaseURL: "https://s2.example/v1", Key: kernel.NewSecret("k2"), Models: []DeployBinding{{ID: "m1"}}},
+						},
+					},
+				},
+			},
+			Extension: Extension{Build: func(_ context.Context, d ExtensionDeps) (ExtensionRuntime, error) {
+				gotListings = d.DeploymentListings
+				swapped, err := d.ResolveSourceOrder("managed:pub", "m1", []modeldomain.BindingRef{{Channel: "s2"}, {Channel: "s1"}})
+				if err != nil {
+					return ExtensionRuntime{}, err
+				}
+				return ExtensionRuntime{
+					ListingPolicies: map[modelapp.ChannelModelBinding]modelapp.ListingPolicy{
+						gotListings[0].Binding: {
+							PriceAt: func(time.Time) modelapp.Price {
+								return modelapp.Price{Input: 1.0, Output: 5.0}
+							},
+							SourceOrderAt: func(time.Time) ([]modeldomain.BindingRef, time.Time) {
+								return swapped, time.Time{}
+							},
+						},
+					},
+				}, nil
+			}},
+		}
+		s, err := buildStack(t.Context(), db, testKeys(t), plan, catalogWith(nil), opt, "", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.releaseBlob()
+		if len(gotListings) != 1 || !gotListings[0].Aggregate || gotListings[0].Price.Input != 2.0 {
+			t.Fatalf("DeploymentListings = %+v", gotListings)
+		}
+		p, _ := s.Model.System.Terms("managed:pub", "m1", "m1", time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
+		if p.Input != usagedomain.ToMicro(1.0) || p.Output != usagedomain.ToMicro(5.0) {
+			t.Fatalf("dynamic Terms = %+v, want 1.0/5.0", p)
+		}
 	})
 }

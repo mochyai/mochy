@@ -451,13 +451,15 @@ func TestRouteCursorBlameScope(t *testing.T) {
 	})
 
 	t.Run("system HardTimeout always blames OwnerScope even after merged inner fault", func(t *testing.T) {
-		inner := newCur(SystemScope())
-		inner.RecordFault(SystemScope())
-		outer := newCur(SystemScope())
-		outer.MergeFault(inner)
-		d := outer.Judge(Failure{Class: FailUnavailable, HardTimeout: true}, 1, now)
-		if d.Verdict != Switch || !d.Blame || d.BlameScope != alice || d.Reason != ReasonFirstFrameTimeout {
-			t.Fatalf("system HardTimeout -> %+v, want BlameScope=%v", d, alice)
+		for _, skipped := range []bool{false, true} {
+			inner := newCur(SystemScope())
+			inner.RecordFault(SystemScope())
+			outer := newCur(SystemScope())
+			outer.MergeFault(inner)
+			d := outer.Judge(Failure{Class: FailUnavailable, HardTimeout: true, Skipped: skipped}, 1, now)
+			if d.Verdict != Switch || !d.Blame || d.BlameScope != alice {
+				t.Fatalf("system HardTimeout skipped=%t -> %+v, want BlameScope=%v", skipped, d, alice)
+			}
 		}
 	})
 

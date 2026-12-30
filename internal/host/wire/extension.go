@@ -9,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
+	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	workapp "github.com/mochyai/mochy/internal/work/app"
@@ -26,6 +27,8 @@ type ExtensionDeps struct {
 	Debit                    *usageapp.Debit
 	Channels                 modelapp.MeteredChannels
 	DeploymentChannels       []string
+	DeploymentListings       []modelapp.DeploymentListing
+	ResolveSourceOrder       func(channel modeldomain.ChannelID, model string, order []modeldomain.BindingRef) ([]modeldomain.BindingRef, error)
 	ChannelCurrencies        map[string]string
 	ChannelBalances          map[string]string
 	AccountTimeZone          func(ctx context.Context, owner kernel.OwnerID) (string, error)
@@ -39,6 +42,7 @@ type ExtensionRuntime struct {
 	Extensions        []string
 	SandboxGate       envapp.SandboxGate
 	ChannelGate       modelapp.ChannelGate
+	ListingPolicies   map[modelapp.ChannelModelBinding]modelapp.ListingPolicy
 	OnTimeZoneChanged func(ctx context.Context, tx store.Tx, owner kernel.OwnerID, timeZone string) error
 	// WrapAuthed wraps authenticated HTTP handlers after principal resolution.
 	WrapAuthed func(http.Handler) http.Handler

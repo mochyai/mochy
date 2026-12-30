@@ -72,6 +72,10 @@ type (
 	SystemListing             = control.SystemListing
 	Price                     = control.Price
 	PriceTier                 = control.PriceTier
+	PriceAt                   = control.PriceAt
+	SourceOrderAt             = control.SourceOrderAt
+	ListingPolicy             = control.ListingPolicy
+	DeploymentListing         = control.DeploymentListing
 	SystemChannels            = control.SystemChannels
 	ChannelAccess             = control.ChannelAccess
 	ChannelGate               = control.ChannelGate
@@ -123,8 +127,6 @@ func NewDeployment(defaultModel string, catalog []DefaultModel, providers []Defa
 }
 
 func ParseConfigFormat(s string) (domain.Format, error) { return control.ParseConfigFormat(s) }
-
-func ValidatePrice(label string, p Price) error { return control.ValidatePrice(label, p) }
 
 func NewCatalog(models CatalogRepo, channels ChannelRepo, listing ListingQuery, opts ...Option) *Catalog {
 	return control.NewCatalog(models, channels, listing, opts...)

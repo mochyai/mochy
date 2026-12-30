@@ -36,6 +36,7 @@ func higherHopSkipped(hops []domain.Hop) bool {
 type chainLayer struct {
 	domain.RouteCursor
 	higherHopSkipped bool
+	primaryUntil     time.Time
 	pending          bool
 	decision         domain.Decision
 	servedAt         time.Time
@@ -48,7 +49,14 @@ type chainLayer struct {
 
 func (l *chainLayer) current() domain.Candidate { return l.Candidates[l.At] }
 
-func (l *chainLayer) isNonPrimary() bool { return l.At > 0 || l.higherHopSkipped }
+// isNonPrimary reports whether the serving candidate holds #1 only transiently
+// (past index 0, promoted while a higher machine hop is offline, or scheduled
+// to yield #1 within its cache StickyTTL), so serving records ServedAt to
+// preserve warm prompt cache across transitions.
+func (l *chainLayer) isNonPrimary(at time.Time, ttl time.Duration) bool {
+	return l.At > 0 || l.higherHopSkipped ||
+		(!l.primaryUntil.IsZero() && ttl > 0 && !l.primaryUntil.After(at.Add(ttl)))
+}
 
 // warm reports whether cand has warm prompt cache for this branch: either
 // served earlier in the same call (surviving reload) or within cand's
@@ -172,7 +180,7 @@ func (l *chainLayer) recordServe(attemptStart time.Time, warmKeys map[string]boo
 	marks, cleared = l.RouteCursor.Served()
 	warmKeys[cand.HealthKey()] = true
 	l.warmAt = attemptStart
-	nonPrimary := l.isNonPrimary()
+	nonPrimary := l.isNonPrimary(attemptStart, cand.Policy.StickyTTL)
 	if nonPrimary {
 		l.servedAt = attemptStart
 	} else {

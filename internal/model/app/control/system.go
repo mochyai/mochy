@@ -402,9 +402,10 @@ func (s *SystemChannels) servesAllowed(model string, acc ChannelAccess) bool {
 	})
 }
 
-// Terms returns the micro-credit price and metering policy for channel ch.
-// An owner's channel is free.
-func (s *SystemChannels) Terms(ch domain.ChannelID, model, upstream string, _ time.Time) (usagedomain.Price, *usageapp.Metered) {
+// Terms returns the effective micro-credit price at now (using any installed
+// dynamic PriceAt hook; base rates when unset or now is zero) and metering
+// policy for channel ch. An owner's channel is free.
+func (s *SystemChannels) Terms(ch domain.ChannelID, model, upstream string, now time.Time) (usagedomain.Price, *usageapp.Metered) {
 	e := s.entry(ch)
 	if e == nil {
 		return usagedomain.Price{}, nil
@@ -413,7 +414,97 @@ func (s *SystemChannels) Terms(ch domain.ChannelID, model, upstream string, _ ti
 	if !ok {
 		return usagedomain.Price{}, e.metered
 	}
+	if cp.priceAt != nil && !now.IsZero() {
+		return cp.priceAt(now).Usage(), e.metered
+	}
 	return cp.usage.Clone(), e.metered
+}
+
+// Listings returns read-only metadata for every configured model listing across
+// all deployment channels without exposing credentials or internal source channels.
+func (s *SystemChannels) Listings() []DeploymentListing {
+	var out []DeploymentListing
+	for _, e := range s.entries {
+		seen := make(map[[2]string]bool, len(e.Models))
+		for _, l := range e.Models {
+			key := [2]string{l.Model, l.Upstream}
+			if e.group != nil {
+				key[1] = l.Model
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			var baseOrder []domain.BindingRef
+			if e.group != nil {
+				baseOrder = slices.Clone(e.group.routes[l.Model].base)
+			}
+			out = append(out, DeploymentListing{
+				Binding:   ChannelModelBinding{Channel: e.id, Model: l.Model, Upstream: key[1]},
+				ChannelID: e.ID,
+				Aggregate: e.group != nil,
+				Price:     e.prices[key].base.Clone(),
+				BaseOrder: baseOrder,
+			})
+		}
+	}
+	return out
+}
+
+// ResolveGroupSourceOrder validates and resolves configured source references
+// against aggregate deployment channel ch and published model into internal
+// source ChannelIDs.
+func (s *SystemChannels) ResolveGroupSourceOrder(ch domain.ChannelID, model string, prefs []domain.BindingRef) ([]domain.BindingRef, error) {
+	e := s.entry(ch)
+	if e == nil {
+		return nil, fmt.Errorf("unknown deployment channel %q", ch)
+	}
+	if e.group == nil {
+		return nil, fmt.Errorf("source order requires an aggregate channel: %q", e.ID)
+	}
+	for _, l := range e.Models {
+		if l.Model != model {
+			continue
+		}
+		bindings, _ := e.group.sources.Bindings(l.Upstream)
+		return resolveSourceOrder(prefs, bindings, e.group.byID, l.Model)
+	}
+	return nil, fmt.Errorf("unknown published model %q in %q", model, e.ID)
+}
+
+// SetListingPolicies installs optional dynamic pricing and aggregate
+// source-order hooks for configured deployment listings. Must be called during
+// startup before serving traffic.
+func (s *SystemChannels) SetListingPolicies(policies map[ChannelModelBinding]ListingPolicy) error {
+	for b, pol := range policies {
+		e := s.entry(b.Channel)
+		if e == nil {
+			return fmt.Errorf("listing policy references unknown channel %q", b.Channel)
+		}
+		key := [2]string{b.Model, b.Upstream}
+		cp, ok := e.prices[key]
+		if !ok {
+			return fmt.Errorf("listing policy references unknown model %q (%q) on %q", b.Model, b.Upstream, e.ID)
+		}
+		if pol.SourceOrderAt != nil {
+			if e.group == nil {
+				return fmt.Errorf("source order policy requires an aggregate channel: %q", e.ID)
+			}
+			if _, ok := e.group.routes[b.Model]; !ok {
+				return fmt.Errorf("source order policy references unknown published model %q on %q", b.Model, e.ID)
+			}
+		}
+		if pol.PriceAt != nil {
+			cp.priceAt = pol.PriceAt
+			e.prices[key] = cp
+		}
+		if pol.SourceOrderAt != nil {
+			mso := e.group.routes[b.Model]
+			mso.policy = pol.SourceOrderAt
+			e.group.routes[b.Model] = mso
+		}
+	}
+	return nil
 }
 
 // Transport wraps rt to send owner's hash on channel ch when the channel
@@ -661,9 +752,14 @@ func (s *SystemChannels) officials(order []string, now time.Time, acc ChannelAcc
 			if e.group != nil {
 				key[1] = l.Model
 			}
+			cp := e.prices[key]
+			p := cp.base
+			if cp.priceAt != nil && !now.IsZero() {
+				p = cp.priceAt(now)
+			}
 			o.ModelDetails = append(o.ModelDetails, OfficialModel{
 				ID:     l.Model,
-				Price:  e.prices[key].base.OfficialView(),
+				Price:  p.Clone(),
 				Health: s.health.Snapshot(o.Key, l.Model, now),
 			})
 		}

@@ -96,7 +96,7 @@ func (r *Router) resolve(ctx context.Context, owner kernel.OwnerID, model domain
 			return domain.Route{}, in, model, bundle, acc, err
 		}
 	}
-	groups := r.opts.System.ResolveGroups(bundle, in.Model, system, ready, owner, want, search, in.RoutingPolicy)
+	groups := r.opts.System.ResolveGroups(bundle, in.Model, system, ready, owner, want, search, in.RoutingPolicy, r.opts.Clock.Now())
 	var route domain.Route
 	if search {
 		route, err = domain.ResolveSearchWithGroups(bundle, in.Model, in.Channels, in.Order, system, ready, owner, want, groups, in.RoutingPolicy)

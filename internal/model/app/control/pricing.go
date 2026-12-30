@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"time"
 
+	"github.com/mochyai/mochy/internal/model/domain"
 	usagedomain "github.com/mochyai/mochy/internal/usage/domain"
 )
 
@@ -32,16 +34,8 @@ type Price struct {
 	Tiers      []PriceTier
 }
 
-// OfficialModelPrice is a deployment model's effective credit price plus
-// optional per-search rate and context-length tiers.
-type OfficialModelPrice struct {
-	Input      float64
-	Cached     float64
-	CacheWrite float64
-	Output     float64
-	Search     float64
-	Tiers      []PriceTier
-}
+// OfficialModelPrice is a deployment model's outward credit price projection.
+type OfficialModelPrice = Price
 
 // Clone returns a copy of p with its Tiers slice detached.
 func (p Price) Clone() Price {
@@ -73,21 +67,35 @@ func (p Price) Usage() usagedomain.Price {
 	return u
 }
 
-// OfficialView projects p into the outward official channel price DTO.
-func (p Price) OfficialView() OfficialModelPrice {
-	return OfficialModelPrice{
-		Input:      p.Input,
-		Cached:     p.Cached,
-		CacheWrite: p.CacheWrite,
-		Output:     p.Output,
-		Search:     p.Search,
-		Tiers:      slices.Clone(p.Tiers),
-	}
+// PriceAt selects the effective Price for a deployment channel model at now.
+type PriceAt func(now time.Time) Price
+
+// SourceOrderAt selects the preferred aggregate source order at now and
+// returns the earliest future instant (> now) at which the configured order
+// may change (zero when static or no future transition exists).
+type SourceOrderAt func(now time.Time) (order []domain.BindingRef, nextChange time.Time)
+
+// ListingPolicy attaches optional dynamic pricing and aggregate source-order
+// hooks to a deployment channel model listing.
+type ListingPolicy struct {
+	PriceAt       PriceAt
+	SourceOrderAt SourceOrderAt
+}
+
+// DeploymentListing describes one configured model listing on a deployment
+// channel without exposing credentials or internal source channels.
+type DeploymentListing struct {
+	Binding   ChannelModelBinding
+	ChannelID string
+	Aggregate bool
+	Price     Price
+	BaseOrder []domain.BindingRef
 }
 
 type compiledPrice struct {
-	base  Price
-	usage usagedomain.Price
+	base    Price
+	usage   usagedomain.Price
+	priceAt PriceAt
 }
 
 func compilePrice(p Price) (compiledPrice, error) {

@@ -148,7 +148,7 @@ RouteState 记下一个分支上某个目录模型的调用走到了哪条渠道
 - Failed：用尽的渠道，按 HealthKey（渠道加上游模型名）排序。
 - Chosen：用户选的渠道，它给满重试次数。
 - Switch、Target：继续时要换渠道。Switch 表示从 Channel 和 Failed 之后开始；Target 是用户指名的 client key。
-- ServedAt：非首选渠道最近一次在该分支成功服务时的尝试开始时间；首选渠道服务或失败停止时清零。聚合渠道的内部来源 `InnerRoute` 复用同一套单层状态（`Channel`、`Failed`、`ServedAt`、`WarmAt`、`Calls`），跨运行粘性与缓存冷热与外层一致（仅公开的 `RoutePreview` 不暴露内部来源，且手动切换模式只作用于外层）。
+- ServedAt：非首选渠道（含高优先级机器节点离线时的临时递补，以及 `PrimaryUntil` 落在 `StickyTTL` 内即将让出首选位时的临时首选）最近一次在该分支成功服务时的尝试开始时间；稳态首选渠道服务或失败停止时清零。聚合渠道的内部来源 `InnerRoute` 复用同一套单层状态（`Channel`、`Failed`、`ServedAt`、`WarmAt`、`Calls`），跨运行粘性与缓存冷热与外层一致（仅公开的 `RoutePreview` 不暴露内部来源，且手动切换模式只作用于外层）。
 - WarmAt：当前渠道（不论首选或非首选）最近一次在该分支成功服务时的尝试开始时间，仅用于判断跨运行缓存热度，不参与 `StartChain` 粘性与 `RoutePreview`；首选渠道仅在首次认领或距上次持久化满 `StickyTTL/2` 时刷新，失败停止时清零。
 
 起点由纯函数 `StartChain(candidates, state, caller)` 算，必须满足这些规则：

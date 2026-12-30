@@ -28,12 +28,15 @@ func (c *call) initInner(saved *domain.RouteState, now time.Time) error {
 		c.inner = nil
 		return nil
 	}
-	in := &chainLayer{RouteCursor: domain.RouteCursor{
-		Candidates: pub.Group.Candidates,
-		Owner:      c.spec.Owner,
-		Failures:   c.Failures,
-		Policy:     c.r.opts.System.GroupPolicy(pub.Channel),
-	}}
+	in := &chainLayer{
+		RouteCursor: domain.RouteCursor{
+			Candidates: pub.Group.Candidates,
+			Owner:      c.spec.Owner,
+			Failures:   c.Failures,
+			Policy:     c.r.opts.System.GroupPolicy(pub.Channel),
+		},
+		primaryUntil: pub.Group.PrimaryUntil,
+	}
 	_, innerClaimed, innerRestored, err := in.bind(saved.InnerState(pub), c.innerCaller(now), c.spec.AllowSalvage, c.warmKeys)
 	if err != nil {
 		return err
@@ -58,6 +61,7 @@ func (c *call) reloadInner(saved *domain.RouteState, now time.Time) error {
 	if c.inner == nil {
 		return c.initInner(saved, now)
 	}
+	c.inner.primaryUntil = pub.Group.PrimaryUntil
 	_, changed, err := c.inner.reload(pub.Group.Candidates, c.Failures, c.r.opts.System.GroupPolicy(pub.Channel),
 		saved.InnerState(pub), c.innerCaller(now), c.warmKeys)
 	if err != nil {

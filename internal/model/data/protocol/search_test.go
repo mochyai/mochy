@@ -3,6 +3,7 @@ package protocol_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -287,8 +288,37 @@ func TestGeminiSearchFound(t *testing.T) {
 	if _, found = searchReply(t, domain.FormatGoogle, false, geminiJSON(chunksOnly)); found.Queries != 1 {
 		t.Fatalf("chunks-only reply found %+v, want fallback queries=1", found)
 	}
+	// Explicit empty webSearchQueries must not be rounded up to 1 billable query.
+	explicitEmpty := `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP",` +
+		`"groundingMetadata":{"webSearchQueries":[],"groundingChunks":[` +
+		`{"web":{"uri":"https://vertexaisearch.cloud.google.com/grounding-api-redirect/a","title":"cloudwego.io","domain":"cloudwego.io"}}]}}` + `]}`
+	if _, found = searchReply(t, domain.FormatGoogle, false, geminiJSON(explicitEmpty)); found.Queries != 0 {
+		t.Fatalf("explicit empty webSearchQueries found %+v, want queries=0", found)
+	}
+	// Broken part after grounding metadata must still preserve executed searches on UsageError.
+	brokenAfterSearch := `{"candidates":[{"content":{"role":"model","parts":[null]},"finishReason":"STOP",` +
+		`"groundingMetadata":{"webSearchQueries":["q1","q2"]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}`
+	nBroken := newNative(t, geminiJSON(brokenAfterSearch))
+	_, err := call(t, nBroken.attempt(domain.FormatGoogle, searchCfg(domain.FormatGoogle, app.SearchRequest{})), false, searchMessages())
+	var ue *app.UsageError
+	if !errors.As(err, &ue) || ue.Searches != 2 {
+		t.Fatalf("gemini broken part after search err = %v (ue=%+v), want UsageError with Searches=2", err, ue)
+	}
 	if _, found = searchReply(t, domain.FormatGoogle, true, geminiJSON(geminiOK)); !sameFound(found, app.SearchFound{}) {
 		t.Fatalf("ungrounded reply found %+v", found)
+	}
+}
+
+func TestResponsesFailedSearchPreservesUsageErrorSearches(t *testing.T) {
+	t.Parallel()
+	failedBody := `{"id":"resp_1","object":"response","status":"failed","error":{"code":"server_error","message":"boom"},` +
+		`"output":[{"id":"ws_1","type":"web_search_call","status":"completed"}],` +
+		`"usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}}`
+	n := newNative(t, wireReply{Type: "application/json", Body: failedBody})
+	_, err := call(t, n.attempt(domain.FormatOpenAIResponses, searchCfg(domain.FormatOpenAIResponses, app.SearchRequest{})), false, searchMessages())
+	var ue *app.UsageError
+	if !errors.As(err, &ue) || ue.Searches != 1 {
+		t.Fatalf("responses failed reply after search err = %v (ue=%+v), want UsageError with Searches=1", err, ue)
 	}
 }
 

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"cmp"
+	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
 )
@@ -13,6 +14,9 @@ type SourceRoute struct {
 	Candidates  []Candidate
 	// Skip is why Candidates is empty when known (zero is SkipNotReady).
 	Skip SkipReason
+	// PrimaryUntil, when non-zero, is the earliest instant at which the
+	// top candidate is scheduled to yield #1.
+	PrimaryUntil time.Time
 }
 
 // Candidate is one channel to try for a call, in try order.

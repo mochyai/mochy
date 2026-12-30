@@ -273,8 +273,6 @@ func Decide(f Failure, c Chain) Decision {
 	var blame bool
 	var blameScope Scope
 	switch {
-	case f.Skipped && c.HadFailure && c.PriorBlame.IsSystem():
-		blame, blameScope = true, c.PriorBlame
 	case fault:
 		blame, blameScope = true, scope
 	case c.HadFailure && (f.Skipped || f.ChannelFault()):
