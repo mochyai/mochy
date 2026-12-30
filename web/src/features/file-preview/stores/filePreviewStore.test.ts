@@ -243,7 +243,7 @@ describe('file preview store', () => {
 
     expect(store.contentUrl).toBe('')
     expect(store.errorCode).toBe('forbidden')
-    expect(store.errorMessage).toBe('access denied')
+    expect(store.errorMessage).toBe('没有权限执行此操作')
   })
 
   it("has the server keep a downloaded file in its host's downloads folder", async () => {

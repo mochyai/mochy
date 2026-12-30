@@ -153,9 +153,6 @@ const raw = {
   'session.image.preview': 'Preview',
   'session.image.download': 'Download',
   'session.image.downloadItemAria': 'Download {name}',
-  'session.image.savedToSpaceAria': '{name} saved to File Space',
-  'session.image.saveToSpaceAria': 'Save {name} to File Space',
-  'session.image.savedToSpace': 'Saved to File Space',
   'session.image.saveToSpace': 'Save to File Space',
   'session.image.viewQuotedNth': 'View referenced image #{index}',
   'session.image.quoteMultiLabel': '{count} referenced images',
@@ -186,8 +183,6 @@ const raw = {
   'session.image.uploadInterrupted': 'Upload interrupted. Please retry.',
   'session.image.readOriginalFailedHttp': 'Failed to read original image (HTTP {status})',
   'session.image.uploadFailed': 'Upload failed',
-  'session.image.modelNoAttachments': 'Current model does not support file attachments',
-  'session.image.maxAttachments': 'Up to {max} attachments allowed',
   'session.image.maxImages': 'Up to {max} images allowed',
   'session.banner.copied': 'Copied',
   'session.banner.copyFailed': 'Copy failed',
@@ -253,8 +248,6 @@ const raw = {
   'session.panel.availableSubhead': 'Available to mount',
   'session.panel.mountAria': 'Mount {name}',
   'session.panel.mount': 'Mount',
-  'session.panel.newSessionDefaultNote':
-    'Your choice on a new chat is saved as the default computer for future chats.',
   'session.panel.newSessionMultiMountNote':
     'You can pre-mount multiple environments and choose the active focus; they apply when you send the first message.',
   'session.panel.existingSessionNote':

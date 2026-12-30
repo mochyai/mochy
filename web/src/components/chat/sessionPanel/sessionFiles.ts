@@ -12,7 +12,7 @@ import {
   useFilePreviewStore,
   type PreviewKind,
 } from '@/features/file-preview'
-import { normalizeApiError } from '@/shared/api/errors'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 
@@ -143,7 +143,7 @@ export function useSessionFiles(input: {
         input.open.value
       ) {
         rawFiles.value = []
-        error.value = normalizeApiError(err, t('session.panel.filesLoadFailed')).message
+        error.value = localizeApiErrorMessage(err, t('session.panel.filesLoadFailed'))
       }
     } finally {
       if (version === seq) loading.value = false

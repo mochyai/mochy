@@ -95,12 +95,6 @@ export const zhSettings = {
     '这个窗口里，其他网站的链接都用电脑的默认浏览器打开。',
   'settings.features.newTab': '新标签页',
   'settings.features.currentTab': '当前页',
-  'settings.features.groupPrivacy': '隐私与诊断',
-  'settings.features.experienceImprovement': '参与体验改进计划',
-  'settings.features.experienceImprovementDesc':
-    '开启后，将长期保存会话的模型请求、响应和聊天流原文，用于问题分析与体验改进。',
-  'settings.features.motionLab': 'Motion Lab 开发分析工具',
-  'settings.features.open': '打开',
   'settings.features.saveFailed': '设置保存失败，请重试',
   'settings.features.notifPermissionFailed': '请求通知权限失败，请重试',
   'settings.features.notifUnsupportedDesktop': '这台电脑发不了系统通知',

@@ -104,12 +104,6 @@ const raw = {
     'In this app window, external links always open in your default browser.',
   'settings.features.newTab': 'New tab',
   'settings.features.currentTab': 'Current tab',
-  'settings.features.groupPrivacy': 'Privacy & Diagnostics',
-  'settings.features.experienceImprovement': 'Experience Improvement Program',
-  'settings.features.experienceImprovementDesc':
-    'Retain full model requests, responses, and stream transcripts for troubleshooting and quality improvements.',
-  'settings.features.motionLab': 'Motion Lab Diagnostics',
-  'settings.features.open': 'Open',
   'settings.features.saveFailed': 'Failed to save setting. Please try again.',
   'settings.features.notifPermissionFailed':
     'Failed to request notification permission. Please try again.',

@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { isAuthEnabled } from '@/shared/api/base'
+import { localizeApiErrorCode, localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
@@ -248,31 +249,22 @@ export function resolveActiveFocusEnv(
 /** Differentiates environment file HTTP errors into explicit user-facing messages. */
 export function formatEnvFileError(error: unknown, fallback: string): string {
   const normalized = normalizeApiError(error, fallback)
+  if (normalized.kind === 'network' || normalized.kind === 'timeout') {
+    return t('apiError.network')
+  }
   const causeCode =
     normalized.cause && typeof normalized.cause === 'object'
       ? (normalized.cause as { error?: unknown }).error
       : undefined
   const code = (typeof causeCode === 'string' && causeCode) || normalized.code || ''
-  if (normalized.status === 404 || code === 'file_not_found' || code === 'container_not_found') {
-    return t('deliverable.fileMissing')
+  if (code) {
+    const localized = localizeApiErrorCode(code, normalized.message)
+    if (localized) return localized
   }
-  if (normalized.status === 409) {
-    if (code === 'file_changed') return t('deliverable.errFileChanged')
-    if (code === 'machine_offline') return t('deliverable.envOffline')
-    return t('deliverable.envSleeping')
-  }
-  if (normalized.status === 413 || code === 'preview_too_large' || code === 'file_too_large') {
-    return t('deliverable.errPreviewTooLarge')
-  }
-  if (
-    normalized.status === 415 ||
-    code === 'unsupported_preview_type' ||
-    code === 'unsupported_file_node'
-  ) {
-    return t('deliverable.errUnsupportedPreview')
-  }
-  if (normalized.status === 501 || code === 'file_browser_unavailable') {
-    return t('deliverable.errBrowserUnavailable')
-  }
-  return normalized.message || fallback
+  if (normalized.status === 404) return t('apiError.file_not_found')
+  if (normalized.status === 409) return t('deliverable.envSleeping')
+  if (normalized.status === 413) return t('apiError.preview_too_large')
+  if (normalized.status === 415) return t('apiError.unsupported_preview_type')
+  if (normalized.status === 501) return t('apiError.file_browser_unavailable')
+  return localizeApiErrorMessage(error, fallback)
 }

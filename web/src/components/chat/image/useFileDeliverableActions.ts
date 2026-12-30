@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, reactive, ref, watch, watchEffect, type Ref } from 'vue'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
 import { t } from '@/shared/i18n'
 import { saveOnHost } from '@/shared/api/hostUiApi'
@@ -490,11 +491,7 @@ export function useFileDeliverableActions(options: {
       if (isDeletedError(error)) {
         deletedKeys.add(key)
       } else {
-        const normalized = normalizeApiError(error, t('session.image.downloadFailed'))
-        const msg =
-          normalized.status === 404 || normalized.code === 'file_not_found'
-            ? t('deliverable.fileMissing')
-            : normalized.message
+        const msg = localizeApiErrorMessage(error, t('session.image.downloadFailed'))
         errorByKey.set(key, msg)
         quoteHost?.notify?.(msg, 'error')
       }
@@ -637,7 +634,7 @@ export function useFileDeliverableActions(options: {
       if (isDeletedError(error)) {
         deletedKeys.add(key)
       } else {
-        const msg = normalizeApiError(error, t('session.image.saveFileFailed')).message
+        const msg = localizeApiErrorMessage(error, t('session.image.saveFileFailed'))
         errorByKey.set(key, msg)
         quoteHost?.notify?.(msg, 'error')
       }

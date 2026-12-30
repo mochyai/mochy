@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue
 import { BookOpenText, Folder, FolderOpen, Home, Loader2, Search, X, Zap } from '@/shared/icons'
 import { useI18n } from '@/shared/i18n'
 import { cloudEntryKey, fetchCloudFiles, type CloudFile } from '@/features/cloud-space'
-import { normalizeApiError } from '@/shared/api/errors'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { springDriver } from '@/shared/motion/springAnimate'
 import FileSpaceModals from './FileSpaceModals.vue'
 import FileSpaceTreeBranch from './FileSpaceTreeBranch.vue'
@@ -184,7 +184,7 @@ const runSearch = async (query: string) => {
   } catch (error) {
     if (seq === searchSeq) {
       searchResults.value = []
-      searchError.value = normalizeApiError(error, t('files.searchFailedRetry')).message
+      searchError.value = localizeApiErrorMessage(error, t('files.searchFailedRetry'))
     }
   } finally {
     if (seq === searchSeq) searching.value = false

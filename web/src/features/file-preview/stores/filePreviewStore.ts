@@ -32,6 +32,7 @@ import { decodePreviewText } from '../lib/decodeText'
 import { hostUi } from '@/shared/services/hostUi'
 import { saveOnHost } from '@/shared/api/hostUiApi'
 import { downloadCloudContent } from '@/shared/utils/downloadCloudContent'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { isApiClientError } from '@/shared/api/errors'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
 import type { PreviewFile } from '../types'
@@ -58,14 +59,14 @@ const appendBytes = (
   return merged
 }
 
-// The server's error body gives the code and its text; any other failure
-// is preview_failed and reads as its own message.
+// The server's error body gives the code; its display text is localized from the
+// structured code with fallback to the server/error message.
 const extractError = (error: unknown): { code: string; message: string } => {
+  const message = localizeApiErrorMessage(error, t('preview.errFailed'))
   if (isApiClientError(error) && typeof error.code === 'string' && error.code) {
-    return { code: error.code, message: error.message }
+    return { code: error.code, message }
   }
-  const message = error instanceof Error ? error.message : ''
-  return { code: 'preview_failed', message: message || t('preview.errFailed') }
+  return { code: 'preview_failed', message }
 }
 
 export const downloadPreviewFile = async (file: PreviewFile): Promise<void> => {
@@ -473,8 +474,7 @@ function createFilePreview() {
         saveError.value = t('preview.errConflict')
         return false
       }
-      const normalized = extractError(error)
-      saveError.value = normalized.message || t('preview.errSaveFailed')
+      saveError.value = localizeApiErrorMessage(error, t('preview.errSaveFailed'))
       return false
     } finally {
       if (version === requestVersion) isSaving.value = false

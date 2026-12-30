@@ -280,8 +280,8 @@ describe('useFileDeliverableActions', () => {
       })
     )
     await actions.download(item, key)
-    expect(actions.errorByKey.get(key)).toBe('文件不存在')
-    expect(notify).toHaveBeenLastCalledWith('文件不存在', 'error')
+    expect(actions.errorByKey.get(key)).toBe('文件不存在或已被删除')
+    expect(notify).toHaveBeenLastCalledWith('文件不存在或已被删除', 'error')
 
     mocks.downloadCloudContent.mockRejectedValueOnce(new Error('storage offline'))
     await actions.download(item, key)
@@ -589,8 +589,8 @@ describe('useFileDeliverableActions', () => {
       new ApiClientError({ kind: 'http', status: 404, code: 'file_not_found', message: '' })
     )
     await Promise.all([failA, failB])
-    expect(second.actions.errorByKey.get(failKey)).toBe('文件不存在')
-    expect(second.actions.errorByKey.get(`${failKey}-b`)).toBe('文件不存在')
+    expect(second.actions.errorByKey.get(failKey)).toBe('文件不存在或已被删除')
+    expect(second.actions.errorByKey.get(`${failKey}-b`)).toBe('文件不存在或已被删除')
 
     // Branch focus cleared/unmounted -> recheckLiveEnv MUST reject even if item snapshot said 'online'!
     first.machineStore.branchEnvs['branch-1'] = {
@@ -743,7 +743,7 @@ describe('useFileDeliverableActions', () => {
     )
     unsavedEnvHandler.saveSpace?.()
     await flushPromises()
-    expect(actions.errorByKey.get(probeKey)).toBe('文件不存在')
+    expect(actions.errorByKey.get(probeKey)).toBe('文件不存在或已被删除')
 
     authStore.isLoading = false
     authStore.isAuthenticated = false

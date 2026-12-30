@@ -210,11 +210,8 @@ const raw = {
   'chatUi.stats.colInput': 'Input',
   'chatUi.stats.colOutput': 'Output',
   'chatUi.stats.colTotalTokens': 'Total tokens',
-  'chatUi.stats.colEstCost': 'Est. cost',
   'chatUi.stats.colErrors': 'Failed',
   'chatUi.stats.total': 'Total',
-  'chatUi.stats.costDisclaimer':
-    'Cost is roughly estimated from token counts using fixed unit prices for reference only, not billing.',
   'chatUi.stats.dimUser': 'User',
   'chatUi.stats.dimModel': 'Model',
   'chatUi.stats.loadFailed': 'Failed to load usage data',

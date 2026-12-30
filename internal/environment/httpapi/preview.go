@@ -168,28 +168,11 @@ func (h handler) mintPreviewOpenTicket(w http.ResponseWriter, r *http.Request) {
 		h.previewError(w, r, err)
 		return
 	}
-	if lang := previewTicketLang(r.Header.Get("Accept-Language")); lang != "" && strings.Contains(res.URL, "?") {
+	if lang := domain.ResolveAcceptLanguage(r.Header.Get("Accept-Language")); lang != "" && strings.Contains(res.URL, "?") {
 		res.URL += "&lang=" + lang
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, res)
-}
-
-func previewTicketLang(header string) string {
-	raw := strings.TrimSpace(header)
-	if raw == "" {
-		return ""
-	}
-	first, _, _ := strings.Cut(raw, ",")
-	tag, _, _ := strings.Cut(first, ";")
-	primary, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(tag)), "-")
-	if primary == "" {
-		return ""
-	}
-	if primary == "zh" {
-		return "zh-CN"
-	}
-	return "en"
 }
 
 func (h handler) previewError(w http.ResponseWriter, r *http.Request, err error) {

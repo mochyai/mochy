@@ -12,7 +12,7 @@ import {
   sortSpaceEntries,
 } from '@/components/cloud-space/fileSpaceState'
 import { chatImageType, inferAttachmentMime } from '@/features/chat/utils/chatImages'
-import { normalizeApiError } from '@/shared/api/errors'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
@@ -224,7 +224,7 @@ export function useComposerSpaceBrowser(options: {
       isLoading.value = false
       isLoadingMore.value = false
       isRefreshing = false
-      errorMessage.value = normalizeApiError(error, t('files.loadSpaceFailed')).message
+      errorMessage.value = localizeApiErrorMessage(error, t('files.loadSpaceFailed'))
     }
   }
 

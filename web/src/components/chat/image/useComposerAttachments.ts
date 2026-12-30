@@ -1,7 +1,7 @@
 import { computed, ref, type Ref } from 'vue'
 import { t } from '@/shared/i18n'
 import { uploadFileToS3 } from '@/shared/composables/useFileUpload'
-import { normalizeApiError } from '@/shared/api/errors'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { randomUUID } from '@/shared/utils/randomUUID'
 import { MAX_IMAGE_COUNT } from '@/shared/models/imageCapabilities'
 import {
@@ -254,7 +254,7 @@ export function useComposerAttachments(options: {
             : t('session.image.fileFallback'))
         image.uploadError = t('chat.error.imageFileRefusal', {
           name: label,
-          reason: normalizeApiError(error, t('session.image.uploadFailed')).message,
+          reason: localizeApiErrorMessage(error, t('session.image.uploadFailed')),
         })
       }
     } finally {

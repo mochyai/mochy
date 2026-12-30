@@ -146,9 +146,6 @@ export const zhChatSession = {
   'session.image.preview': '预览',
   'session.image.download': '下载',
   'session.image.downloadItemAria': '下载 {name}',
-  'session.image.savedToSpaceAria': '{name} 已保存到文件空间',
-  'session.image.saveToSpaceAria': '保存 {name} 到文件空间',
-  'session.image.savedToSpace': '已保存到文件空间',
   'session.image.saveToSpace': '保存到文件空间',
   'session.image.viewQuotedNth': '查看引用的第 {index} 张图片',
   'session.image.quoteMultiLabel': '引用 {count} 张图片',
@@ -175,8 +172,6 @@ export const zhChatSession = {
   'session.image.uploadInterrupted': '上传已中断，请重试',
   'session.image.readOriginalFailedHttp': '读取原图失败（HTTP {status}）',
   'session.image.uploadFailed': '上传失败',
-  'session.image.modelNoAttachments': '当前模型不支持上传附件',
-  'session.image.maxAttachments': '最多添加 {max} 个附件',
   'session.image.maxImages': '最多添加 {max} 张图片',
   'session.banner.copied': '已复制',
   'session.banner.copyFailed': '复制失败',
@@ -241,7 +236,6 @@ export const zhChatSession = {
   'session.panel.availableSubhead': '可添加到本会话',
   'session.panel.mountAria': '挂载 {name}',
   'session.panel.mount': '挂载',
-  'session.panel.newSessionDefaultNote': '新会话的选择会保存为默认电脑，以后的新会话也会挂上它。',
   'session.panel.newSessionMultiMountNote':
     '可预先挂载多个环境并点选当前焦点，发送首条消息时对本会话生效。',
   'session.panel.existingSessionNote':

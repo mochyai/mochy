@@ -203,11 +203,8 @@ export const zhChatUi = {
   'chatUi.stats.colInput': '输入',
   'chatUi.stats.colOutput': '输出',
   'chatUi.stats.colTotalTokens': '总 token',
-  'chatUi.stats.colEstCost': '约成本',
   'chatUi.stats.colErrors': '失败',
   'chatUi.stats.total': '合计',
-  'chatUi.stats.costDisclaimer':
-    '成本由后端按 token 粗略估算（固定单价表，仅供量级参考，非账单）。',
   'chatUi.stats.dimUser': '用户',
   'chatUi.stats.dimModel': '模型',
   'chatUi.stats.loadFailed': '加载用量数据失败',
