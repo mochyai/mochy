@@ -187,25 +187,22 @@ func channelKeyRotatedClearsFailures(t *testing.T, db store.DB) {
 	chSys := mk(domain.SystemScope(), domain.ChannelID(prefix+"_sys"))
 	chSys2 := mk(domain.SystemScope(), domain.ChannelID(prefix+"_sys2"))
 
-	// Seed failure rows across models, prefix-colliding channels, and owners.
+	// Seed failure rows across models, prefix-colliding channels, owners, and SystemScope.
 	for _, seed := range []struct {
-		o   domain.ChannelID
-		who string
-		up  string
+		o     domain.ChannelID
+		scope domain.Scope
+		up    string
 	}{
-		{ch1.ID(), string(alice), "m1"},
-		{ch1.ID(), string(alice), "m2"},
-		{ch10.ID(), string(alice), "m1"},
-		{ch1.ID(), string(bob), "m1"},
-		{chSys.ID(), string(alice), "m1"},
-		{chSys.ID(), string(bob), "m1"},
-		{chSys2.ID(), string(alice), "m1"},
+		{ch1.ID(), domain.OwnerScope(alice), "m1"},
+		{ch1.ID(), domain.OwnerScope(alice), "m2"},
+		{ch10.ID(), domain.OwnerScope(alice), "m1"},
+		{ch1.ID(), domain.OwnerScope(bob), "m1"},
+		{chSys.ID(), domain.SystemScope(), "m1"},
+		{chSys.ID(), domain.OwnerScope(alice), "m1"},
+		{chSys.ID(), domain.OwnerScope(bob), "m1"},
+		{chSys2.ID(), domain.SystemScope(), "m1"},
 	} {
-		ownerID := alice
-		if seed.who == string(bob) {
-			ownerID = bob
-		}
-		if err := routes.MarkFailed(t.Context(), ownerID, string(seed.o)+"|"+seed.up, now); err != nil {
+		if err := routes.MarkFailed(t.Context(), seed.scope, string(seed.o)+"|"+seed.up, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,7 +223,7 @@ func channelKeyRotatedClearsFailures(t *testing.T, db store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inA.Failures[string(ch1.ID())+"|m1"]; !ok {
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.OwnerScope(alice), Key: string(ch1.ID()) + "|m1"}]; !ok {
 		t.Fatalf("rename should not clear failures: %v", inA.Failures)
 	}
 
@@ -241,25 +238,25 @@ func channelKeyRotatedClearsFailures(t *testing.T, db store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inA.Failures[string(ch1.ID())+"|m1"]; ok {
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.OwnerScope(alice), Key: string(ch1.ID()) + "|m1"}]; ok {
 		t.Fatalf("ch1|m1 should be cleared: %v", inA.Failures)
 	}
-	if _, ok := inA.Failures[string(ch1.ID())+"|m2"]; ok {
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.OwnerScope(alice), Key: string(ch1.ID()) + "|m2"}]; ok {
 		t.Fatalf("ch1|m2 should be cleared: %v", inA.Failures)
 	}
-	if _, ok := inA.Failures[string(ch10.ID())+"|m1"]; !ok {
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.OwnerScope(alice), Key: string(ch10.ID()) + "|m1"}]; !ok {
 		t.Fatalf("ch10|m1 must be preserved: %v", inA.Failures)
 	}
 	inB, err := routes.Load(t.Context(), bob, mBob.ID(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inB.Failures[string(ch1.ID())+"|m1"]; !ok {
+	if _, ok := inB.Failures[domain.HealthEntry{Scope: domain.OwnerScope(bob), Key: string(ch1.ID()) + "|m1"}]; !ok {
 		t.Fatalf("other owner row must be preserved: %v", inB.Failures)
 	}
 
 	// ClearKey also clears failures.
-	if err := routes.MarkFailed(t.Context(), alice, string(ch1.ID())+"|m3", now); err != nil {
+	if err := routes.MarkFailed(t.Context(), domain.OwnerScope(alice), string(ch1.ID())+"|m3", now); err != nil {
 		t.Fatal(err)
 	}
 	if err := ch1.ClearKey(); err != nil {
@@ -272,7 +269,7 @@ func channelKeyRotatedClearsFailures(t *testing.T, db store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inA.Failures[string(ch1.ID())+"|m3"]; ok {
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.OwnerScope(alice), Key: string(ch1.ID()) + "|m3"}]; ok {
 		t.Fatalf("ClearKey should clear failures: %v", inA.Failures)
 	}
 
@@ -287,17 +284,23 @@ func channelKeyRotatedClearsFailures(t *testing.T, db store.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inA.Failures[string(chSys.ID())+"|m1"]; ok {
-		t.Fatalf("alice chSys|m1 should be cleared: %v", inA.Failures)
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.SystemScope(), Key: string(chSys.ID()) + "|m1"}]; ok {
+		t.Fatalf("alice system chSys|m1 should be cleared: %v", inA.Failures)
 	}
-	if _, ok := inA.Failures[string(chSys2.ID())+"|m1"]; !ok {
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.OwnerScope(alice), Key: string(chSys.ID()) + "|m1"}]; ok {
+		t.Fatalf("alice owner chSys|m1 should be cleared: %v", inA.Failures)
+	}
+	if _, ok := inA.Failures[domain.HealthEntry{Scope: domain.SystemScope(), Key: string(chSys2.ID()) + "|m1"}]; !ok {
 		t.Fatalf("alice chSys2|m1 must be preserved: %v", inA.Failures)
 	}
 	inB, err = routes.Load(t.Context(), bob, mBob.ID(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := inB.Failures[string(chSys.ID())+"|m1"]; ok {
-		t.Fatalf("bob chSys|m1 should be cleared: %v", inB.Failures)
+	if _, ok := inB.Failures[domain.HealthEntry{Scope: domain.SystemScope(), Key: string(chSys.ID()) + "|m1"}]; ok {
+		t.Fatalf("bob system chSys|m1 should be cleared: %v", inB.Failures)
+	}
+	if _, ok := inB.Failures[domain.HealthEntry{Scope: domain.OwnerScope(bob), Key: string(chSys.ID()) + "|m1"}]; ok {
+		t.Fatalf("bob owner chSys|m1 should be cleared: %v", inB.Failures)
 	}
 }

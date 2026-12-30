@@ -39,44 +39,31 @@ type call struct {
 	skip     *skip
 
 	mu sync.Mutex
-	domain.RouteCursor
-	tries               int
-	lastErr             error
-	lastPath            domain.FallbackReason // the current candidate's last non-skipped path failure reason
-	logicalID           string
-	sequence            int
-	inner               *domain.RouteCursor
-	innerStarted        time.Time
-	innerPending        bool
-	innerDecision       domain.Decision
-	innerUpstreamFail   bool
-	fresh               bool
-	pending             bool
-	verdict             domain.Decision
-	dest                int
-	destUser            bool // dest is the provider a switch named
-	hiddenSwitch        bool // current switch originated from a hidden-channel denial
-	claimed             bool // the branch's row holds this run's chain
-	higherHopSkipped    bool // a bound machine hop ahead of Candidates[0] was skipped
-	servedAt            time.Time
-	savedServedAt       time.Time
-	warmAt              time.Time
-	savedWarmAt         time.Time
-	warmKeys            map[string]bool
-	quiet               bool
-	retryBudget         int
-	slowNotified        bool // slow-TTFT notice already emitted for the current aggregate pass
-	machineRetry        bool // a computer path failed and the next retry announces its reconnect phases
-	machineRecovering   bool
-	awaitingReconnect   bool // true only for the immediate retry attempt following ExecutorLost
-	tools               []*llm.ToolInfo
-	salvage             *Salvage
-	hadPersistedCalls   bool
-	pendingRouteClear   *domain.RouteState
-	preservedCalls      int
-	preservedCallsChan  domain.ChannelRef
-	preservedInnerCalls int
-	preservedInnerChan  domain.ChannelRef
+	chainLayer
+	tries             int
+	lastErr           error
+	lastPath          domain.FallbackReason // the current candidate's last non-skipped path failure reason
+	logicalID         string
+	sequence          int
+	inner             *chainLayer
+	innerStarted      time.Time
+	innerUpstreamFail bool
+	fresh             bool
+	dest              int
+	destUser          bool // dest is the provider a switch named
+	hiddenSwitch      bool // current switch originated from a hidden-channel denial
+	claimed           bool // the branch's row holds this run's chain
+	warmKeys          map[string]bool
+	quiet             bool
+	retryBudget       int
+	slowNotified      bool // slow-TTFT notice already emitted for the current aggregate pass
+	machineRetry      bool // a computer path failed and the next retry announces its reconnect phases
+	machineRecovering bool
+	awaitingReconnect bool // true only for the immediate retry attempt following ExecutorLost
+	tools             []*llm.ToolInfo
+	salvage           *Salvage
+	hadPersistedCalls bool
+	pendingRouteClear *domain.RouteState
 
 	media media.State // has its own lock: media I/O runs outside mu
 }
@@ -120,9 +107,13 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 			return Bound{}, verr
 		}
 	}
-	c := &call{r: r, spec: spec, model: model, modelKey: modelKey, caps: effCaps, skip: newSkip(), fresh: true, higherHopSkipped: higherHopSkipped(route.Hops),
-		RouteCursor: domain.RouteCursor{Candidates: route.Candidates, Manual: in.Manual, Failures: in.Failures, Policy: r.opts.Policy}}
-	st, serr := c.place(in.Route)
+	now := r.opts.Clock.Now()
+	c := &call{r: r, spec: spec, model: model, modelKey: modelKey, caps: effCaps, skip: newSkip(), fresh: true,
+		chainLayer: chainLayer{
+			RouteCursor:      domain.RouteCursor{Candidates: route.Candidates, Owner: spec.Owner, Manual: in.Manual, Failures: in.Failures, Policy: r.opts.Policy},
+			higherHopSkipped: higherHopSkipped(route.Hops),
+		}}
+	st, claimed, restoredCalls, serr := c.bind(in.Route, c.outerCaller(now), spec.AllowSalvage, c.warmKeys)
 	var goneErr *domain.ChannelGoneError
 	switch {
 	case errors.As(serr, &goneErr):
@@ -138,42 +129,10 @@ func (r *Router) Bind(ctx context.Context, spec CallSpec) (Bound, error) {
 	case err != nil:
 		return Bound{}, noChannel(err)
 	}
-	if prev := in.Route; prev != nil && sameChannel(prev.Channel, c.Candidates[c.At]) {
-		c.claimed = prev.Run == spec.Run && prev.Admit == spec.Admit && !prev.Switch
-		if !prev.Switch && prev.Model == c.model {
-			if !prev.ServedAt.IsZero() && (st.Sticky || c.claimed || c.Manual) {
-				c.servedAt = prev.ServedAt
-				c.savedServedAt = prev.ServedAt
-			}
-			w := prev.WarmAt
-			if prev.ServedAt.After(w) {
-				w = prev.ServedAt
-			}
-			if !w.IsZero() {
-				c.warmAt = w
-				c.savedWarmAt = w
-			}
-		}
-	}
-	c.enter(c.r.opts.Clock.Now())
-	if spec.Run != "" && in.Route != nil && in.Route.Run == spec.Run && !in.Route.Switch {
-		if spec.AllowSalvage {
-			if sameChannel(in.Route.Channel, c.Candidates[c.At]) && in.Route.Calls > 0 {
-				c.Calls = in.Route.Calls
-				c.hadPersistedCalls = true
-			}
-		} else {
-			if in.Route.Calls > 0 {
-				c.preservedCalls = in.Route.Calls
-				c.preservedCallsChan = in.Route.Channel
-			}
-			if in.Route.Inner != nil && in.Route.Inner.Calls > 0 {
-				c.preservedInnerCalls = in.Route.Inner.Calls
-				c.preservedInnerChan = in.Route.Inner.Channel
-			}
-		}
-	}
-	if err := c.restoreInner(in.Route); err != nil {
+	c.claimed = claimed
+	c.hadPersistedCalls = restoredCalls
+	c.resetAttemptStateLocked()
+	if err := c.initInner(in.Route, now); err != nil {
 		return Bound{}, err
 	}
 	if st.Gone != nil && !r.opts.System.ChannelHidden(acc, st.Gone.ID) {
@@ -212,6 +171,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 	canSalvage := c.spec.AllowSalvage && split != nil && split.Keep != nil && len(split.Keep.ToolCalls) > 0 &&
 		!f.Skipped && ctx.Err() == nil && f.Class != domain.FailContentFiltered && f.Class != domain.FailCanceled
 	var skippedLeaf *domain.Candidate
+	var skippedLeafScope domain.Scope
 	var fromInnerStop, innerUpstreamFail bool
 	if c.inner != nil {
 		sourceFailure := !f.SlowTTFT && !f.HardTimeout && f.Setup != domain.ReasonCreditsExhausted && f.Setup != domain.ReasonChannelUnavailable
@@ -225,15 +185,15 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 			}
 			d, state := c.judgeSource(cand, f, now)
 			if d.Blame {
-				defer c.markFailed(ctx, cand, now)
+				defer c.markFailed(ctx, d.BlameScope, cand, now)
 			}
 			if d.Verdict != domain.Stop {
 				if action := failoverAction(d.Verdict); action != "" {
 					c.r.opts.Metrics.IncModelFailover(action, failoverReason(d, f))
 				}
 				if canSalvage && (d.Verdict == domain.Retry || d.Verdict == domain.Switch) {
-					c.innerPending = false
-					c.innerDecision = domain.Decision{}
+					c.inner.pending = false
+					c.inner.decision = domain.Decision{}
 					if d.Verdict == domain.Retry {
 						s := c.salvageRouteStateLocked()
 						state = &s
@@ -260,14 +220,28 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 				// failed without risking double billing (End already returned
 				// above). Clear Sent so the outer channel chain can fail over,
 				// preserving SendTimeout so the outer chain does not blame or
-				// retry a send-stalled aggregate channel.
-				f = domain.Failure{Class: domain.FailUnavailable, SendTimeout: f.SendTimeout, NonIdempotent: f.NonIdempotent}
+				// retry a send-stalled aggregate channel; AggregatePass lets
+				// the outer cursor inherit only the source faults already
+				// merged during the pass without changing outer retry budgets
+				// or the masked FailUnavailable error class.
+				f = domain.Failure{
+					Class:         domain.FailUnavailable,
+					AggregatePass: true,
+					SendTimeout:   f.SendTimeout,
+					NonIdempotent: f.NonIdempotent,
+				}
 			}
 		case f.Skipped:
-			if cand.Channel != "" && cand.Channel != public.Channel &&
-				(c.inner.HadFailure || sourceFailure && f.ChannelFault()) {
-				leaf := cand
-				skippedLeaf = &leaf
+			if cand.Channel != "" && cand.Channel != public.Channel {
+				if fault, scope := f.HealthBlame(cand.Scope, c.spec.Owner); sourceFailure && fault {
+					c.inner.RecordFault(scope)
+				}
+				c.MergeFault(&c.inner.RouteCursor)
+				if c.inner.HadFailure {
+					leaf := cand
+					skippedLeaf = &leaf
+					skippedLeafScope = c.inner.BlameScope()
+				}
 			}
 		case f.SlowTTFT || f.HardTimeout:
 			if src := c.sourceID(public, cand); src != "" {
@@ -326,13 +300,13 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		c.machineRetry = false
 		c.machineRecovering = false
 	}
-	c.verdict, c.dest, c.destUser, c.hiddenSwitch, c.quiet, c.retryBudget = d, dest, user, errors.Is(logErr, errChannelHidden), d.Quiet, d.Budget
+	c.decision, c.dest, c.destUser, c.hiddenSwitch, c.quiet, c.retryBudget = d, dest, user, errors.Is(logErr, errChannelHidden), d.Quiet, d.Budget
 	if d.Inline {
 		c.media.Refuse(cand.Channel)
 	}
 	giveUp := d.Verdict == domain.Switch || d.Verdict == domain.Stop
 	if giveUp && d.Blame && skippedLeaf != nil {
-		c.Failures[skippedLeaf.HealthKey()] = now
+		c.Failures.Set(skippedLeafScope, skippedLeaf.HealthKey(), now)
 	}
 	if d.Path && !user {
 		maps.Copy(c.Spent, path)
@@ -340,7 +314,7 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 	var save *domain.RouteState
 	hiddenStop := errors.Is(logErr, errChannelHidden)
 	if canSalvage && (d.Verdict == domain.Retry || d.Verdict == domain.Switch || d.Verdict == domain.Stop) {
-		c.verdict = domain.Decision{}
+		c.decision = domain.Decision{}
 		switch d.Verdict {
 		case domain.Retry:
 			s := c.salvageRouteStateLocked()
@@ -392,9 +366,9 @@ func (c *call) failedSplit(ctx context.Context, cand domain.Candidate, f domain.
 		c.r.opts.System.RecordFailure(public.Channel, publicModelKey, now)
 	}
 	if giveUp && d.Blame {
-		c.markFailed(ctx, cand, now)
+		c.markFailed(ctx, d.BlameScope, cand, now)
 		if skippedLeaf != nil {
-			c.markFailed(ctx, *skippedLeaf, now)
+			c.markFailed(ctx, skippedLeafScope, *skippedLeaf, now)
 		}
 	}
 	if save != nil {
@@ -410,9 +384,9 @@ func (c *call) shouldFailover(ctx context.Context, _ *llm.Message, _ error) bool
 	if c.salvage != nil {
 		return false
 	}
-	v := c.verdict.Verdict
-	if c.innerPending {
-		v = c.innerDecision.Verdict
+	v := c.decision.Verdict
+	if c.inner != nil && c.inner.pending {
+		v = c.inner.decision.Verdict
 	}
 	return ctx.Err() == nil && (v == domain.Retry || v == domain.Switch)
 }
@@ -422,17 +396,17 @@ func (c *call) shouldFailover(ctx context.Context, _ *llm.Message, _ error) bool
 // failure that produced it, not for a later error.
 func (c *call) failoverModel(ctx context.Context, _ uint, _ error) (llm.BaseChatModel, error) {
 	c.mu.Lock()
-	if c.innerPending {
+	if c.inner != nil && c.inner.pending {
 		tools := c.tools
 		c.mu.Unlock()
 		return &candidateModel{c: c, tools: tools}, nil
 	}
-	d := c.verdict
+	d := c.decision
 	if d.Verdict != domain.Retry && d.Verdict != domain.Switch {
 		c.mu.Unlock()
 		return nil, errNoNextCandidate
 	}
-	c.verdict = domain.Decision{}
+	c.decision = domain.Decision{}
 	var fb *Fallback
 	var save domain.RouteState
 	var switched bool
@@ -461,19 +435,15 @@ func (c *call) failoverModel(ctx context.Context, _ uint, _ error) (llm.BaseChat
 // up with d and returns the move's announcement. A provider the user named
 // is their choice, spent or not. Caller holds mu.
 func (c *call) advanceLocked(d domain.Decision) Fallback {
-	fb := Fallback{From: c.Candidates[c.At].Ref(), To: c.Candidates[c.dest].Ref(), Reason: d.Reason, Attempt: c.dest}
+	fb := Fallback{From: c.current().Ref(), To: c.Candidates[c.dest].Ref(), Reason: d.Reason, Attempt: c.dest}
 	if d.Reason != domain.ReasonSkipped {
 		fb.Err = c.lastErr
 	}
 	if c.destUser {
 		delete(c.Spent, c.Candidates[c.dest].HealthKey())
 	}
-	c.At, c.Chosen = c.dest, c.destUser
-	c.servedAt = time.Time{}
-	c.savedServedAt = time.Time{}
-	c.warmAt = time.Time{}
-	c.savedWarmAt = time.Time{}
-	c.enter(c.r.opts.Clock.Now())
+	c.advanceTo(c.dest, c.destUser, c.r.opts.Clock.Now(), c.warmKeys)
+	c.resetAttemptStateLocked()
 	return fb
 }
 
@@ -490,17 +460,17 @@ func (c *call) servedOrSkipped(ctx context.Context, cand, public domain.Candidat
 		c.mu.Unlock()
 		return true
 	}
-	var innerMark time.Time
+	if c.warmKeys == nil {
+		c.warmKeys = map[string]bool{}
+	}
+	var innerMarks []domain.HealthMark
+	var innerWrite bool
 	leaf := cand
 	if in := c.inner; in != nil {
-		var changed bool
-		innerMark, changed = in.Served()
-		if changed {
-			c.claimed = false
-		}
-		cand = c.Candidates[c.At]
+		innerMarks, innerWrite = in.recordServe(attemptStart, c.warmKeys)
+		cand = c.current()
 	}
-	mark, cleared := c.RouteCursor.Served()
+	marks, outerWrite := c.recordServe(attemptStart, c.warmKeys)
 	c.lastErr = nil
 	c.lastPath = ""
 	c.quiet = false
@@ -510,21 +480,7 @@ func (c *call) servedOrSkipped(ctx context.Context, cand, public domain.Candidat
 	c.machineRecovering = false
 	c.awaitingReconnect = false
 	c.innerUpstreamFail = false
-	if c.warmKeys == nil {
-		c.warmKeys = map[string]bool{}
-	}
-	c.warmKeys[cand.HealthKey()] = true
-	c.warmAt = attemptStart
-	nonPrimary := c.isNonPrimaryLocked()
-	if nonPrimary {
-		c.servedAt = attemptStart
-	} else {
-		c.servedAt = time.Time{}
-	}
-	warmRefresh := cand.Policy.StickyTTL > 0 && (c.savedWarmAt.IsZero() || attemptStart.Sub(c.savedWarmAt) >= cand.Policy.StickyTTL/2)
-	write := cleared || !c.claimed || warmRefresh ||
-		(nonPrimary && (c.savedServedAt.IsZero() || !attemptStart.Equal(c.savedServedAt))) ||
-		(!nonPrimary && !c.savedServedAt.IsZero())
+	write := !c.claimed || outerWrite || innerWrite
 	var s domain.RouteState
 	if c.hadPersistedCalls && c.spec.AllowSalvage {
 		// Defer clearing persisted Calls to CommitRound so model_routes only
@@ -542,22 +498,19 @@ func (c *call) servedOrSkipped(ctx context.Context, cand, public domain.Candidat
 		c.salvage = &Salvage{Split: split, NextRoute: c.consumeRouteClearLocked()}
 	}
 	c.mu.Unlock()
-	if !innerMark.IsZero() {
-		c.markServed(ctx, leaf, innerMark)
+	if len(innerMarks) > 0 {
+		c.markServed(ctx, leaf, innerMarks)
 	}
 	if recovered {
 		c.notifyRetry(Retry{Reason: RetryMachineDisconnected, Phase: "recovered", Attempt: 1, Channel: cand.Ref()})
 	}
 	if write && c.saveRoute(ctx, s) {
 		c.mu.Lock()
-		if sameChannel(s.Channel, c.Candidates[c.At]) {
-			c.savedServedAt = s.ServedAt
-			c.savedWarmAt = s.WarmAt
-		}
+		c.markRouteSavedLocked(s)
 		c.mu.Unlock()
 	}
-	if !mark.IsZero() {
-		c.markServed(ctx, cand, mark)
+	if len(marks) > 0 {
+		c.markServed(ctx, cand, marks)
 	}
 	return false
 }

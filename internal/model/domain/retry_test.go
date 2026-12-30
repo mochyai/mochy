@@ -90,7 +90,7 @@ func TestRouteCursorEnterProbingAndBudget(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cur := RouteCursor{
 				Candidates: tc.cands,
-				Failures:   tc.failures,
+				Failures:   testHealthMap(tc.failures),
 				Spent:      tc.spent,
 				Chosen:     tc.chosen,
 				Manual:     tc.manual,
@@ -110,7 +110,7 @@ func TestRouteCursorEnterProbingAndBudget(t *testing.T) {
 	}
 
 	// Served clears Cold and restores full budget.
-	cur := RouteCursor{Candidates: cands, Failures: map[string]time.Time{}, Spent: map[string]bool{}, Policy: DefaultRetryPolicy()}
+	cur := RouteCursor{Candidates: cands, Failures: HealthMap{}, Spent: map[string]bool{}, Policy: DefaultRetryPolicy()}
 	cur.Enter(now, true)
 	if !cur.Cold || cur.Budget != FastRetries {
 		t.Fatalf("before Served: Cold=%v Budget=%d", cur.Cold, cur.Budget)
@@ -144,7 +144,7 @@ func TestRouteCursorJudgeNonSwitchableBypassesFastFail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cur := RouteCursor{
 				Candidates: cands,
-				Failures:   tc.failures,
+				Failures:   testHealthMap(tc.failures),
 				Spent:      map[string]bool{},
 				Policy:     DefaultRetryPolicy(),
 			}
@@ -157,10 +157,18 @@ func TestRouteCursorJudgeNonSwitchableBypassesFastFail(t *testing.T) {
 	}
 }
 
+func testHealthMap(m map[string]time.Time) HealthMap {
+	out := HealthMap{}
+	for k, at := range m {
+		out[HealthEntry{Key: k}] = at
+	}
+	return out
+}
+
 func TestSkipRemembersChannelFaultUntilRecovery(t *testing.T) {
 	now := time.Unix(1000, 0)
 	cur := RouteCursor{Candidates: []Candidate{{Channel: "a"}, {Channel: "b"}},
-		Failures: map[string]time.Time{}, Spent: map[string]bool{}, Policy: DefaultRetryPolicy()}
+		Failures: HealthMap{}, Spent: map[string]bool{}, Policy: DefaultRetryPolicy()}
 	cur.Enter(now, false)
 	fault := Failure{Class: FailUnavailable}
 	skip := Failure{Class: FailInterrupted, Skipped: true}

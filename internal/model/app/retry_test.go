@@ -281,7 +281,7 @@ func TestSwitchEndsAHungCall(t *testing.T) {
 		t.Run(path.name, func(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
 			prior := time.Now().Add(-time.Minute)
-			e.states.failures[hk("a")] = prior
+			e.states.seedFailure(domain.OwnerScope(owner), hk("a"), prior)
 			e.sender.hung = make(chan string, 1)
 			e.sender.script["a"] = []reply{{hang: true}}
 			go func() {
@@ -646,7 +646,7 @@ func TestManualSwitchExhaustionAndContinue(t *testing.T) {
 			e := newBindEnv(t, tc.order...)
 			now := e.router.opts.Clock.Now()
 			e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "previous", Channel: ref("a"), ServedAt: now}
-			e.states.failures[hk("b")] = now.Add(-time.Minute)
+			e.states.seedFailure(domain.OwnerScope(owner), hk("b"), now.Add(-time.Minute))
 			e.sender.script["b"] = failing(11, 429, "Your project has exceeded its monthly spending cap.")
 			e.sender.script["a"] = []reply{{hang: true}}
 			e.sender.hung = make(chan string, 1)

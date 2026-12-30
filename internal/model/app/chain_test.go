@@ -72,7 +72,7 @@ func TestChainDoesNotGoBack(t *testing.T) {
 		e := newBindEnv(t, "a", "b", "c")
 		if suspect {
 			for _, id := range []string{"a", "b", "c"} {
-				e.states.failures[hk(id)] = time.Now()
+				e.states.seedFailure(domain.OwnerScope(owner), hk(id), time.Now())
 			}
 		}
 		for _, id := range []string{"a", "b", "c"} {
@@ -121,7 +121,7 @@ func TestSuspectShortenedOnlyWithSomewhereBetter(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newBindEnv(t, c.chans...)
 			for _, id := range c.suspect {
-				e.states.failures[hk(id)] = recent.Add(-c.window)
+				e.states.seedFailure(domain.OwnerScope(owner), hk(id), recent.Add(-c.window))
 			}
 			if c.warmA {
 				e.warm("a")
@@ -166,7 +166,7 @@ func TestChosenChannelGetsFullRetries(t *testing.T) {
 				e.manual()
 			}
 			e.spec.Admit = "k1"
-			e.states.failures[hk("a")] = time.Now()
+			e.states.seedFailure(domain.OwnerScope(owner), hk("a"), time.Now())
 			e.states.routes["b1"] = c.state
 			e.sender.script["a"] = failing(11, 503, overloaded)
 			_, _ = e.run(t, nil, true)
@@ -937,7 +937,7 @@ func TestSilentSuspectProbeSuppressesRetryNotices(t *testing.T) {
 
 	t.Run("silent probe recovering on second attempt emits no notices and clears suspect", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
-		e.states.failures[hk("a")] = time.Now()
+		e.states.seedFailure(domain.OwnerScope(owner), hk("a"), time.Now())
 		e.sender.script["a"] = failing(1, 503, overloaded)
 		var log noticeLog
 		if reply, err := e.run(t, &log, true); err != nil || reply != "ok" {
@@ -966,7 +966,7 @@ func TestSilentSuspectProbeSuppressesRetryNotices(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				e := newBindEnv(t, tc.chans...)
-				e.states.failures[hk("a")] = time.Now()
+				e.states.seedFailure(domain.OwnerScope(owner), hk("a"), time.Now())
 				if tc.chosen {
 					e.spec.Admit = "k1"
 					e.states.routes["b1"] = *(&domain.RouteState{Model: "m1", Run: "run-0", Channel: ref("b")}).Switched("k1", "a")
@@ -987,7 +987,7 @@ func TestSilentSuspectProbeSuppressesRetryNotices(t *testing.T) {
 	t.Run("manual mode suspect probe suppresses retry notice then stops with channel_failed", func(t *testing.T) {
 		e := newBindEnv(t, "a", "b")
 		e.manual()
-		e.states.failures[hk("a")] = time.Now()
+		e.states.seedFailure(domain.OwnerScope(owner), hk("a"), time.Now())
 		e.sender.script["a"] = failing(5, 503, overloaded)
 		var log noticeLog
 		_, err := e.run(t, &log, true)

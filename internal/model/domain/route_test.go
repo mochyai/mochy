@@ -123,5 +123,5 @@ func TestCandidateKeepsChannelBaseURL(t *testing.T) {
 
 func resolveCandidates(m *CatalogModel, chans map[ChannelID]*Channel, ready map[Location]Readiness,
 	owner kernel.OwnerID, want kernel.ThinkingLevel) (Route, error) {
-	return ResolveOrdered(EmbeddedModelBundle(), m, chans, nil, nil, ready, owner, want)
+	return ResolveWithGroups(EmbeddedModelBundle(), m, chans, nil, nil, ready, owner, want, nil, DefaultRoutingPolicy())
 }

@@ -53,7 +53,7 @@ func (f *fakeRoutes) Load(_ context.Context, owner kernel.OwnerID, id domain.Mod
 	if branch != "" {
 		in.Route = f.states.route(branch)
 	}
-	in.Failures = f.states.failing()
+	in.Failures = f.states.healthFor(owner)
 	return in, nil
 }
 
@@ -72,7 +72,8 @@ func (f *fakeRoutes) setState(ch domain.ChannelID, s domain.ChannelState) {
 type fakeStates struct {
 	mu        sync.Mutex
 	routes    map[kernel.BranchID]domain.RouteState
-	failures  map[string]time.Time
+	failures  map[kernel.OwnerID]map[string]time.Time // "" is SystemScope
+	healed    map[kernel.OwnerID]map[string]time.Time // "" is SystemScope
 	marks     []string
 	saves     int
 	saved     []string // channel/spent of each route written
@@ -84,7 +85,36 @@ type fakeStates struct {
 }
 
 func newFakeStates() *fakeStates {
-	return &fakeStates{routes: map[kernel.BranchID]domain.RouteState{}, failures: map[string]time.Time{}}
+	return &fakeStates{
+		routes:   map[kernel.BranchID]domain.RouteState{},
+		failures: map[kernel.OwnerID]map[string]time.Time{},
+		healed:   map[kernel.OwnerID]map[string]time.Time{},
+	}
+}
+
+func (f *fakeStates) seedFailure(scope domain.Scope, key string, at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o := scope.Owner()
+	if f.failures[o] == nil {
+		f.failures[o] = map[string]time.Time{}
+	}
+	f.failures[o][key] = at
+	if m := f.healed[o]; m != nil {
+		delete(m, key)
+	}
+}
+
+func (f *fakeStates) clearFailure(scope domain.Scope, key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o := scope.Owner()
+	if m := f.failures[o]; m != nil {
+		delete(m, key)
+	}
+	if m := f.healed[o]; m != nil {
+		delete(m, key)
+	}
 }
 
 func (f *fakeStates) route(b kernel.BranchID) *domain.RouteState {
@@ -95,13 +125,42 @@ func (f *fakeStates) route(b kernel.BranchID) *domain.RouteState {
 		return nil
 	}
 	s.Failed = slices.Clone(s.Failed)
+	if s.Inner != nil {
+		in := *s.Inner
+		in.Failed = slices.Clone(in.Failed)
+		s.Inner = &in
+	}
 	return &s
 }
 
 func (f *fakeStates) failing() map[string]time.Time {
+	return f.failingFor(owner)
+}
+
+func (f *fakeStates) failingFor(caller kernel.OwnerID) map[string]time.Time {
+	out := map[string]time.Time{}
+	for e, at := range f.healthFor(caller) {
+		if old, ok := out[e.Key]; !ok || at.After(old) {
+			out[e.Key] = at
+		}
+	}
+	return out
+}
+
+func (f *fakeStates) healthFor(caller kernel.OwnerID) domain.HealthMap {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return maps.Clone(f.failures)
+	var out domain.HealthMap
+	for k, at := range f.failures[""] {
+		out.Set(domain.SystemScope(), k, at)
+	}
+	if caller != "" {
+		sc := domain.OwnerScope(caller)
+		for k, at := range f.failures[caller] {
+			out.Set(sc, k, at)
+		}
+	}
+	return out
 }
 
 func (f *fakeStates) Route(_ context.Context, _ kernel.OwnerID, b kernel.BranchID) (*domain.RouteState, bool, error) {
@@ -154,21 +213,48 @@ func (f *fakeStates) savedLog() []string {
 	return slices.Clone(f.saved)
 }
 
-func (f *fakeStates) MarkFailed(_ context.Context, _ kernel.OwnerID, key string, at time.Time) error {
+func (f *fakeStates) MarkFailed(_ context.Context, scope domain.Scope, key string, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if old, ok := f.failures[key]; !ok || at.After(old) {
-		f.failures[key] = at
+	o := scope.Owner()
+	if h, ok := f.healed[o][key]; ok && !at.After(h) {
+		f.marks = append(f.marks, "failed "+key)
+		return nil
+	}
+	if f.failures[o] == nil {
+		f.failures[o] = map[string]time.Time{}
+	}
+	if old, ok := f.failures[o][key]; !ok || at.After(old) {
+		f.failures[o][key] = at
+		if m := f.healed[o]; m != nil {
+			delete(m, key)
+		}
 	}
 	f.marks = append(f.marks, "failed "+key)
 	return nil
 }
 
-func (f *fakeStates) MarkServed(_ context.Context, _ kernel.OwnerID, key string, at time.Time) error {
+func (f *fakeStates) MarkServed(_ context.Context, scope domain.Scope, key string, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if old, ok := f.failures[key]; ok && !old.After(at) {
-		delete(f.failures, key)
+	o := scope.Owner()
+	old, hasFail := f.failures[o][key]
+	prevHeal, hasHeal := f.healed[o][key]
+	if hasFail {
+		if old.After(at) {
+			f.marks = append(f.marks, "served "+key)
+			return nil
+		}
+		delete(f.failures[o], key)
+	} else if !hasHeal {
+		f.marks = append(f.marks, "served "+key)
+		return nil
+	}
+	if f.healed[o] == nil {
+		f.healed[o] = map[string]time.Time{}
+	}
+	if !hasHeal || at.After(prevHeal) {
+		f.healed[o][key] = at
 	}
 	f.marks = append(f.marks, "served "+key)
 	return nil

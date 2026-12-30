@@ -102,7 +102,7 @@ func TestSixRoundsFailoverOverRealStore(t *testing.T) {
 				t.Fatalf("round %d failures = %+v, want channels %v", round+1, state.Failures, step.failed)
 			}
 			for _, i := range step.failed {
-				if _, ok := state.Failures[fmt.Sprintf("%s|up-%c", ids[i], 'a'+i)]; !ok {
+				if _, ok := state.Failures[domain.HealthEntry{Scope: domain.OwnerScope(owner), Key: fmt.Sprintf("%s|up-%c", ids[i], 'a'+i)}]; !ok {
 					t.Fatalf("round %d lacks failed channel %d: %+v", round+1, i, state.Failures)
 				}
 			}

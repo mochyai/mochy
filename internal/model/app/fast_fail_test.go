@@ -92,7 +92,7 @@ func TestColdPrimaryFastFailsSilentlyThenWarmGetsFullVisibleRetries(t *testing.T
 		}
 
 		// Re-seed WarmAt=t0 with healthy a and advance past StickyTTL (5m) -> cold (3 silent attempts).
-		delete(e.states.failures, hk("a"))
+		e.states.clearFailure(domain.OwnerScope(owner), hk("a"))
 		e.states.routes["b1"] = domain.RouteState{Model: "m1", Run: "run-1", Channel: ref("a"), WarmAt: t0}
 		clock.AdvanceTo(t0.Add(5 * time.Minute))
 		e.spec.Run, e.spec.Admit = "run-3", "k3"
@@ -212,7 +212,7 @@ func TestRefusalClassCapAndMixedSequence(t *testing.T) {
 			WithSystem(sys), WithRetryPolicy(domain.RetryPolicy{MaxRetries: 0}), noBackoff)
 		e.routes.order = []domain.ChannelID{"managed:public"}
 
-		// s1 returns 401 -> capped at 3 attempts; s2 returns 503 five times then ok -> keeps full 5 retries (cold does not apply inside).
+		// s1 returns 401 -> capped at 3 attempts; s2 returns 503 five times then ok -> s1 is already spent, so s2 has no healthy alternative and keeps its full 5 retries.
 		e.sender.script[keys[0]] = failing(10, 401, "invalid_api_key")
 		e.sender.script[keys[1]] = failing(5, 503, overloaded)
 		var log noticeLog
@@ -418,7 +418,7 @@ func TestNonSwitchableFailuresBypassFastFailAndSilence(t *testing.T) {
 		for _, suspect := range []bool{false, true} {
 			e := newBindEnv(t, "a", "b")
 			if suspect {
-				e.states.failures[hk("a")] = time.Now()
+				e.states.seedFailure(domain.OwnerScope(owner), hk("a"), time.Now())
 			}
 			down := errors.New("db unavailable")
 			e.usage.beginErr = down

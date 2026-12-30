@@ -19,6 +19,7 @@ type SourceRoute struct {
 type Candidate struct {
 	Group    *SourceRoute
 	Channel  ChannelID
+	Scope    Scope
 	Upstream string
 	// Key and Name are the channel's client key and name; ModelKey is the
 	// catalog model's client key, which a deployment channel's listing price
@@ -96,19 +97,13 @@ type Route struct {
 	Thinking   kernel.ThinkingLevel
 }
 
-// ResolveOrdered orders the usable bindings of m in TryOrder under the
-// owner's channel order, with system, the deployment's bindings of the
-// model, merged in by WithSystem: the top of the list is the user's first
-// choice, where every chain starts (StartChain). chans holds the channels
-// found, system channels included; a missing one is skipped. ready is
-// keyed by Location; an absent entry is not ready. RoutePreview and Bind
-// share this function.
-func ResolveOrdered(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
-	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel) (Route, error) {
-	return ResolveWithGroups(b, m, chans, order, system, ready, owner, want, nil, DefaultRoutingPolicy())
-}
-
-// ResolveWithGroups treats each published group as one candidate in the caller's order.
+// ResolveWithGroups orders the usable bindings of m in TryOrder under the
+// owner's channel order, with system (the deployment's bindings of the model)
+// merged in by WithSystem and each published group treated as one candidate:
+// the top of the list is the user's first choice, where every chain starts
+// (StartChain). chans holds the channels found, system channels included; a
+// missing one is skipped. ready is keyed by Location; an absent entry is not
+// ready. RoutePreview and Bind share this function.
 func ResolveWithGroups(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
 	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel,
 	groups map[BindingRef]*SourceRoute, userPolicy RoutingPolicy) (Route, error) {
@@ -139,7 +134,7 @@ func resolveWithGroups(bundle ModelBundle, m *CatalogModel, chans map[ChannelID]
 		var c Candidate
 		var reason SkipReason
 		if group := groups[b.Ref()]; group != nil {
-			c = Candidate{Channel: b.Channel, Key: string(b.Channel), Name: group.Name, ModelKey: m.clientKey,
+			c = Candidate{Channel: b.Channel, Scope: SystemScope(), Key: string(b.Channel), Name: group.Name, ModelKey: m.clientKey,
 				Upstream: m.clientKey, Location: group.Location, Group: group, Policy: userPolicy}
 			reason = cmp.Or(group.Skip, SkipNotReady)
 			if len(group.Candidates) > 0 {
@@ -180,7 +175,7 @@ func candidateOf(m *CatalogModel, b ModelBinding, c *Channel, ready map[Location
 	}
 	f, servable := effectiveFormat(c.formats, b.Formats, prefer, accept)
 	base, full := c.Address(f)
-	cand := Candidate{Channel: c.id, Upstream: b.Upstream, Key: c.ClientKey(), Name: c.Name(), ModelKey: m.clientKey, BaseURL: base, Endpoint: full, ChannelBaseURL: c.baseURL, Format: f,
+	cand := Candidate{Channel: c.id, Scope: c.scope, Upstream: b.Upstream, Key: c.ClientKey(), Name: c.Name(), ModelKey: m.clientKey, BaseURL: base, Endpoint: full, ChannelBaseURL: c.baseURL, Format: f,
 		Params: c.params.clone(), Location: c.loc, Cred: c.cred.Ref, Binding: c.CredBinding(),
 		InlineImages: c.inline, Policy: ApplyRoutingOverrides(userPolicy, c.routing)}
 	// A system channel serves every owner's model it is bound to: only the

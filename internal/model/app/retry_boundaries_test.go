@@ -125,7 +125,7 @@ func TestSuspectWindowUnderClockJumps(t *testing.T) {
 			e := newBindEnv(t, "a", "b")
 			e.router.opts.Clock = logicalclock.New(failed.Add(tc.shift))
 			e.warm("a")
-			e.states.failures[hk("a")] = failed
+			e.states.seedFailure(domain.OwnerScope(owner), hk("a"), failed)
 			e.sender.script["a"] = failing(11, 503, overloaded)
 			if got, err := e.run(t, nil, false); err != nil || got != "ok" {
 				t.Fatalf("reply=%q err=%v", got, err)

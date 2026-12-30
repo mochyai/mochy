@@ -138,7 +138,10 @@ func routesLoadStatements(t *testing.T, db store.DB) {
 	if err := r.SaveRoute(t.Context(), alice, branch, st, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.MarkFailed(t.Context(), alice, "ch|up", time.UnixMilli(1000)); err != nil {
+	if err := r.MarkFailed(t.Context(), domain.OwnerScope(alice), "ch|up", time.UnixMilli(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MarkFailed(t.Context(), domain.SystemScope(), "sys|up", time.UnixMilli(2000)); err != nil {
 		t.Fatal(err)
 	}
 	sticky := 900
@@ -172,7 +175,8 @@ func routesLoadStatements(t *testing.T, db store.DB) {
 	if in.Route == nil || in.Route.Channel.ID != b.ID() || in.Route.Run != "run_1" {
 		t.Errorf("route %+v", in.Route)
 	}
-	if !in.Failures["ch|up"].Equal(time.UnixMilli(1000)) || in.Manual {
+	if !in.Failures[domain.HealthEntry{Scope: scope, Key: "ch|up"}].Equal(time.UnixMilli(1000)) ||
+		!in.Failures[domain.HealthEntry{Scope: domain.SystemScope(), Key: "sys|up"}].Equal(time.UnixMilli(2000)) || in.Manual {
 		t.Errorf("failures %v manual %v", in.Failures, in.Manual)
 	}
 	if in.Model.Name() != "m" || in.Model.ID() != m.ID() {

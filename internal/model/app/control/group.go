@@ -77,7 +77,7 @@ func compileGroup(sc SystemChannel, hashKey []byte) (*sourceGroup, error) {
 	return &sourceGroup{orders: orders, sources: inner, policy: p}, nil
 }
 
-func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.CatalogModel, bs []domain.ModelBinding, ready map[domain.Location]domain.Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel, search bool) map[domain.BindingRef]*domain.SourceRoute {
+func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.CatalogModel, bs []domain.ModelBinding, ready map[domain.Location]domain.Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel, search bool, userPolicy domain.RoutingPolicy) map[domain.BindingRef]*domain.SourceRoute {
 	var out map[domain.BindingRef]*domain.SourceRoute
 	for _, b := range bs {
 		e := s.entry(b.Channel)
@@ -96,9 +96,9 @@ func (s *SystemChannels) ResolveGroups(bundle domain.ModelBundle, model *domain.
 			err   error
 		)
 		if search {
-			route, err = domain.ResolveSearchOrdered(bundle, inner, channels, nil, nil, ready, owner, want)
+			route, err = domain.ResolveSearchWithGroups(bundle, inner, channels, nil, nil, ready, owner, want, nil, userPolicy)
 		} else {
-			route, err = domain.ResolveOrdered(bundle, inner, channels, nil, nil, ready, owner, want) // an unavailable internal route marks only its entry unavailable
+			route, err = domain.ResolveWithGroups(bundle, inner, channels, nil, nil, ready, owner, want, nil, userPolicy) // an unavailable internal route marks only its entry unavailable
 		}
 		var skip domain.SkipReason
 		if err != nil {

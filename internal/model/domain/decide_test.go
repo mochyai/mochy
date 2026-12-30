@@ -304,7 +304,7 @@ func TestDecideHardTimeoutExecutorAndCallerLost(t *testing.T) {
 			{Channel: "a", Upstream: "u1"},
 			{Channel: "b", Upstream: "u2"},
 		},
-		Failures: map[string]time.Time{},
+		Failures: HealthMap{},
 		Spent:    map[string]bool{},
 		Policy:   DefaultRetryPolicy(),
 	}
@@ -399,4 +399,124 @@ func TestDecideSendTimeout(t *testing.T) {
 	if d := Decide(pathLost, Chain{Calls: 1, Budget: MaxRetries, Manual: true, Next: true}); d.Verdict != Stop || d.Stop != StopChannelFailed || d.Blame || !d.Path {
 		t.Fatalf("executor lost send_timeout manual: %+v, want StopChannelFailed", d)
 	}
+}
+
+func TestRouteCursorBlameScope(t *testing.T) {
+	now := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	alice := OwnerScope("alice")
+	newCur := func(scope Scope) *RouteCursor {
+		cur := &RouteCursor{
+			Owner: "alice",
+			Candidates: []Candidate{
+				{Channel: "ch1", Scope: scope, Upstream: "m1"},
+				{Channel: "ch2", Scope: alice, Upstream: "m1"},
+			},
+			Failures: HealthMap{},
+			Spent:    map[string]bool{},
+			Policy:   RetryPolicy{MaxRetries: 5, SuspectWindow: 30 * time.Minute},
+		}
+		cur.Enter(now, false)
+		return cur
+	}
+
+	t.Run("system refusals and credits do not blame while mixed 503 then 400 blames SystemScope", func(t *testing.T) {
+		for _, f := range []Failure{
+			{Class: FailBadRequest},
+			{Class: FailContentFiltered},
+			{Class: FailUnavailable, Setup: ReasonCreditsExhausted},
+		} {
+			cur := newCur(SystemScope())
+			var d Decision
+			for range FastRetries + 1 {
+				d = cur.Judge(f, 1, now)
+				if d.Verdict != Retry {
+					break
+				}
+			}
+			if d.Verdict != Switch || d.Blame || d.BlameScope.Valid() || len(cur.Failures) != 0 {
+				t.Fatalf("system %+v -> d=%+v failures=%v, want unblamed Switch", f, d, cur.Failures)
+			}
+		}
+
+		cur := newCur(SystemScope())
+		for range FastRetries {
+			if d := cur.Judge(Failure{Class: FailUnavailable}, 1, now); d.Verdict != Retry {
+				t.Fatalf("503 retry: %+v", d)
+			}
+		}
+		d := cur.Judge(Failure{Class: FailBadRequest}, 1, now)
+		if d.Verdict != Switch || !d.Blame || !d.BlameScope.IsSystem() || cur.Failures[HealthEntry{Scope: SystemScope(), Key: "ch1|m1"}].IsZero() {
+			t.Fatalf("503,503,400 on system -> d=%+v failures=%v, want SystemScope blame", d, cur.Failures)
+		}
+	})
+
+	t.Run("system HardTimeout always blames OwnerScope even after merged inner fault", func(t *testing.T) {
+		inner := newCur(SystemScope())
+		inner.RecordFault(SystemScope())
+		outer := newCur(SystemScope())
+		outer.MergeFault(inner)
+		d := outer.Judge(Failure{Class: FailUnavailable, HardTimeout: true}, 1, now)
+		if d.Verdict != Switch || !d.Blame || d.BlameScope != alice || d.Reason != ReasonFirstFrameTimeout {
+			t.Fatalf("system HardTimeout -> %+v, want BlameScope=%v", d, alice)
+		}
+	})
+
+	t.Run("AggregatePass blames only when inner source fault was merged", func(t *testing.T) {
+		clean := newCur(SystemScope())
+		clean.Policy.MaxRetries = 0
+		clean.Enter(now, false)
+		d := clean.Judge(Failure{Class: FailUnavailable, AggregatePass: true}, 1, now)
+		if d.Verdict != Switch || d.Blame || d.BlameScope.Valid() {
+			t.Fatalf("clean AggregatePass -> %+v, want unblamed Switch", d)
+		}
+
+		faulted := newCur(SystemScope())
+		faulted.Policy.MaxRetries = 0
+		faulted.Enter(now, false)
+		faulted.RecordFault(SystemScope())
+		d = faulted.Judge(Failure{Class: FailUnavailable, AggregatePass: true}, 1, now)
+		if d.Verdict != Switch || !d.Blame || !d.BlameScope.IsSystem() {
+			t.Fatalf("faulted AggregatePass -> %+v, want SystemScope blame", d)
+		}
+
+		sendStall := newCur(SystemScope())
+		sendStall.Policy.MaxRetries = 0
+		sendStall.Enter(now, false)
+		sendStall.RecordFault(SystemScope())
+		d = sendStall.Judge(Failure{Class: FailUnavailable, AggregatePass: true, SendTimeout: true}, 1, now)
+		if d.Verdict != Switch || d.Blame || d.BlameScope.Valid() || d.Reason != ReasonSendTimeout {
+			t.Fatalf("faulted AggregatePass with SendTimeout -> %+v, want unblamed ReasonSendTimeout Switch", d)
+		}
+	})
+
+	t.Run("expired failure mark does not probe yet clears on serve", func(t *testing.T) {
+		cur := newCur(SystemScope())
+		expiredAt := now.Add(-cur.Policy.SuspectWindow - time.Minute)
+		cur.Failures.Set(SystemScope(), "ch1|m1", expiredAt)
+		cur.Enter(now, false)
+		if cur.Probing {
+			t.Fatal("expired failure mark should not enable Probing")
+		}
+		marks, _ := cur.Served()
+		if len(marks) != 1 || marks[0].Scope != SystemScope() || !marks[0].At.Equal(expiredAt) {
+			t.Fatalf("Served marks = %+v, want [{System %v}]", marks, expiredAt)
+		}
+		if len(cur.Failures) != 0 {
+			t.Fatalf("expired failure left in cursor map after Served: %v", cur.Failures)
+		}
+	})
+
+	t.Run("owner channel blames OwnerScope on all ChannelFaults", func(t *testing.T) {
+		cur := newCur(alice)
+		var d Decision
+		for range FastRetries + 1 {
+			d = cur.Judge(Failure{Class: FailBadRequest}, 1, now)
+			if d.Verdict != Retry {
+				break
+			}
+		}
+		if d.Verdict != Switch || !d.Blame || d.BlameScope != alice {
+			t.Fatalf("owner 400 -> %+v, want OwnerScope blame", d)
+		}
+	})
 }

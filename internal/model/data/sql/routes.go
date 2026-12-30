@@ -45,15 +45,16 @@ func (r *Routes) Load(ctx context.Context, owner kernel.OwnerID, model domain.Mo
 
 // loadRouteState reads the owner's channel order, the branch's chain (none
 // for a zero branch, which matches no row), the manual switch, the owner's
-// routing policy and the owner's channel failures in one statement; tag says
-// which row is which.
+// routing policy and both system- and owner-scoped active channel failures in
+// one statement; tag says which row is which.
 func loadRouteState(q query.Q, in *app.RouteInputs, owner kernel.OwnerID, branch kernel.BranchID) error {
 	o := string(owner)
 	rows, err := q.Query(`SELECT 0 AS tag, pos AS n, channel_id AS s FROM model_channel_order WHERE owner = ?
 		UNION ALL SELECT 1, 0, state FROM model_routes WHERE owner = ? AND branch_id = ?
 		UNION ALL SELECT 2, manual_channel_switch, routing_policy FROM model_settings WHERE owner = ?
-		UNION ALL SELECT 3, failed_at, channel FROM model_channel_failures WHERE owner = ?
-		ORDER BY tag, n`, o, o, string(branch), o, o)
+		UNION ALL SELECT 3, failed_at, channel FROM model_channel_failures WHERE owner = '' AND failed_at > cleared_at
+		UNION ALL SELECT 4, failed_at, channel FROM model_channel_failures WHERE ? <> '' AND owner = ? AND failed_at > cleared_at
+		ORDER BY tag, n`, o, o, string(branch), o, o, o)
 	if err != nil {
 		return err
 	}
@@ -79,10 +80,9 @@ func loadRouteState(q query.Q, in *app.RouteInputs, owner kernel.OwnerID, branch
 			}
 			in.RoutingPolicy = domain.ApplyRoutingOverrides(domain.DefaultRoutingPolicy(), ov)
 		case 3:
-			if in.Failures == nil {
-				in.Failures = map[string]time.Time{}
-			}
-			in.Failures[s] = time.UnixMilli(n)
+			in.Failures.Set(domain.SystemScope(), s, time.UnixMilli(n))
+		case 4:
+			in.Failures.Set(domain.OwnerScope(owner), s, time.UnixMilli(n))
 		}
 	}
 	return rows.Err()
