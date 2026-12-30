@@ -160,27 +160,29 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	b := testCompactionBundle(t)
+
 	// Unknown model without reference falls back to Auto (450K) for sweet, 850K for full.
-	sweet, full, eff := EmbeddedModelBundle().CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
-	if m.CompactionMode() != CompactionModeSweet || sweet != 450_000 || full != 850_000 || eff != 450_000 || m.EffectiveCompactionThreshold(EmbeddedModelBundle()) != 450_000 {
+	sweet, full, eff := b.CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
+	if m.CompactionMode() != CompactionModeSweet || sweet != 450_000 || full != 850_000 || eff != 450_000 || m.EffectiveCompactionThreshold(b) != 450_000 {
 		t.Fatalf("before ref: mode=%q sweet=%d full=%d eff=%d modelEff=%d",
-			m.CompactionMode(), sweet, full, eff, m.EffectiveCompactionThreshold(EmbeddedModelBundle()))
+			m.CompactionMode(), sweet, full, eff, m.EffectiveCompactionThreshold(b))
 	}
 
 	// Setting reference_model inherits sweet spot (400K) and thinking ladder.
-	m.SetReferenceModel("  claude-opus-5-5  ")
-	if m.ReferenceModel() != "claude-opus-5-5" {
+	m.SetReferenceModel("  ref-flagship  ")
+	if m.ReferenceModel() != "ref-flagship" {
 		t.Fatalf("ReferenceModel = %q", m.ReferenceModel())
 	}
-	sweet, _, eff = EmbeddedModelBundle().CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
-	if sweet != 400_000 || eff != 400_000 || m.EffectiveCompactionThreshold(EmbeddedModelBundle()) != 400_000 {
-		t.Fatalf("after ref: sweet=%d eff=%d modelEff=%d, want 400000", sweet, eff, m.EffectiveCompactionThreshold(EmbeddedModelBundle()))
+	sweet, _, eff = b.CompactionThresholds(m.ClientKey(), m.ReferenceModel(), m.CompactionMode(), m.CompactionThreshold(), m.ContextWindow(), m.MaxOutput())
+	if sweet != 400_000 || eff != 400_000 || m.EffectiveCompactionThreshold(b) != 400_000 {
+		t.Fatalf("after ref: sweet=%d eff=%d modelEff=%d, want 400000", sweet, eff, m.EffectiveCompactionThreshold(b))
 	}
 	wantLadder := []kernel.ThinkingLevel{kernel.ThinkingLow, kernel.ThinkingMedium, kernel.ThinkingHigh, kernel.ThinkingXhigh, kernel.ThinkingMax}
-	if got := m.Thinking(EmbeddedModelBundle()).Levels; !slices.Equal(got, wantLadder) {
+	if got := m.Thinking(b).Levels; !slices.Equal(got, wantLadder) {
 		t.Fatalf("Thinking() = %v, want %v", got, wantLadder)
 	}
-	if got := EmbeddedModelBundle().OfficialThinkingForModel(m.ClientKey(), m.ReferenceModel(), m.EffectiveCapabilities(EmbeddedModelBundle())); !slices.Equal(got, wantLadder) {
+	if got := b.OfficialThinkingForModel(m.ClientKey(), m.ReferenceModel(), m.EffectiveCapabilities(b)); !slices.Equal(got, wantLadder) {
 		t.Fatalf("OfficialThinkingForModel = %v, want %v", got, wantLadder)
 	}
 
@@ -189,8 +191,8 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 	if err := m.SetContextLimits(nil, nil, nil, &fullMode); err != nil {
 		t.Fatal(err)
 	}
-	if m.CompactionMode() != CompactionModeFull || m.CompactionThreshold() != 0 || m.EffectiveCompactionThreshold(EmbeddedModelBundle()) != 850_000 {
-		t.Fatalf("full mode = (%q, %d, %d)", m.CompactionMode(), m.CompactionThreshold(), m.EffectiveCompactionThreshold(EmbeddedModelBundle()))
+	if m.CompactionMode() != CompactionModeFull || m.CompactionThreshold() != 0 || m.EffectiveCompactionThreshold(b) != 850_000 {
+		t.Fatalf("full mode = (%q, %d, %d)", m.CompactionMode(), m.CompactionThreshold(), m.EffectiveCompactionThreshold(b))
 	}
 
 	// Instructions are trimmed on set.
@@ -200,27 +202,51 @@ func TestCatalogModelCompactionReferenceAndInstructions(t *testing.T) {
 	}
 }
 
+func testCompactionBundle(t *testing.T) ModelBundle {
+	t.Helper()
+	s := NewBundleStore()
+	if err := s.Apply([]byte(`{
+		"version": 1,
+		"catalog": [
+			{"id": "ref-flagship", "name": "Ref Flagship", "context_window": 1000000, "sweet_spot": 400000},
+			{"id": "pure-img", "name": "Pure Image", "context_window": 0}
+		],
+		"thinking_families": [
+			{"name": "ref", "pattern": "^ref-", "official": ["low", "medium", "high", "xhigh", "max"]},
+			{"name": "pure", "pattern": "^pure-", "official": ["low", "high"]}
+		],
+		"image_specs": {
+			"pure-img": {"modalities": {"in": ["text"], "out": ["image"]}, "supports_tools": false, "max_n": 1}
+		}
+	}`)); err != nil {
+		t.Fatalf("Apply test bundle: %v", err)
+	}
+	return s.Current()
+}
+
 func TestPureImageModelNeverInheritsThinkingFromReferenceModel(t *testing.T) {
+	b := testCompactionBundle(t)
+
 	// Builtin pure-image key with raw empty caps must not leak a text reference model's thinking ladder.
-	if got := EmbeddedModelBundle().OfficialThinkingForModel("gpt-image-2.6-sunburst", "gpt-6.3-astra", Capabilities{}); len(got) != 0 {
+	if got := b.OfficialThinkingForModel("pure-img", "ref-flagship", Capabilities{}); len(got) != 0 {
 		t.Fatalf("builtin pure-image with text ref leaked thinking ladder: %v", got)
 	}
 	// Custom pure-image model with declared image-only output must not leak thinking either.
 	pureCaps := Capabilities{
 		Modalities: Modalities{In: []Modality{ModalityText}, Out: []Modality{ModalityImage}},
 	}
-	if got := EmbeddedModelBundle().OfficialThinkingForModel("custom-pure-img", "claude-opus-5-5", pureCaps); len(got) != 0 {
+	if got := b.OfficialThinkingForModel("custom-pure-img", "ref-flagship", pureCaps); len(got) != 0 {
 		t.Fatalf("custom pure-image with text ref leaked thinking ladder: %v", got)
 	}
 	m, err := NewCatalogModel("mdl_img", OwnerScope("own_1"), "Image", Capabilities{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetClientKey("gpt-image-2.6-sunburst"); err != nil {
+	if err := m.SetClientKey("pure-img"); err != nil {
 		t.Fatal(err)
 	}
-	m.SetReferenceModel("gpt-6.3-astra")
-	if got := m.Thinking(EmbeddedModelBundle()).Levels; len(got) != 0 {
-		t.Fatalf("CatalogModel.Thinking(EmbeddedModelBundle()) on pure-image with text ref = %v, want empty", got)
+	m.SetReferenceModel("ref-flagship")
+	if got := m.Thinking(b).Levels; len(got) != 0 {
+		t.Fatalf("CatalogModel.Thinking(b) on pure-image with text ref = %v, want empty", got)
 	}
 }

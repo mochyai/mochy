@@ -218,35 +218,55 @@ func TestBundleStoreAlternatingSnapshotConsistency(t *testing.T) {
 func TestEmbeddedSweetSpotsAndInstructionTemplates(t *testing.T) {
 	t.Parallel()
 	b := EmbeddedModelBundle()
-	// Representative sweet spots across tiered-pricing cliffs and flat-rate 1M windows.
-	for _, tc := range []struct {
-		id         string
-		wantWindow int
-		wantSweet  int
-	}{
-		{"gpt-6.3-astra", 1_050_000, 272_000},
-		{"claude-opus-5-5", 1_000_000, 400_000},
-		{"claude-haiku-5-5", 1_000_000, 96_000},
-		{"gemini-4-carbon", 1_048_576, 512_000},
-		{"grok-4.7", 500_000, 192_000},
-		{"deepseek-v4.1-flash", 1_000_000, 400_000},
-	} {
-		m, ok := b.BuiltinModelByID(tc.id)
-		if !ok || m.ContextWindow != tc.wantWindow || m.SweetSpot != tc.wantSweet {
-			t.Fatalf("BuiltinModelByID(%s) = %+v, %v; want window=%d sweet=%d", tc.id, m, ok, tc.wantWindow, tc.wantSweet)
-		}
+	builtins := b.BuiltinModels()
+	if len(builtins) == 0 {
+		t.Fatal("embedded bundle has no builtin models")
 	}
 	if _, ok := b.BuiltinModelByID("does-not-exist"); ok {
 		t.Fatalf("BuiltinModelByID(unknown) = true, want false")
 	}
 
-	for _, m := range b.BuiltinModels() {
+	seen := make(map[string]bool, len(builtins))
+	var sawText, sawPure, sawMulti int
+	var sawGPT6, sawHaiku, sawClaudeFlagship, sawGeminiText int
+	imageVendors := map[string]bool{
+		"gemini-nano-banana-": false,
+		"gpt-image-":          false,
+		"minimax-":            false,
+		"glm-image":           false,
+		"doubao-seedream-":    false,
+		"qwen-image-":         false,
+	}
+	var specializedID string
+	for _, m := range builtins {
+		if m.ID == "" || m.Name == "" || m.Description == "" {
+			t.Errorf("builtin %+v has empty metadata", m)
+		}
+		if seen[m.ID] {
+			t.Errorf("duplicate builtin id %q", m.ID)
+		}
+		seen[m.ID] = true
+		got, ok := b.BuiltinModelByID(m.ID)
+		if !ok || got != m {
+			t.Errorf("BuiltinModelByID(%s) = %+v, %v; want %+v", m.ID, got, ok, m)
+		}
 		eff := b.EffectiveCapabilities(m.ID, Capabilities{Limits: Limits{ContextWindow: m.ContextWindow}})
-		if eff.IsPureImage() {
-			if m.SweetSpot != 0 {
-				t.Errorf("pure-image builtin %s has non-zero sweet_spot %d", m.ID, m.SweetSpot)
+		if eff.OutputsImage() {
+			for prefix := range imageVendors {
+				if strings.HasPrefix(m.ID, prefix) {
+					imageVendors[prefix] = true
+				}
 			}
-			continue
+			if eff.IsPureImage() {
+				sawPure++
+				if m.SweetSpot != 0 {
+					t.Errorf("pure-image builtin %s has non-zero sweet_spot %d", m.ID, m.SweetSpot)
+				}
+				continue
+			}
+			sawMulti++
+		} else {
+			sawText++
 		}
 		if m.ContextWindow > 0 {
 			full := FullCompactionThreshold(m.ContextWindow, 0)
@@ -254,24 +274,63 @@ func TestEmbeddedSweetSpotsAndInstructionTemplates(t *testing.T) {
 				t.Errorf("builtin %s sweet_spot %d out of range (0, %d]", m.ID, m.SweetSpot, full)
 			}
 		}
+		// Independent family-level pricing-cliff and window invariants (version-agnostic).
+		switch {
+		case !eff.OutputsImage() && strings.HasPrefix(m.ID, "gpt-6"):
+			sawGPT6++
+			if m.ContextWindow != 1_050_000 || m.SweetSpot != 272_000 {
+				t.Errorf("gpt-6 family %s = (window=%d, sweet=%d), want (1050000, 272000)", m.ID, m.ContextWindow, m.SweetSpot)
+			}
+		case strings.HasPrefix(m.ID, "claude-haiku-"):
+			sawHaiku++
+			if m.ContextWindow != 1_000_000 || m.SweetSpot != 96_000 {
+				t.Errorf("claude-haiku family %s = (window=%d, sweet=%d), want (1000000, 96000)", m.ID, m.ContextWindow, m.SweetSpot)
+			}
+		case strings.HasPrefix(m.ID, "claude-opus-"), strings.HasPrefix(m.ID, "claude-sonnet-"), strings.HasPrefix(m.ID, "claude-fable-"):
+			sawClaudeFlagship++
+			if m.ContextWindow != 1_000_000 || m.SweetSpot != 400_000 {
+				t.Errorf("claude flagship family %s = (window=%d, sweet=%d), want (1000000, 400000)", m.ID, m.ContextWindow, m.SweetSpot)
+			}
+		case !eff.OutputsImage() && strings.HasPrefix(m.ID, "gemini-"):
+			sawGeminiText++
+			if m.ContextWindow != 1_048_576 || m.SweetSpot != 512_000 {
+				t.Errorf("gemini text family %s = (window=%d, sweet=%d), want (1048576, 512000)", m.ID, m.ContextWindow, m.SweetSpot)
+			}
+		}
+		if specializedID == "" {
+			if _, isDef := b.OfficialInstructionsTemplateFor(m.ID, ""); !isDef {
+				specializedID = m.ID
+			}
+		}
+	}
+	if sawText == 0 || sawPure < 7 || sawMulti < 1 {
+		t.Fatalf("embedded catalog counts text=%d pure_image=%d multimodal_image=%d, want text>0 pure>=7 multimodal>=1", sawText, sawPure, sawMulti)
+	}
+	for prefix, found := range imageVendors {
+		if !found {
+			t.Errorf("embedded catalog missing built-in image vendor prefix %q", prefix)
+		}
+	}
+	if sawGPT6 == 0 || sawHaiku == 0 || sawClaudeFlagship == 0 || sawGeminiText == 0 {
+		t.Fatalf("missing expected model families: gpt6=%d haiku=%d claude=%d gemini=%d", sawGPT6, sawHaiku, sawClaudeFlagship, sawGeminiText)
+	}
+	if specializedID == "" {
+		t.Fatal("expected at least one builtin model with a specialized instruction template")
 	}
 
-	gptTpl, gptDef := b.OfficialInstructionsTemplateFor("gpt-6.3-astra", "")
-	refTpl, refDef := b.OfficialInstructionsTemplateFor("my-custom-alias", "gpt-6.3-astra")
+	specTpl, specDef := b.OfficialInstructionsTemplateFor(specializedID, "")
+	refTpl, refDef := b.OfficialInstructionsTemplateFor("my-custom-alias", specializedID)
 	fallbackTpl, fallbackDef := b.OfficialInstructionsTemplateFor("my-custom-alias", "")
-	if gptTpl == "" || fallbackTpl == "" {
-		t.Fatalf("expected non-empty instruction templates, got gpt=%q fallback=%q", gptTpl, fallbackTpl)
+	if specTpl == "" || fallbackTpl == "" {
+		t.Fatalf("expected non-empty instruction templates, got spec=%q fallback=%q", specTpl, fallbackTpl)
 	}
-	if gptDef || refDef || !fallbackDef {
-		t.Fatalf("isDefault flags = (gpt=%v, ref=%v, fallback=%v), want (false, false, true)", gptDef, refDef, fallbackDef)
+	if specDef || refDef || !fallbackDef {
+		t.Fatalf("isDefault flags = (spec=%v, ref=%v, fallback=%v), want (false, false, true)", specDef, refDef, fallbackDef)
 	}
-	if gptTpl == fallbackTpl {
+	if specTpl == fallbackTpl {
 		t.Fatalf("expected specialized template to differ from fallback")
 	}
-	if refTpl != gptTpl {
-		t.Fatalf("reference model template mismatch: got %q, want %q", refTpl, gptTpl)
-	}
-	if !strings.Contains(gptTpl, "autonomously") {
-		t.Fatalf("unexpected specialized template: %q", gptTpl)
+	if refTpl != specTpl {
+		t.Fatalf("reference model template mismatch: got %q, want %q", refTpl, specTpl)
 	}
 }

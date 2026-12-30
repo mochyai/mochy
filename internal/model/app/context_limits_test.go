@@ -105,13 +105,26 @@ func TestCatalogCompactionModesReferenceAndInstructions(t *testing.T) {
 	owner := kernel.OwnerID("own_modes")
 	scope := domain.OwnerScope(owner)
 	cat := newFakeCatalog()
-	svc := NewCatalog(cat, newFakeChannels(), nil)
+	bundle := domain.NewBundleStore()
+	if err := bundle.Apply([]byte(`{
+		"version": 1,
+		"catalog": [
+			{"id": "model-tier-a", "name": "Model Tier A", "context_window": 1050000, "sweet_spot": 272000},
+			{"id": "model-ref-b", "name": "Model Ref B", "context_window": 1000000, "sweet_spot": 400000}
+		],
+		"thinking_families": [
+			{"name": "ref-b", "pattern": "^model-ref-", "official": ["low", "medium", "high", "xhigh", "max"]}
+		]
+	}`)); err != nil {
+		t.Fatalf("Apply test bundle: %v", err)
+	}
+	svc := NewCatalog(cat, newFakeChannels(), nil, WithBundleStore(bundle))
 
 	// Builtin model defaults to sweet spot (272K on 1.05M window).
 	v, err := svc.CreateModel(ctx, CreateModelInput{
 		Scope:         scope,
-		Key:           "gpt-6.3-astra",
-		Name:          "GPT-6.3 Astra",
+		Key:           "model-tier-a",
+		Name:          "Model Tier A",
 		ContextWindow: 1_050_000,
 		Instructions:  "  Finish all steps before pausing.  ",
 	})
@@ -143,7 +156,7 @@ func TestCatalogCompactionModesReferenceAndInstructions(t *testing.T) {
 		Key:            "my-relay-alias",
 		Name:           "My Relay",
 		ContextWindow:  1_000_000,
-		ReferenceModel: "claude-opus-5-5",
+		ReferenceModel: "model-ref-b",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -19,6 +19,7 @@ import (
 	"github.com/mochyai/mochy/internal/host/app"
 	"github.com/mochyai/mochy/internal/host/domain"
 	"github.com/mochyai/mochy/internal/identity/local"
+	modeldomain "github.com/mochyai/mochy/internal/model/domain"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 )
@@ -208,7 +209,8 @@ func TestDesktopOwnerStartsWithBuiltInModels(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&models); err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /api/models = %d, %v", resp.StatusCode, err)
 	}
-	if !slices.Contains(keys(models), "claude-opus-5-5") {
+	builtin := modeldomain.EmbeddedModelBundle().BuiltinModels()
+	if len(builtin) == 0 || !slices.Contains(keys(models), builtin[0].ID) {
 		t.Fatalf("models = %v; want the built-in catalog", models)
 	}
 }

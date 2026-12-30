@@ -23,6 +23,7 @@ func TestModelPresetsAndListExposeImageCapabilitiesAndSuppressPureImageThinking(
 	}
 	var presets []struct {
 		ID                     string   `json:"id"`
+		ContextWindow          int      `json:"context_window"`
 		OfficialThinkingLevels []string `json:"official_thinking_levels"`
 		Modalities             struct {
 			In  []domain.Modality `json:"in"`
@@ -34,44 +35,51 @@ func TestModelPresetsAndListExposeImageCapabilitiesAndSuppressPureImageThinking(
 	if err := json.Unmarshal(rec.Body.Bytes(), &presets); err != nil {
 		t.Fatal(err)
 	}
-	byID := map[string]int{}
-	for i, p := range presets {
-		byID[p.ID] = i
-	}
-	// Pure-image models must have null official_thinking_levels even when their key matches a text family regex.
-	for _, key := range []string{"gpt-image-2.6-sunburst", "minimax-h3-image", "glm-image", "doubao-seedream-5-5", "qwen-image-3.0-pro"} {
-		i, ok := byID[key]
-		if !ok {
-			t.Fatalf("preset %q missing from GET /models/presets", key)
-		}
-		p := presets[i]
-		if p.OfficialThinkingLevels != nil {
-			t.Errorf("%s: official_thinking_levels = %v, want null", key, p.OfficialThinkingLevels)
-		}
-		if p.SupportsTools {
-			t.Errorf("%s: supports_tools = true, want false", key)
-		}
-		if p.OfficialImageCapabilities == nil || len(p.Modalities.Out) != 1 || p.Modalities.Out[0] != domain.ModalityImage {
-			t.Errorf("%s: modalities=%+v image_caps=%+v", key, p.Modalities, p.OfficialImageCapabilities)
+	var wantPure, wantMulti, wantText int
+	bundle := domain.EmbeddedModelBundle()
+	for _, m := range bundle.BuiltinModels() {
+		eff := bundle.EffectiveCapabilities(m.ID, domain.Capabilities{Limits: domain.Limits{ContextWindow: m.ContextWindow}})
+		switch {
+		case eff.IsPureImage():
+			wantPure++
+		case eff.OutputsImage():
+			wantMulti++
+		default:
+			wantText++
 		}
 	}
-	// Multimodal image model keeps thinking levels, sets supports_tools=false, and exposes image capabilities.
-	if i, ok := byID["gemini-nano-banana-3"]; !ok {
-		t.Fatal("gemini-nano-banana-3 missing from presets")
-	} else {
-		p := presets[i]
-		if len(p.OfficialThinkingLevels) == 0 || p.SupportsTools || p.OfficialImageCapabilities == nil {
-			t.Errorf("gemini-nano-banana-3 preset = %+v", p)
+	var sawPure, sawMulti, sawText int
+	for _, p := range presets {
+		eff := bundle.EffectiveCapabilities(p.ID, domain.Capabilities{Limits: domain.Limits{ContextWindow: p.ContextWindow}})
+		switch {
+		case eff.IsPureImage():
+			sawPure++
+			// Pure-image models must have null official_thinking_levels even when their key matches a text family regex.
+			if p.OfficialThinkingLevels != nil {
+				t.Errorf("%s: official_thinking_levels = %v, want null", p.ID, p.OfficialThinkingLevels)
+			}
+			if p.SupportsTools {
+				t.Errorf("%s: supports_tools = true, want false", p.ID)
+			}
+			if p.OfficialImageCapabilities == nil || len(p.Modalities.Out) != 1 || p.Modalities.Out[0] != domain.ModalityImage {
+				t.Errorf("%s: modalities=%+v image_caps=%+v", p.ID, p.Modalities, p.OfficialImageCapabilities)
+			}
+		case eff.OutputsText() && eff.OutputsImage():
+			sawMulti++
+			// Multimodal image model keeps thinking levels, sets supports_tools=false, and exposes image capabilities.
+			if len(p.OfficialThinkingLevels) == 0 || p.SupportsTools || p.OfficialImageCapabilities == nil {
+				t.Errorf("%s multimodal image preset = %+v", p.ID, p)
+			}
+		default:
+			sawText++
+			// Normal LLM has supports_tools=true and official_image_capabilities=null.
+			if !p.SupportsTools || p.OfficialImageCapabilities != nil || len(p.Modalities.Out) != 1 || p.Modalities.Out[0] != domain.ModalityText {
+				t.Errorf("%s text preset = %+v", p.ID, p)
+			}
 		}
 	}
-	// Normal LLM has supports_tools=true and official_image_capabilities=null.
-	if i, ok := byID["claude-opus-5-5"]; !ok {
-		t.Fatal("claude-opus-5-5 missing from presets")
-	} else {
-		p := presets[i]
-		if !p.SupportsTools || p.OfficialImageCapabilities != nil || len(p.Modalities.Out) != 1 || p.Modalities.Out[0] != domain.ModalityText {
-			t.Errorf("claude-opus-5-5 preset = %+v", p)
-		}
+	if sawPure != wantPure || sawMulti != wantMulti || sawText != wantText || sawPure < 7 || sawMulti < 1 {
+		t.Fatalf("preset categories = (pure=%d, multi=%d, text=%d), want (%d, %d, %d)", sawPure, sawMulti, sawText, wantPure, wantMulti, wantText)
 	}
 
 	// Create a legacy-shaped multimodal image model (stored Out=["text"]) and verify
