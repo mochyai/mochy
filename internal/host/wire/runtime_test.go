@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -253,5 +255,76 @@ func TestCapsCacheServesLockFreeAndRefreshesInBackground(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("capsCache.Run did not stop on context cancel")
+	}
+}
+
+func TestRuntimeDedicatedPreviewListener(t *testing.T) {
+	t.Parallel()
+	var log []string
+	w := &workerFake{log: &log}
+	mainH := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusOK) })
+
+	rt := NewRuntime("127.0.0.1:0", mainH, w)
+	rt.previewListens = []string{"127.0.0.1:0", "127.0.0.1:0"}
+	rt.previewHandlerFor = func(port uint16) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set("X-Preview-Port", strconv.Itoa(int(port)))
+			rw.WriteHeader(http.StatusAccepted)
+		})
+	}
+	var callbackOrder []string
+	var boundPreviewPorts []uint16
+	rt.onPreviewListen = func(ports []uint16) {
+		boundPreviewPorts = ports
+		callbackOrder = append(callbackOrder, "preview")
+	}
+	rt.onListen = func(uint16) {
+		callbackOrder = append(callbackOrder, "main")
+	}
+
+	if err := rt.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	addrs := strings.Split(rt.PreviewAddr(), ",")
+	if len(addrs) != 2 || len(boundPreviewPorts) != 2 || boundPreviewPorts[0] == 0 || boundPreviewPorts[1] == 0 || boundPreviewPorts[0] == boundPreviewPorts[1] {
+		t.Fatalf("PreviewAddr=%q boundPreviewPorts=%v", rt.PreviewAddr(), boundPreviewPorts)
+	}
+	if !slices.Equal(callbackOrder, []string{"preview", "main"}) {
+		t.Fatalf("callbackOrder = %v, want [preview main]", callbackOrder)
+	}
+
+	respMain, err := testClient.Get("http://" + rt.Addr() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respMain.Body.Close()
+	if respMain.StatusCode != http.StatusOK {
+		t.Fatalf("main status = %d, want 200", respMain.StatusCode)
+	}
+
+	for i, addr := range addrs {
+		respPreview, err := testClient.Get("http://" + addr + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		respPreview.Body.Close()
+		if respPreview.StatusCode != http.StatusAccepted || respPreview.Header.Get("X-Preview-Port") != strconv.Itoa(int(boundPreviewPorts[i])) {
+			t.Fatalf("preview[%d] status=%d header=%q want 202 %d", i, respPreview.StatusCode, respPreview.Header.Get("X-Preview-Port"), boundPreviewPorts[i])
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := rt.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range addrs {
+		if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			c.Close()
+			t.Fatalf("preview listener %s still accepts after Close", addr)
+		}
 	}
 }

@@ -264,8 +264,14 @@ func newLifecycleRigWithGate(t *testing.T, auth, requireFirewall bool, gate app.
 		Lifecycle:      lc,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      func(id string) (string, error) { return "http://" + id + ".localhost:8080", nil },
-		Clock:          clk,
+		AuthURL: func(_ context.Context, id, ticket, _ string) (string, error) {
+			origin := "http://" + id + ".localhost:8080"
+			if ticket == "" {
+				return origin, nil
+			}
+			return origin + "/_mochy_preview_auth?ticket=" + ticket, nil
+		},
+		Clock: clk,
 	})
 
 	return &lifecycleRig{
@@ -660,7 +666,7 @@ func TestPreviewsServiceRules(t *testing.T) {
 	}
 
 	// MintOpenTicket + single-use ConsumeTicket.
-	tk, err := rig.previews.MintOpenTicket(ctx, alice, g.ID, "sess-1", rig.clock.Now().Add(time.Hour))
+	tk, err := rig.previews.MintOpenTicket(ctx, alice, g.ID, "sess-1", rig.clock.Now().Add(time.Hour), "")
 	if err != nil || !strings.Contains(tk.URL, "/_mochy_preview_auth?ticket=") {
 		t.Fatalf("MintOpenTicket = %+v, %v", tk, err)
 	}
@@ -676,7 +682,7 @@ func TestPreviewsServiceRules(t *testing.T) {
 	if ok, err := rig.previews.Revoke(ctx, alice, g.ID); err != nil || !ok {
 		t.Fatalf("Revoke = %v, %v", ok, err)
 	}
-	if _, err := rig.previews.MintOpenTicket(ctx, alice, g.ID, "sess-1", rig.clock.Now().Add(time.Hour)); !errors.Is(err, domain.ErrPreviewRevoked) {
+	if _, err := rig.previews.MintOpenTicket(ctx, alice, g.ID, "sess-1", rig.clock.Now().Add(time.Hour), ""); !errors.Is(err, domain.ErrPreviewRevoked) {
 		t.Fatalf("MintOpenTicket after revoke err = %v, want ErrPreviewRevoked", err)
 	}
 }

@@ -29,6 +29,7 @@ type serverSection struct {
 	// read it. Unset is http://localhost:52538.
 	BaseURL        string        `yaml:"base_url"`
 	PreviewDomain  string        `yaml:"preview_domain"`
+	PreviewListen  string        `yaml:"preview_listen"`
 	TrustedProxies []string      `yaml:"trusted_proxies"`
 	LogLevel       string        `yaml:"log_level"`
 	LogFormat      string        `yaml:"log_format"`

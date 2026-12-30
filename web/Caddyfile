@@ -7,11 +7,34 @@
 	}
 }
 
+(backend_proxy) {
+	request_body {
+		max_size 128MiB
+	}
+	reverse_proxy {$MOCHY_BACKEND_UPSTREAM:mochy:52538} {
+		header_up X-Real-IP {client_ip}
+		flush_interval -1
+	}
+}
+
 :8080 {
 	header -Server
 
 	log {
 		output stdout
+	}
+
+	# Isolated web preview origins when MOCHY_PREVIEW_DOMAIN is configured
+	# (e.g. single-server wildcard subdomain preview.example.com sharing the
+	# web entry port): forward the entire preview domain suffix directly to
+	# the backend so previewproxy owns routing and returns 404 for unknown
+	# or multi-level preview hosts instead of falling through to the main SPA.
+	@preview {
+		not vars "{$MOCHY_PREVIEW_DOMAIN}" ""
+		header_regexp Host (?i)^(?:.+\.)?\Q{$MOCHY_PREVIEW_DOMAIN}\E(?::\d+)?$
+	}
+	handle @preview {
+		import backend_proxy
 	}
 
 	# API and health probes reverse proxy: single source of truth for the backend
@@ -21,13 +44,7 @@
 	# default.
 	@backend path /api /api/* /readyz /livez
 	handle @backend {
-		request_body {
-			max_size 128MiB
-		}
-		reverse_proxy {$MOCHY_BACKEND_UPSTREAM:mochy:52538} {
-			header_up X-Real-IP {client_ip}
-			flush_interval -1
-		}
+		import backend_proxy
 	}
 
 	# All non-API responses share a single security header block. Caddy merges

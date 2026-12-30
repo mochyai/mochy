@@ -7,6 +7,14 @@ services:
       MOCHY_FORM: single
       MOCHY_DSN: sqlite:/app/data/db
       MOCHY_PASSWORD: ${MOCHY_PASSWORD:?set MOCHY_PASSWORD}
+      # 可选：远端独立源预览（二选一）。单域名设 MOCHY_PREVIEW_DOMAIN=preview.example.com；
+      # 无域名裸 IP/局域网设独立端口池 MOCHY_PREVIEW_LISTEN=:52540-52549（或单端口 :52539），
+      # 并在下方取消 ports 注释映射同端口段（每个并发预览独占一个端口）。
+      MOCHY_SITE_URL: ${MOCHY_SITE_URL:-}
+      MOCHY_PREVIEW_DOMAIN: ${MOCHY_PREVIEW_DOMAIN:-}
+      MOCHY_PREVIEW_LISTEN: ${MOCHY_PREVIEW_LISTEN:-}
+    # ports:
+    #   - "${MOCHY_BIND:-0.0.0.0}:52540-52549:52540-52549"
     volumes:
       - ./data:/app/data
     healthcheck:
@@ -19,6 +27,8 @@ services:
   web:
     image: ghcr.io/mochyai/mochy-web:latest
     restart: unless-stopped
+    environment:
+      MOCHY_PREVIEW_DOMAIN: ${MOCHY_PREVIEW_DOMAIN:-}
     depends_on:
       mochy:
         condition: service_healthy

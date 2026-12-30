@@ -253,12 +253,15 @@ runner:
 		"RUNNER_DEFAULT_IMAGE":           "legacy:ignored",
 		"MOCHY_SANDBOX_REQUIRE_FIREWALL": "false",
 		"MOCHY_PREVIEW_DOMAIN":           "env-preview.example.org",
+		"MOCHY_PREVIEW_LISTEN":           "0.0.0.0:52539",
+		"MOCHY_SITE_URL":                 "https://mochy.example.org",
 	}
 	c2, err := parseConfig([]string{"--state-dir", "/s", "-conf", file}, func(k string) string { return env[k] }, io.Discard)
 	if err != nil {
 		t.Fatalf("parseConfig with env: %v", err)
 	}
 	if c2.Sandbox.Image != "custom:latest" || c2.Raw.PreviewDomain != "env-preview.example.org" ||
+		c2.Raw.PreviewListen != "0.0.0.0:52539" || c2.Raw.SiteURL != "https://mochy.example.org" ||
 		c2.Raw.SandboxRequireFirewall == nil || *c2.Raw.SandboxRequireFirewall {
 		t.Fatalf("env overrides = %+v / %+v", c2.Sandbox, c2.Raw)
 	}

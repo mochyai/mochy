@@ -13,7 +13,7 @@ func isMochyCookie(name string) bool {
 	case "mochy_session", "mochy_launch", "mochy_preview", "__host-mochy_preview":
 		return true
 	}
-	return strings.HasPrefix(low, "mochy_login_")
+	return strings.HasPrefix(low, "mochy_login_") || strings.HasPrefix(low, "mochy_preview_")
 }
 
 // isWebSocketUpgrade reports whether r asks to upgrade to WebSocket.

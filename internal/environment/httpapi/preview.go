@@ -162,7 +162,7 @@ func (h handler) mintPreviewOpenTicket(w http.ResponseWriter, r *http.Request) {
 		sessionID = ext.SessionID
 		sessionEx = ext.Expires
 	}
-	res, err := h.u.Previews.MintOpenTicket(r.Context(), p, r.PathValue("id"), sessionID, sessionEx)
+	res, err := h.u.Previews.MintOpenTicket(r.Context(), p, r.PathValue("id"), sessionID, sessionEx, r.Host)
 	if err != nil {
 		h.previewError(w, r, err)
 		return
@@ -189,6 +189,8 @@ func (h handler) previewError(w http.ResponseWriter, r *http.Request, err error)
 		writeError(w, http.StatusBadRequest, "invalid_preview", err.Error())
 	case errors.Is(err, domain.ErrPreviewRevoked), errors.Is(err, domain.ErrPreviewExpired):
 		writeError(w, http.StatusGone, "preview_inactive", err.Error())
+	case errors.Is(err, app.ErrPreviewPortsExhausted):
+		writeError(w, http.StatusConflict, "preview_ports_exhausted", err.Error())
 	case errors.Is(err, app.ErrPreviewsDisabled), errors.Is(err, app.ErrPreviewTargetUnsupported), errors.Is(err, app.ErrNoSandbox):
 		writeError(w, http.StatusNotImplemented, "previews_unavailable", err.Error())
 	default:

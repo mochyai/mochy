@@ -166,16 +166,51 @@ func (h *Handler) WatchHints(ctx context.Context) {
 	}
 }
 
-// ServeHTTP handles preview origin requests.
+// ServeHTTP handles preview origin requests on the main listener (domain or
+// loopback subdomain modes).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.resolver == nil || !h.resolver.Enabled() {
+	h.serve(w, r, 0)
+}
+
+// DedicatedPortHandler returns an http.Handler for one dedicated preview
+// listener port (--preview-listen). Each active preview claims its own port
+// from the configured pool and authenticates with a port-scoped cookie.
+func (h *Handler) DedicatedPortHandler(boundPort uint16) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if boundPort == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		h.serve(w, r, boundPort)
+	})
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, boundPort uint16) {
+	dedicated := boundPort > 0
+	if h == nil || h.resolver == nil || !h.resolver.Enabled() || h.resolver.IsDedicatedPort() != dedicated {
 		http.NotFound(w, r)
 		return
 	}
-	previewID, matched := h.resolver.ParseHost(r.Host)
-	if !matched || previewID == "" {
-		http.NotFound(w, r)
-		return
+
+	var (
+		previewID      string
+		expectedOrigin string
+	)
+	if dedicated {
+		var ok bool
+		expectedOrigin, ok = h.resolver.ExpectedDedicatedOrigin(r.Host, boundPort)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		var matched bool
+		previewID, matched = h.resolver.ParseHost(r.Host)
+		if !matched || previewID == "" {
+			http.NotFound(w, r)
+			return
+		}
+		expectedOrigin = h.resolver.ExpectedOrigin(r.Host)
 	}
 
 	// Hard-block Service Worker script fetches unconditionally.
@@ -186,23 +221,45 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Path == AuthPath {
-		h.handleAuth(w, r, previewID)
+		if dedicated {
+			previewID = h.resolver.PreviewForPort(boundPort)
+			if previewID == "" {
+				http.Error(w, "preview ticket invalid or expired", http.StatusUnauthorized)
+				return
+			}
+		}
+		h.handleAuth(w, r, previewID, boundPort)
 		return
 	}
 
-	expectedOrigin := h.resolver.ExpectedOrigin(r.Host)
 	if !checkOrigin(r, expectedOrigin) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return
 	}
 
 	now := h.clock.Now()
-	claims, err := h.signer.verify(r, previewID, now)
+	var (
+		claims cookieClaims
+		err    error
+	)
+	if dedicated {
+		claims, err = h.signer.verifyPort(r, boundPort, now)
+		if err == nil && !h.resolver.EnsurePortPreview(boundPort, claims.PreviewID) {
+			err = errInvalidCookie
+		}
+		previewID = claims.PreviewID
+	} else {
+		claims, err = h.signer.verify(r, previewID, now)
+	}
 	if err != nil {
 		http.Error(w, "preview authentication required", http.StatusUnauthorized)
 		return
 	}
 
+	h.serveAuthenticatedPreview(w, r, previewID, claims, expectedOrigin, now)
+}
+
+func (h *Handler) serveAuthenticatedPreview(w http.ResponseWriter, r *http.Request, previewID string, claims cookieClaims, expectedOrigin string, now time.Time) {
 	grant, cg, now, err := h.lookupGrant(r.Context(), previewID, now)
 	if err != nil {
 		if errors.Is(err, errHandlerClosed) {
@@ -249,7 +306,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.proxyRequest(w, r, grant, cg, claims, expectedOrigin)
 }
 
-func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string) {
+func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID string, boundPort uint16) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -280,7 +337,7 @@ func (h *Handler) handleAuth(w http.ResponseWriter, r *http.Request, previewID s
 		http.Error(w, "invalid preview target path", http.StatusBadRequest)
 		return
 	}
-	cookie, err := h.signer.issue(grant.ID, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now())
+	cookie, err := h.signer.issue(grant.ID, boundPort, ticket.Owner, ticket.SessionID, ticket.SessionExpiresAt, grant.ExpiresAt, h.clock.Now())
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "previewproxy: issue cookie failed", "err", err)
 		http.Error(w, "failed to issue preview cookie", http.StatusInternalServerError)

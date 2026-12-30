@@ -88,6 +88,17 @@ const (
 	PreviewModeDisabled      = "disabled"
 )
 
+// PreviewOriginKind is the mutually exclusive preview origin strategy chosen
+// once by Plan from form, listen address, site URLs, and preview config.
+type PreviewOriginKind string
+
+const (
+	PreviewOriginDisabled      PreviewOriginKind = "disabled"
+	PreviewOriginDomain        PreviewOriginKind = "domain"
+	PreviewOriginDedicatedPort PreviewOriginKind = "dedicated_port"
+	PreviewOriginLoopback      PreviewOriginKind = "loopback"
+)
+
 // Default sandbox lifecycle intervals.
 const (
 	DefaultPrimaryIdleSleep    = 30 * time.Minute
@@ -98,14 +109,21 @@ const (
 // SandboxPolicy holds the form-derived sandbox and preview defaults resolved
 // once by Plan.
 type SandboxPolicy struct {
-	AllowedTiers           []string
-	AllowedProfiles        []string
-	RequireFirewall        bool
-	IdleSleepAfter         time.Duration
-	IsolatedIdleSleepAfter time.Duration
-	IsolatedReclaimAfter   time.Duration
-	PreviewDomain          string
-	PreviewMode            string
+	AllowedTiers               []string
+	AllowedProfiles            []string
+	RequireFirewall            bool
+	IdleSleepAfter             time.Duration
+	IsolatedIdleSleepAfter     time.Duration
+	IsolatedReclaimAfter       time.Duration
+	PreviewOrigin              PreviewOriginKind
+	PreviewDomain              string
+	PreviewAllowSameSiteDomain bool
+	PreviewListen              string
+	PreviewListenAddrs         []string
+	PreviewPorts               []uint16
+	PreviewListenPort          uint16
+	PreviewSiteURLs            []string
+	PreviewMode                string
 }
 
 // HintTransport carries the store's wake-up Hints between processes. It
@@ -208,7 +226,10 @@ type RawConfig struct {
 	SandboxIdleSleep       time.Duration
 	SandboxIsolatedSleep   time.Duration
 	SandboxReclaimAfter    time.Duration
+	SiteURL                string
+	BaseURL                string
 	PreviewDomain          string
+	PreviewListen          string
 }
 
 // DeploymentPlan is the form plus the provider chosen on every axis. Only
@@ -386,10 +407,14 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 	if err := checkMetricsAddr(cfg.MetricsAddr, cfg.Listen, rule.listen); err != nil {
 		return DeploymentPlan{}, err
 	}
+	previewPol, err := planPreviewPolicy(cfg, listen)
+	if err != nil {
+		return DeploymentPlan{}, err
+	}
 	if err := cfg.Timings.Validate(); err != nil {
 		return DeploymentPlan{}, err
 	}
-	sbPolicy, err := planSandboxPolicy(cfg, rule)
+	sbPolicy, err := planSandboxPolicy(cfg, rule, previewPol)
 	if err != nil {
 		return DeploymentPlan{}, err
 	}
@@ -410,7 +435,7 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 	}, nil
 }
 
-func planSandboxPolicy(cfg RawConfig, rule formRule) (SandboxPolicy, error) {
+func planSandboxPolicy(cfg RawConfig, rule formRule, previewPol previewPolicy) (SandboxPolicy, error) {
 	if cfg.SandboxIdleSleep < 0 {
 		return SandboxPolicy{}, fmt.Errorf("%w: sandbox idle sleep %v cannot be negative", ErrInvalidConfig, cfg.SandboxIdleSleep)
 	}
@@ -451,26 +476,22 @@ func planSandboxPolicy(cfg RawConfig, rule formRule) (SandboxPolicy, error) {
 		reclaimAfter = DefaultIsolatedReclaimWait
 	}
 
-	previewDomain := strings.TrimSpace(cfg.PreviewDomain)
-	previewMode := PreviewModeDisabled
-	switch cfg.Form {
-	case FormDesktop, FormSingle:
-		previewMode = PreviewModeIsolatedProxy
-	case FormCloud:
-		if previewDomain != "" {
-			previewMode = PreviewModeIsolatedProxy
-		}
-	}
-
 	return SandboxPolicy{
-		AllowedTiers:           tiers,
-		AllowedProfiles:        profiles,
-		RequireFirewall:        requireFirewall,
-		IdleSleepAfter:         idleSleep,
-		IsolatedIdleSleepAfter: isolatedSleep,
-		IsolatedReclaimAfter:   reclaimAfter,
-		PreviewDomain:          previewDomain,
-		PreviewMode:            previewMode,
+		AllowedTiers:               tiers,
+		AllowedProfiles:            profiles,
+		RequireFirewall:            requireFirewall,
+		IdleSleepAfter:             idleSleep,
+		IsolatedIdleSleepAfter:     isolatedSleep,
+		IsolatedReclaimAfter:       reclaimAfter,
+		PreviewOrigin:              previewPol.origin,
+		PreviewDomain:              previewPol.domain,
+		PreviewAllowSameSiteDomain: previewPol.allowSameSiteDomain,
+		PreviewListen:              previewPol.listen,
+		PreviewListenAddrs:         previewPol.listenAddrs,
+		PreviewPorts:               previewPol.ports,
+		PreviewListenPort:          previewPol.listenPort,
+		PreviewSiteURLs:            previewPol.siteURLs,
+		PreviewMode:                previewPol.mode,
 	}, nil
 }
 

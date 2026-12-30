@@ -39,6 +39,9 @@ func (h *Handler) InvalidatePreview(previewID string) {
 	if tr != nil {
 		tr.CloseIdleConnections()
 	}
+	if h.resolver != nil {
+		h.resolver.ReleasePreview(previewID)
+	}
 }
 
 // InvalidateSession evicts sessionID from the session liveness cache, cancels
@@ -151,6 +154,9 @@ func (h *Handler) clearAll(markClosed bool) {
 	}
 	for _, tr := range transports {
 		tr.CloseIdleConnections()
+	}
+	if h.resolver != nil {
+		h.resolver.ReleaseAll()
 	}
 }
 

@@ -91,8 +91,14 @@ func TestCreatePreviewStripsOpenTicketPathFromModelText(t *testing.T) {
 		DB:        db,
 		Store:     prevRepo,
 		Lifecycle: lc,
-		OriginFor: func(id string) (string, error) { return "http://" + id + ".localhost:8080", nil },
-		Clock:     clk,
+		AuthURL: func(_ context.Context, id, ticket, _ string) (string, error) {
+			origin := "http://" + id + ".localhost:8080"
+			if ticket == "" {
+				return origin, nil
+			}
+			return origin + "/_mochy_preview_auth?ticket=" + ticket, nil
+		},
+		Clock: clk,
 	})
 
 	alice := kernel.Principal{Owner: "alice"}

@@ -14,6 +14,7 @@ func TestSettingsPrecedence(t *testing.T) {
 	content := `server:
   base_url: https://file.example.com
   preview_domain: preview-file.example.net
+  preview_listen: 127.0.0.1:52549
   shutdown_budget: 27s
   log_level: warn
   log_format: json
@@ -76,6 +77,7 @@ eino:
 		"model-catalog-url":  {"https://a.example.com/models.json", "https://b.example.com/models.json"},
 		"title-summary":      {"off", "on"},
 		"preview-domain":     {"preview-a.example.net", "preview-b.example.net"},
+		"preview-listen":     {"127.0.0.1:2234", "127.0.0.1:2235"},
 		"sandbox-idle-sleep": {"25m", "35m"}, "sandbox-isolated-sleep": {"10m", "20m"},
 		"sandbox-reclaim-after": {"48h", "72h"}, "search-backend": {"brave", "firecrawl"},
 		"search-base-url": {"https://a.example.com", "https://b.example.com"}, "webfetch-allow-private": {"true", "false"},

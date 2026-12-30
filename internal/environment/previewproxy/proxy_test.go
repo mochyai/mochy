@@ -63,15 +63,16 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 	t.Parallel()
 	// Distinct eTLD+1 passes.
 	r, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		Mode:          previewproxy.OriginDomain,
 		PreviewDomain: "mochy-preview.net",
 		SiteURLs:      []string{"https://app.mochy.dev", "https://mochy.dev:8443"},
 	})
 	if err != nil || !r.Enabled() || !r.SecureCookie() {
 		t.Fatalf("distinct eTLD+1 failed: %+v, %v", r, err)
 	}
-	origin, err := r.OriginFor("pv123")
+	origin, err := r.OriginForRequest("pv123", "")
 	if err != nil || origin != "https://pv123.mochy-preview.net" {
-		t.Fatalf("OriginFor = %q, %v", origin, err)
+		t.Fatalf("OriginForRequest = %q, %v", origin, err)
 	}
 	if id, matched := r.ParseHost("pv123.mochy-preview.net"); id != "pv123" || !matched {
 		t.Fatalf("ParseHost valid = %q, %v", id, matched)
@@ -86,6 +87,7 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 	// Same eTLD+1 fails closed!
 	for _, bad := range []string{"preview.mochy.dev", "mochy.dev", "a.b.mochy.dev"} {
 		if _, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+			Mode:          previewproxy.OriginDomain,
 			PreviewDomain: bad,
 			SiteURLs:      []string{"https://app.mochy.dev"},
 		}); !errors.Is(err, previewproxy.ErrSameOriginPreviewDomain) {
@@ -93,16 +95,24 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 		}
 	}
 
+	// Disabled mode rejects implicit inference from PreviewDomain.
+	if _, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		Mode:          previewproxy.OriginDisabled,
+		PreviewDomain: "mochy-preview.net",
+	}); !errors.Is(err, previewproxy.ErrInvalidPreviewDomain) {
+		t.Fatalf("disabled mode with domain err = %v, want ErrInvalidPreviewDomain", err)
+	}
+
 	// Loopback mode uses <id>.localhost:<port> and never matches bare localhost.
 	lb, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil || !lb.Enabled() || lb.SecureCookie() {
 		t.Fatalf("loopback resolver failed: %+v, %v", lb, err)
 	}
-	if o, err := lb.OriginFor("pv1"); err != nil || o != "http://pv1.localhost:8080" {
-		t.Fatalf("loopback OriginFor = %q, %v", o, err)
+	if o, err := lb.OriginForRequest("pv1", ""); err != nil || o != "http://pv1.localhost:8080" {
+		t.Fatalf("loopback OriginForRequest = %q, %v", o, err)
 	}
 	if _, matched := lb.ParseHost("localhost:8080"); matched {
 		t.Fatal("bare localhost must belong to main app, not previewproxy")
@@ -112,9 +122,12 @@ func TestOriginResolverDomainSeparation(t *testing.T) {
 	}
 
 	// Raw non-loopback without PreviewDomain fails closed.
-	dis, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{LoopbackOnly: false})
+	dis, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{Mode: previewproxy.OriginDisabled})
 	if err != nil || dis.Enabled() || dis.Mode() != previewproxy.ModeDisabled {
 		t.Fatalf("disabled mode = %+v, %v", dis, err)
+	}
+	if _, err := dis.AuthURL(t.Context(), "pv1", "", ""); !errors.Is(err, app.ErrPreviewsDisabled) {
+		t.Fatalf("disabled AuthURL err = %v, want ErrPreviewsDisabled", err)
 	}
 }
 
@@ -146,8 +159,8 @@ func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +174,7 @@ func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
 		Store:          prevRepo,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 
@@ -172,7 +185,7 @@ func TestPreviewProxyAuthHygieneSWBlockCSWSHAndBootID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{})
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,8 +373,8 @@ func TestPreviewProxySessionLogoutTrailingDotKeepAliveAndConcurrentClose(t *test
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -375,7 +388,7 @@ func TestPreviewProxySessionLogoutTrailingDotKeepAliveAndConcurrentClose(t *test
 		Store:          prevRepo,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 
@@ -386,7 +399,7 @@ func TestPreviewProxySessionLogoutTrailingDotKeepAliveAndConcurrentClose(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "sess-live", clk.Now().Add(time.Hour))
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "sess-live", clk.Now().Add(time.Hour), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,8 +537,8 @@ func TestPreviewProxyInvalidateAllCancelsActiveStreamsAndWaitsWatcher(t *testing
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -539,7 +552,7 @@ func TestPreviewProxyInvalidateAllCancelsActiveStreamsAndWaitsWatcher(t *testing
 		Store:          prevRepo,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 
@@ -550,7 +563,7 @@ func TestPreviewProxyInvalidateAllCancelsActiveStreamsAndWaitsWatcher(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "sess-1", clk.Now().Add(time.Hour))
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "sess-1", clk.Now().Add(time.Hour), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,8 +698,8 @@ func TestPreviewProxyUnrelatedInvalidationDoesNotRetryInFlightLookup(t *testing.
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -700,7 +713,7 @@ func TestPreviewProxyUnrelatedInvalidationDoesNotRetryInFlightLookup(t *testing.
 		Store:          baseRepo,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 	alice := kernel.Principal{Owner: "alice"}
@@ -716,7 +729,7 @@ func TestPreviewProxyUnrelatedInvalidationDoesNotRetryInFlightLookup(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	openA, err := previewsSetup.MintOpenTicket(ctx, alice, grantA.ID, "", time.Time{})
+	openA, err := previewsSetup.MintOpenTicket(ctx, alice, grantA.ID, "", time.Time{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -733,7 +746,7 @@ func TestPreviewProxyUnrelatedInvalidationDoesNotRetryInFlightLookup(t *testing.
 		Store:          spyStore,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 	handler := previewproxy.NewHandler(previewproxy.Config{
@@ -807,8 +820,8 @@ func TestPreviewProxyLookupRetryExpiryReturns401WithoutDeadlock(t *testing.T) {
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -822,7 +835,7 @@ func TestPreviewProxyLookupRetryExpiryReturns401WithoutDeadlock(t *testing.T) {
 		Store:          baseRepo,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 	alice := kernel.Principal{Owner: "alice"}
@@ -840,12 +853,12 @@ func TestPreviewProxyLookupRetryExpiryReturns401WithoutDeadlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	openA, err := previewsSetup.MintOpenTicket(ctx, alice, grantA.ID, "", time.Time{})
+	openA, err := previewsSetup.MintOpenTicket(ctx, alice, grantA.ID, "", time.Time{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, nonceA, _ := strings.Cut(openA.URL, "ticket=")
-	openB, err := previewsSetup.MintOpenTicket(ctx, alice, grantB.ID, "", time.Time{})
+	openB, err := previewsSetup.MintOpenTicket(ctx, alice, grantB.ID, "", time.Time{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +875,7 @@ func TestPreviewProxyLookupRetryExpiryReturns401WithoutDeadlock(t *testing.T) {
 		Store:          spyStore,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 	handler := previewproxy.NewHandler(previewproxy.Config{
@@ -979,8 +992,8 @@ func TestPreviewProxyHeadDoesNotConsumeTicketSecFetchAndLocalRefEviction(t *test
 
 	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
 	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		LoopbackOnly: true,
-		ListenPort:   8080,
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -994,7 +1007,7 @@ func TestPreviewProxyHeadDoesNotConsumeTicketSecFetchAndLocalRefEviction(t *test
 		Store:          prevRepo,
 		Machines:       ms,
 		SelfListenPort: 8080,
-		OriginFor:      resolver.OriginFor,
+		AuthURL:        resolver.AuthURL,
 		Clock:          clk,
 	})
 
@@ -1005,7 +1018,7 @@ func TestPreviewProxyHeadDoesNotConsumeTicketSecFetchAndLocalRefEviction(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{})
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

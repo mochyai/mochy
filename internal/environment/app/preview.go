@@ -31,35 +31,42 @@ var (
 	ErrPreviewPortForbidden = errors.New("environment: previewing the server's own listen port is forbidden")
 	// ErrPreviewTargetUnsupported means the selected target cannot accept previews.
 	ErrPreviewTargetUnsupported = errors.New("environment: preview target unavailable or device update required")
+	// ErrPreviewPortsExhausted is returned when every configured dedicated
+	// preview port is currently held by an active preview grant.
+	ErrPreviewPortsExhausted = errors.New("environment: all configured preview ports are currently in use")
 )
 
 // PreviewsConfig wires the Previews service.
 type PreviewsConfig struct {
-	DB             store.DB
-	Store          PreviewsStore
-	Lifecycle      *Lifecycle
-	Machines       Machines
-	SelfListenPort uint16
-	OriginFor      func(previewID string) (string, error)
-	OnRevoke       func(previewID string)
-	Clock          kernel.Clock
-	DefaultTTL     time.Duration
-	TicketTTL      time.Duration
+	DB               store.DB
+	Store            PreviewsStore
+	Lifecycle        *Lifecycle
+	Machines         Machines
+	SelfListenPort   uint16
+	SelfPreviewPorts []uint16
+	// AuthURL validates availability (when ticket == "") and constructs the
+	// preview auth exchange URL (when ticket != "") for previewID and requestHost.
+	AuthURL    func(ctx context.Context, previewID, ticket, requestHost string) (string, error)
+	OnRevoke   func(previewID string)
+	Clock      kernel.Clock
+	DefaultTTL time.Duration
+	TicketTTL  time.Duration
 }
 
 // Previews manages preview grants and single-use open tickets across sandbox
 // worlds and machines' loopback ports.
 type Previews struct {
-	db             store.DB
-	store          PreviewsStore
-	lifecycle      *Lifecycle
-	machines       Machines
-	selfListenPort atomic.Uint32
-	originFor      func(previewID string) (string, error)
-	onRevoke       atomic.Pointer[func(string)]
-	clock          kernel.Clock
-	defaultTTL     time.Duration
-	ticketTTL      time.Duration
+	db               store.DB
+	store            PreviewsStore
+	lifecycle        *Lifecycle
+	machines         Machines
+	selfListenPort   atomic.Uint32
+	selfPreviewPorts atomic.Pointer[[]uint16]
+	authURL          func(ctx context.Context, previewID, ticket, requestHost string) (string, error)
+	onRevoke         atomic.Pointer[func(string)]
+	clock            kernel.Clock
+	defaultTTL       time.Duration
+	ticketTTL        time.Duration
 }
 
 // NewPreviews constructs a Previews service.
@@ -69,7 +76,7 @@ func NewPreviews(cfg PreviewsConfig) *Previews {
 		store:      cfg.Store,
 		lifecycle:  cfg.Lifecycle,
 		machines:   cfg.Machines,
-		originFor:  cfg.OriginFor,
+		authURL:    cfg.AuthURL,
 		clock:      cfg.Clock,
 		defaultTTL: cfg.DefaultTTL,
 		ticketTTL:  cfg.TicketTTL,
@@ -78,6 +85,7 @@ func NewPreviews(cfg PreviewsConfig) *Previews {
 		p.SetOnRevoke(cfg.OnRevoke)
 	}
 	p.selfListenPort.Store(uint32(cfg.SelfListenPort))
+	p.SetSelfPreviewPorts(cfg.SelfPreviewPorts)
 	if p.defaultTTL <= 0 {
 		p.defaultTTL = defaultPreviewTTL
 	}
@@ -94,6 +102,21 @@ func (s *Previews) SetSelfListenPort(port uint16) {
 		return
 	}
 	s.selfListenPort.Store(uint32(port))
+}
+
+// SetSelfPreviewPorts updates the server's bound dedicated preview listener
+// ports so local_host previews cannot recursively target Mochy's own ports.
+func (s *Previews) SetSelfPreviewPorts(ports []uint16) {
+	if s == nil {
+		return
+	}
+	var cleaned []uint16
+	for _, p := range ports {
+		if p != 0 && !slices.Contains(cleaned, p) {
+			cleaned = append(cleaned, p)
+		}
+	}
+	s.selfPreviewPorts.Store(&cleaned)
 }
 
 // SetOnRevoke registers a synchronous same-process revocation callback invoked
@@ -153,7 +176,7 @@ func (s *Previews) Open(ctx context.Context, p kernel.Principal, req CreatePrevi
 }
 
 func (s *Previews) newGrant(ctx context.Context, p kernel.Principal, req CreatePreviewReq) (domain.PreviewGrant, error) {
-	if s.originFor == nil {
+	if s.authURL == nil {
 		return domain.PreviewGrant{}, ErrPreviewsDisabled
 	}
 	if req.Port == 0 {
@@ -183,7 +206,7 @@ func (s *Previews) newGrant(ctx context.Context, p kernel.Principal, req CreateP
 	now := s.clock.Now()
 	// Lowercase hex preview ID so it is DNS-label safe (<preview_id>.<domain>).
 	id := "pv" + randomHex(10)
-	if _, err := s.originFor(id); err != nil {
+	if _, err := s.authURL(ctx, id, "", ""); err != nil {
 		return domain.PreviewGrant{}, err
 	}
 
@@ -237,8 +260,13 @@ func (s *Previews) authorizeTarget(ctx context.Context, p kernel.Principal, req 
 		if !machinedomain.SupportsPreview(m.Origin(), m.ProtocolVersion(), m.Capabilities()) {
 			return CreatePreviewReq{}, ErrPreviewTargetUnsupported
 		}
-		if selfPort := uint16(s.selfListenPort.Load()); m.Origin() == machinedomain.OriginLocal && selfPort != 0 && req.Port == selfPort {
-			return CreatePreviewReq{}, ErrPreviewPortForbidden
+		if m.Origin() == machinedomain.OriginLocal {
+			if selfPort := uint16(s.selfListenPort.Load()); selfPort != 0 && req.Port == selfPort {
+				return CreatePreviewReq{}, ErrPreviewPortForbidden
+			}
+			if previewPorts := s.selfPreviewPorts.Load(); previewPorts != nil && slices.Contains(*previewPorts, req.Port) {
+				return CreatePreviewReq{}, ErrPreviewPortForbidden
+			}
 		}
 		machineID = m.ID()
 	case domain.TargetSandbox:
@@ -301,6 +329,15 @@ func (s *Previews) CloseForTarget(ctx context.Context, p kernel.Principal, req C
 // Get reads a preview grant by ID (for internal proxy lookups).
 func (s *Previews) Get(ctx context.Context, id string) (domain.PreviewGrant, error) {
 	return s.store.Get(ctx, id)
+}
+
+// IsActive reports whether grant id exists and is currently active.
+func (s *Previews) IsActive(ctx context.Context, id string) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	g, err := s.store.Get(ctx, id)
+	return err == nil && g.Active(s.clock.Now())
 }
 
 // GetOwned reads a preview grant owned by p.
@@ -385,9 +422,10 @@ func (s *Previews) CheckAccess(ctx context.Context, g domain.PreviewGrant) error
 }
 
 // MintOpenTicket creates a short-lived single-use exchange ticket for grant id
-// and returns the isolated preview origin auth URL.
-func (s *Previews) MintOpenTicket(ctx context.Context, p kernel.Principal, id, sessionID string, sessionExpiresAt time.Time) (OpenTicketResult, error) {
-	if s.originFor == nil {
+// and returns the isolated preview origin auth URL. requestHost is used to
+// derive the preview host in dedicated-port mode when no fixed SiteURL is set.
+func (s *Previews) MintOpenTicket(ctx context.Context, p kernel.Principal, id, sessionID string, sessionExpiresAt time.Time, requestHost string) (OpenTicketResult, error) {
+	if s.authURL == nil {
 		return OpenTicketResult{}, ErrPreviewsDisabled
 	}
 	g, err := s.GetOwned(ctx, p, id)
@@ -404,16 +442,16 @@ func (s *Previews) MintOpenTicket(ctx context.Context, p kernel.Principal, id, s
 	if !now.Before(g.ExpiresAt) {
 		return OpenTicketResult{}, domain.ErrPreviewExpired
 	}
-	origin, err := s.originFor(g.ID)
-	if err != nil {
-		return OpenTicketResult{}, err
-	}
 
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return OpenTicketResult{}, err
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(raw[:])
+	authURL, err := s.authURL(ctx, g.ID, nonce, requestHost)
+	if err != nil {
+		return OpenTicketResult{}, err
+	}
 	exp := now.Add(s.ticketTTL)
 	tk := domain.PreviewTicket{
 		Nonce:            nonce,
@@ -427,7 +465,7 @@ func (s *Previews) MintOpenTicket(ctx context.Context, p kernel.Principal, id, s
 		return OpenTicketResult{}, err
 	}
 	return OpenTicketResult{
-		URL:       strings.TrimRight(origin, "/") + "/_mochy_preview_auth?ticket=" + nonce,
+		URL:       authURL,
 		ExpiresAt: exp,
 	}, nil
 }
