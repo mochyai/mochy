@@ -610,3 +610,162 @@ func TestPlanMetricsAddr(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanPreviewTiers(t *testing.T) {
+	singleLoopback := RawConfig{
+		Form: FormSingle, DSN: "sqlite:/s/db", BlobDir: "/b", Listen: "127.0.0.1:52538",
+		Identity: IdentityBuiltin, Timings: DefaultTimings(),
+	}
+	singleRemote := RawConfig{
+		Form: FormSingle, DSN: "sqlite:/s/db", BlobDir: "/b", Listen: "0.0.0.0:52538",
+		Identity: IdentityBuiltin, Timings: DefaultTimings(),
+	}
+	cloudBase := RawConfig{
+		Form: FormCloud, DSN: "postgres://h/db", BlobURL: "s3://bkt", Identity: IdentityOIDC,
+		Listen: "0.0.0.0:52538", Timings: DefaultTimings(),
+	}
+
+	// Tier 4: loopback single (even with builtin password auth) enables *.localhost previews.
+	pLoop, err := Plan(BinaryServer, singleLoopback)
+	if err != nil {
+		t.Fatalf("single loopback Plan: %v", err)
+	}
+	if pLoop.SandboxPolicy.PreviewOrigin != PreviewOriginLoopback || pLoop.SandboxPolicy.PreviewMode != PreviewModeIsolatedProxy {
+		t.Fatalf("single loopback policy = %+v", pLoop.SandboxPolicy)
+	}
+
+	// Remote single (non-loopback listen OR non-loopback SiteURL/BaseURL) without preview config fails closed.
+	pRemote, err := Plan(BinaryServer, singleRemote)
+	if err != nil {
+		t.Fatalf("single remote Plan: %v", err)
+	}
+	if pRemote.SandboxPolicy.PreviewOrigin != PreviewOriginDisabled || pRemote.SandboxPolicy.PreviewMode != PreviewModeDisabled {
+		t.Fatalf("single remote without preview config = %+v, want disabled", pRemote.SandboxPolicy)
+	}
+	proxied := singleLoopback
+	proxied.SiteURL = "https://mochy.example.com"
+	pProxied, err := Plan(BinaryServer, proxied)
+	if err != nil {
+		t.Fatalf("single proxied Plan: %v", err)
+	}
+	if pProxied.SandboxPolicy.PreviewOrigin != PreviewOriginDisabled || pProxied.SandboxPolicy.PreviewMode != PreviewModeDisabled {
+		t.Fatalf("single with public SiteURL and no preview config = %+v, want disabled", pProxied.SandboxPolicy)
+	}
+	proxiedBase := singleLoopback
+	proxiedBase.BaseURL = "https://api.example.com"
+	pProxiedBase, err := Plan(BinaryServer, proxiedBase)
+	if err != nil {
+		t.Fatalf("single proxied BaseURL Plan: %v", err)
+	}
+	if pProxiedBase.SandboxPolicy.PreviewOrigin != PreviewOriginDisabled || pProxiedBase.SandboxPolicy.PreviewMode != PreviewModeDisabled {
+		t.Fatalf("single with public BaseURL and no preview config = %+v, want disabled", pProxiedBase.SandboxPolicy)
+	}
+
+	// Tier 2: single with PreviewDomain uses PreviewOriginDomain.
+	tier2 := proxied
+	tier2.PreviewDomain = "preview.example.com"
+	pTier2, err := Plan(BinaryServer, tier2)
+	if err != nil {
+		t.Fatalf("single tier 2 Plan: %v", err)
+	}
+	if pTier2.SandboxPolicy.PreviewOrigin != PreviewOriginDomain ||
+		pTier2.SandboxPolicy.PreviewMode != PreviewModeIsolatedProxy {
+		t.Fatalf("single tier 2 policy = %+v", pTier2.SandboxPolicy)
+	}
+
+	// Tier 3: remote single with PreviewListen enables dedicated-port previews.
+	tier3 := singleRemote
+	tier3.PreviewListen = "0.0.0.0:52539"
+	pTier3, err := Plan(BinaryServer, tier3)
+	if err != nil {
+		t.Fatalf("single tier 3 Plan: %v", err)
+	}
+	if pTier3.SandboxPolicy.PreviewListen != "0.0.0.0:52539" || pTier3.SandboxPolicy.PreviewOrigin != PreviewOriginDedicatedPort ||
+		pTier3.SandboxPolicy.PreviewMode != PreviewModeIsolatedProxy {
+		t.Fatalf("single tier 3 policy = %+v", pTier3.SandboxPolicy)
+	}
+
+	// Unauthenticated single local enforces loopback-only PreviewListen.
+	localNoAuth := RawConfig{
+		Form: FormSingle, DSN: "sqlite:/s/db", BlobDir: "/b", Listen: "127.0.0.1:52538",
+		PreviewListen: "0.0.0.0:52539", Timings: DefaultTimings(),
+	}
+	if _, err := Plan(BinaryServer, localNoAuth); !errors.Is(err, ErrAxisProviderNotAllowed) {
+		t.Fatalf("unauth single non-loopback preview listen err = %v, want ErrAxisProviderNotAllowed", err)
+	}
+
+	// Mutual exclusion, port collisions, and form restrictions.
+	for _, tc := range []struct {
+		name    string
+		bin     Binary
+		cfg     RawConfig
+		wantErr error
+	}{
+		{
+			name: "domain and listen mutually exclusive",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleRemote
+				c.PreviewDomain = "preview.example.com"
+				c.PreviewListen = "0.0.0.0:52539"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "preview listen collides with listen",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleRemote
+				c.PreviewListen = c.Listen
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "preview listen collides with metrics",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := singleLoopback
+				c.MetricsAddr = "127.0.0.1:9090"
+				c.PreviewListen = "127.0.0.1:9090"
+				return c
+			}(),
+			wantErr: ErrInvalidConfig,
+		},
+		{
+			name: "cloud rejects preview listen",
+			bin:  BinaryServer,
+			cfg: func() RawConfig {
+				c := cloudBase
+				c.PreviewListen = "0.0.0.0:52539"
+				return c
+			}(),
+			wantErr: ErrAxisProviderNotAllowed,
+		},
+		{
+			name: "desktop rejects preview domain",
+			bin:  BinaryDesktop,
+			cfg: RawConfig{
+				Form: FormDesktop, DSN: "sqlite:/s/db", BlobDir: "/b", Listen: "127.0.0.1:0",
+				PreviewDomain: "preview.example.com", Timings: DefaultTimings(),
+			},
+			wantErr: ErrAxisProviderNotAllowed,
+		},
+		{
+			name: "desktop rejects preview listen",
+			bin:  BinaryDesktop,
+			cfg: RawConfig{
+				Form: FormDesktop, DSN: "sqlite:/s/db", BlobDir: "/b", Listen: "127.0.0.1:0",
+				PreviewListen: "127.0.0.1:52539", Timings: DefaultTimings(),
+			},
+			wantErr: ErrAxisProviderNotAllowed,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Plan(tc.bin, tc.cfg); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Plan err = %v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}

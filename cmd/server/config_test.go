@@ -148,15 +148,15 @@ func TestParseConfig(t *testing.T) {
 				Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen}}},
 		{name: "site url env", env: map[string]string{"MOCHY_STATE_DIR": "/s", "MOCHY_SITE_URL": "https://chat.example.com"},
 			want: config{StateDir: "/s", SiteURL: "https://chat.example.com", Raw: domain.RawConfig{Form: domain.FormSingle,
-				Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen}}},
+				Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen, SiteURL: "https://chat.example.com"}}},
 		{name: "site url flag overrides env", args: []string{"--state-dir", "/s", "--site-url", "https://f.example.com"},
 			env: map[string]string{"MOCHY_SITE_URL": "https://e.example.com"},
 			want: config{StateDir: "/s", SiteURL: "https://f.example.com", Raw: domain.RawConfig{Form: domain.FormSingle,
-				Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen}}},
+				Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen, SiteURL: "https://f.example.com"}}},
 		{name: "model attachment key from env only", env: map[string]string{
 			"MOCHY_STATE_DIR": "/s", "MOCHY_BASE_URL": "https://chat.example", "MOCHY_MODEL_ATTACHMENT_KEY": "synthetic model attachment key for tests"},
 			want: config{StateDir: "/s", BaseURL: "https://chat.example", ModelAttachmentKey: kernel.NewSecret("synthetic model attachment key for tests"),
-				Raw: domain.RawConfig{Form: domain.FormSingle, Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen}}},
+				Raw: domain.RawConfig{Form: domain.FormSingle, Timings: def, BlobDir: filepath.Join("/s", "blob"), Listen: DefaultListen, BaseURL: "https://chat.example"}}},
 		{name: "model attachment key is no flag", args: []string{"--state-dir", "/s", "--model-attachment-key", "test"}, anyErr: true},
 		{name: "launch token from env only", env: map[string]string{"MOCHY_STATE_DIR": "/s", LaunchTokenEnv: "tok"},
 			want: config{StateDir: "/s", LaunchToken: "tok", Raw: domain.RawConfig{Form: domain.FormSingle,
@@ -187,6 +187,12 @@ func TestParseConfig(t *testing.T) {
 			}
 			if tt.want.BaseURL == "" {
 				tt.want.BaseURL = DefaultBaseURL
+			}
+			if tt.want.Raw.SiteURL == "" {
+				tt.want.Raw.SiteURL = tt.want.SiteURL
+			}
+			if tt.want.Raw.BaseURL == "" {
+				tt.want.Raw.BaseURL = tt.want.BaseURL
 			}
 			// No case's file names a channel, skill directory or memory
 			// setting.

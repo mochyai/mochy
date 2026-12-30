@@ -157,15 +157,21 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			pprofAddr = pprofSrv.Addr()
 		}
 		metricsAddr := cfg.Raw.MetricsAddr
-		if rt, ok := r.RT.(*wire.Runtime); ok && rt.MetricsAddr() != "" {
-			metricsAddr = rt.MetricsAddr()
+		previewAddr := cfg.Raw.PreviewListen
+		if rt, ok := r.RT.(*wire.Runtime); ok {
+			if rt.MetricsAddr() != "" {
+				metricsAddr = rt.MetricsAddr()
+			}
+			if rt.PreviewAddr() != "" {
+				previewAddr = rt.PreviewAddr()
+			}
 		}
 		logger.Info("server: serving", "addr", r.RT.Addr(), "version", version, "form", plan.Form,
 			"engine", plan.Engine, "hints", plan.Hints, "blob", plan.Blob, "blob_public_url", r.Caps.BlobPublicURL,
 			"identity", r.Caps.Identity, "sandbox", plan.Sandbox, "web_search", r.Caps.WebSearch,
 			"memory", r.Caps.Memory, "pairing", r.Caps.Pairing,
 			"default_model", cfg.Deploy.DefaultModel, "deploy_channels", len(cfg.Deploy.Channels), "skills_dirs", cfg.SkillsDirs,
-			"frontend", cfg.FrontendDir, "log_file", logFile.Path, "pprof", pprofAddr, "metrics", metricsAddr, "otlp", cfg.OTLP.RedactedEndpoint())
+			"frontend", cfg.FrontendDir, "log_file", logFile.Path, "pprof", pprofAddr, "metrics", metricsAddr, "preview", previewAddr, "otlp", cfg.OTLP.RedactedEndpoint())
 		a := announcement{Addr: r.RT.Addr()}
 		if cfg.OIDC == nil && cfg.Builtin == nil {
 			a.LaunchToken = idp.LaunchToken().Reveal()

@@ -166,16 +166,46 @@ func (h *Handler) WatchHints(ctx context.Context) {
 	}
 }
 
-// ServeHTTP handles preview origin requests.
+// ServeHTTP handles preview origin requests on the main listener (domain or
+// loopback subdomain modes).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.resolver == nil || !h.resolver.Enabled() {
+	h.serve(w, r, false)
+}
+
+// DedicatedHandler returns an http.Handler for the dedicated preview listener
+// port (--preview-listen). The active preview ID is bound via the signed
+// preview cookie on /_mochy_preview_auth?preview=<id>&ticket=<nonce>.
+func (h *Handler) DedicatedHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.serve(w, r, true)
+	})
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, dedicated bool) {
+	if h == nil || h.resolver == nil || !h.resolver.Enabled() || h.resolver.IsDedicatedPort() != dedicated {
 		http.NotFound(w, r)
 		return
 	}
-	previewID, matched := h.resolver.ParseHost(r.Host)
-	if !matched || previewID == "" {
-		http.NotFound(w, r)
-		return
+
+	var (
+		previewID      string
+		expectedOrigin string
+	)
+	if dedicated {
+		var ok bool
+		expectedOrigin, ok = h.resolver.ExpectedDedicatedOrigin(r.Host)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		var matched bool
+		previewID, matched = h.resolver.ParseHost(r.Host)
+		if !matched || previewID == "" {
+			http.NotFound(w, r)
+			return
+		}
+		expectedOrigin = h.resolver.ExpectedOrigin(r.Host)
 	}
 
 	// Hard-block Service Worker script fetches unconditionally.
@@ -186,23 +216,42 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Path == AuthPath {
+		if dedicated {
+			previewID = strings.TrimSpace(r.URL.Query().Get("preview"))
+			if !validLabel(previewID) {
+				http.Error(w, "missing or invalid preview id", http.StatusBadRequest)
+				return
+			}
+		}
 		h.handleAuth(w, r, previewID)
 		return
 	}
 
-	expectedOrigin := h.resolver.ExpectedOrigin(r.Host)
 	if !checkOrigin(r, expectedOrigin) {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return
 	}
 
 	now := h.clock.Now()
-	claims, err := h.signer.verify(r, previewID, now)
+	var (
+		claims cookieClaims
+		err    error
+	)
+	if dedicated {
+		claims, err = h.signer.verifyAny(r, now)
+		previewID = claims.PreviewID
+	} else {
+		claims, err = h.signer.verify(r, previewID, now)
+	}
 	if err != nil {
 		http.Error(w, "preview authentication required", http.StatusUnauthorized)
 		return
 	}
 
+	h.serveAuthenticatedPreview(w, r, previewID, claims, expectedOrigin, now)
+}
+
+func (h *Handler) serveAuthenticatedPreview(w http.ResponseWriter, r *http.Request, previewID string, claims cookieClaims, expectedOrigin string, now time.Time) {
 	grant, cg, now, err := h.lookupGrant(r.Context(), previewID, now)
 	if err != nil {
 		if errors.Is(err, errHandlerClosed) {

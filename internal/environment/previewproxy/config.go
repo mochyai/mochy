@@ -1,7 +1,8 @@
 // Package previewproxy serves user-accessible web previews on strictly
-// isolated origins (distinct eTLD+1 in hosted deployments, <id>.localhost:<port>
-// on loopback Single/Desktop), blocking Service Workers, CSWSH/CSRF, and
-// credential/cookie leakage.
+// isolated origins (distinct eTLD+1 in cloud deployments, non-overlapping
+// subdomain or dedicated port in single-server deployments, and
+// <id>.localhost:<port> on loopback Single/Desktop), blocking Service Workers,
+// CSWSH/CSRF, and credential/cookie leakage.
 package previewproxy
 
 import (
@@ -10,10 +11,13 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/mochyai/mochy/internal/environment/app"
 )
 
 const (
@@ -27,73 +31,127 @@ const (
 	AuthPath = "/_mochy_preview_auth"
 )
 
+// OriginMode selects the mutually exclusive preview origin isolation strategy.
+type OriginMode uint8
+
+const (
+	// OriginDisabled keeps previews fail-closed.
+	OriginDisabled OriginMode = iota
+	// OriginDomain serves previews on <id>.<PreviewDomain>.
+	OriginDomain
+	// OriginDedicatedPort serves previews on http://<host>:<PreviewPort>.
+	OriginDedicatedPort
+	// OriginLoopback serves previews on http://<id>.localhost:<ListenPort>.
+	OriginLoopback
+)
+
 var (
 	// ErrInvalidPreviewDomain reports a malformed preview domain configuration.
 	ErrInvalidPreviewDomain = errors.New("previewproxy: invalid preview domain")
 	// ErrSameOriginPreviewDomain reports that the configured preview domain
-	// shares a registrable domain (eTLD+1) with the main site URL.
-	ErrSameOriginPreviewDomain = errors.New("previewproxy: preview domain must use a different registrable domain (eTLD+1) than the main site")
+	// overlaps the main site or violates the required domain separation boundary.
+	ErrSameOriginPreviewDomain = errors.New("previewproxy: preview domain overlaps or shares registrable domain with main site")
 )
 
 // OriginConfig describes how preview origins are formed and matched.
 type OriginConfig struct {
-	// PreviewDomain is the dedicated registrable domain (e.g. "mochy-preview.example")
-	// used for hosted previews (<id>.<PreviewDomain>). Empty for loopback mode.
+	// Mode selects the active origin isolation mode. When zero and
+	// PreviewDomain is non-empty, OriginDomain is inferred.
+	Mode OriginMode
+	// PreviewDomain is the wildcard preview domain (e.g. "mochyai.app" or
+	// "preview.example.com") used in OriginDomain mode (<id>.<PreviewDomain>).
 	PreviewDomain string
-	// SiteURLs are the main site URLs (--site-url, --base-url) whose eTLD+1
-	// must be strictly distinct from PreviewDomain in hosted mode.
+	// AllowSameRegistrableDomain permits PreviewDomain to share the registrable
+	// domain (eTLD+1) with SiteURLs (for self-hosted single-server deployments)
+	// while still rejecting exact or overlapping host namespaces.
+	AllowSameRegistrableDomain bool
+	// SiteURLs are the main site URLs checked against PreviewDomain and used
+	// for fixed external host resolution in OriginDedicatedPort mode.
 	SiteURLs []string
-	// LoopbackOnly allows <id>.localhost:<ListenPort> when PreviewDomain is empty.
-	LoopbackOnly bool
-	// ListenPort is the HTTP port used in loopback <id>.localhost:<port> mode.
+	// PreviewPort is the TCP port used in OriginDedicatedPort mode.
+	PreviewPort uint16
+	// ListenPort is the HTTP port used in OriginLoopback (<id>.localhost:<port>) mode.
 	ListenPort uint16
-	// InsecureHosted uses http:// instead of https:// for PreviewDomain (tests only).
+	// InsecureHosted uses http:// instead of https:// for OriginDomain (tests only).
 	InsecureHosted bool
 }
 
 // OriginResolver validates and constructs isolated preview origins and parses
 // incoming Host headers.
 type OriginResolver struct {
-	previewDomain string // lowercase without leading/trailing dot; empty in loopback mode
-	loopbackOnly  bool
-	loopbackPort  atomic.Uint32
+	mode          OriginMode
+	previewDomain string // lowercase without leading/trailing dot; non-empty only in OriginDomain
+	fixedHost     string // optional non-loopback host from SiteURLs in OriginDedicatedPort
+	port          atomic.Uint32
 	https         bool
 }
 
 // NewOriginResolver validates cfg and returns an OriginResolver.
-// If PreviewDomain is set, it verifies strict eTLD+1 separation against every
-// URL in SiteURLs using golang.org/x/net/publicsuffix. If PreviewDomain is
-// empty and LoopbackOnly is true, loopback <id>.localhost:<port> mode activates
-// once a non-zero ListenPort is configured (either here or via SetListenPort).
-// Otherwise previews are disabled (fail closed).
 func NewOriginResolver(cfg OriginConfig) (*OriginResolver, error) {
 	dom := strings.ToLower(strings.TrimSpace(cfg.PreviewDomain))
-	if dom != "" {
-		if err := ValidateDomainSeparation(dom, cfg.SiteURLs...); err != nil {
+	mode := cfg.Mode
+	if mode == OriginDisabled && dom != "" {
+		mode = OriginDomain
+	}
+	switch mode {
+	case OriginDisabled:
+		return &OriginResolver{mode: OriginDisabled}, nil
+	case OriginDomain:
+		if err := validateDomainSeparation(dom, cfg.AllowSameRegistrableDomain, cfg.SiteURLs...); err != nil {
 			return nil, err
 		}
 		return &OriginResolver{
+			mode:          OriginDomain,
 			previewDomain: dom,
 			https:         !cfg.InsecureHosted,
 		}, nil
+	case OriginDedicatedPort:
+		if dom != "" {
+			return nil, fmt.Errorf("%w: preview domain and dedicated port are mutually exclusive", ErrInvalidPreviewDomain)
+		}
+		r := &OriginResolver{
+			mode:      OriginDedicatedPort,
+			fixedHost: firstNonLoopbackSiteHost(cfg.SiteURLs),
+		}
+		if cfg.PreviewPort > 0 {
+			r.port.Store(uint32(cfg.PreviewPort))
+		}
+		return r, nil
+	case OriginLoopback:
+		if dom != "" {
+			return nil, fmt.Errorf("%w: preview domain and loopback mode are mutually exclusive", ErrInvalidPreviewDomain)
+		}
+		r := &OriginResolver{mode: OriginLoopback}
+		if cfg.ListenPort > 0 {
+			r.port.Store(uint32(cfg.ListenPort))
+		}
+		return r, nil
+	default:
+		return nil, fmt.Errorf("%w: unknown preview origin mode %d", ErrInvalidPreviewDomain, mode)
 	}
-	r := &OriginResolver{
-		loopbackOnly: cfg.LoopbackOnly,
-		https:        false,
-	}
-	if cfg.LoopbackOnly && cfg.ListenPort > 0 {
-		r.loopbackPort.Store(uint32(cfg.ListenPort))
-	}
-	return r, nil
 }
 
-// SetListenPort updates the bound HTTP port used for loopback
-// <id>.localhost:<port> origins (for listeners bound with port :0).
+// SetListenPort updates the bound HTTP port used for OriginLoopback
+// (<id>.localhost:<port>) origins when bound with port :0.
 func (r *OriginResolver) SetListenPort(port uint16) {
-	if r == nil || !r.loopbackOnly || r.previewDomain != "" || port == 0 {
+	if r == nil || r.mode != OriginLoopback || port == 0 {
 		return
 	}
-	r.loopbackPort.Store(uint32(port))
+	r.port.Store(uint32(port))
+}
+
+// SetPreviewPort updates the bound HTTP port used for OriginDedicatedPort
+// origins when bound with port :0.
+func (r *OriginResolver) SetPreviewPort(port uint16) {
+	if r == nil || r.mode != OriginDedicatedPort || port == 0 {
+		return
+	}
+	r.port.Store(uint32(port))
+}
+
+// IsDedicatedPort reports whether previews are served on a dedicated listener port.
+func (r *OriginResolver) IsDedicatedPort() bool {
+	return r != nil && r.mode == OriginDedicatedPort
 }
 
 // Mode returns ModeIsolatedProxy or ModeDisabled.
@@ -109,38 +167,74 @@ func (r *OriginResolver) Enabled() bool {
 	if r == nil {
 		return false
 	}
-	if r.previewDomain != "" {
-		return true
+	switch r.mode {
+	case OriginDomain:
+		return r.previewDomain != ""
+	case OriginDedicatedPort, OriginLoopback:
+		return r.port.Load() > 0
+	default:
+		return false
 	}
-	return r.loopbackOnly && r.loopbackPort.Load() > 0
 }
 
 // SecureCookie reports whether preview cookies must use __Host- + Secure.
 func (r *OriginResolver) SecureCookie() bool { return r.https }
 
-// OriginFor returns the full preview origin URL (e.g. "https://<id>.<domain>"
-// or "http://<id>.localhost:<port>") for previewID.
-func (r *OriginResolver) OriginFor(previewID string) (string, error) {
+// OriginForRequest resolves the preview origin URL for previewID, using
+// requestHost in OriginDedicatedPort mode when no non-loopback SiteURL is set.
+func (r *OriginResolver) OriginForRequest(previewID, requestHost string) (string, error) {
 	if !r.Enabled() {
-		return "", ErrInvalidPreviewDomain
+		return "", app.ErrPreviewsDisabled
 	}
 	if !validLabel(previewID) {
 		return "", fmt.Errorf("%w: invalid preview id %q", ErrInvalidPreviewDomain, previewID)
 	}
-	if r.previewDomain != "" {
+	switch r.mode {
+	case OriginDomain:
 		scheme := "https"
 		if !r.https {
 			scheme = "http"
 		}
 		return fmt.Sprintf("%s://%s.%s", scheme, previewID, r.previewDomain), nil
+	case OriginDedicatedPort:
+		port := strconv.FormatUint(uint64(r.port.Load()), 10)
+		host := r.fixedHost
+		if host == "" {
+			host = normalizeRequestHost(requestHost)
+			if host == "" {
+				host = "localhost"
+			}
+		}
+		return "http://" + net.JoinHostPort(host, port), nil
+	case OriginLoopback:
+		return fmt.Sprintf("http://%s.localhost:%d", previewID, r.port.Load()), nil
+	default:
+		return "", app.ErrPreviewsDisabled
 	}
-	return fmt.Sprintf("http://%s.localhost:%d", previewID, r.loopbackPort.Load()), nil
 }
 
-// ParseHost classifies an incoming HTTP Host header:
+// AuthURL validates availability and constructs the preview auth exchange URL
+// for previewID and ticket. When ticket is empty, it validates availability and
+// returns the preview origin URL.
+func (r *OriginResolver) AuthURL(previewID, ticket, requestHost string) (string, error) {
+	origin, err := r.OriginForRequest(previewID, requestHost)
+	if err != nil {
+		return "", err
+	}
+	if ticket == "" {
+		return origin, nil
+	}
+	if r.mode == OriginDedicatedPort {
+		return origin + AuthPath + "?preview=" + previewID + "&ticket=" + ticket, nil
+	}
+	return origin + AuthPath + "?ticket=" + ticket, nil
+}
+
+// ParseHost classifies an incoming HTTP Host header on the main listener:
 //   - isPreviewHost: true whenever the host belongs to the preview namespace
 //     (so unknown subdomains return 404 on previewproxy and NEVER fall back to
-//     the main app).
+//     the main app). In OriginDedicatedPort mode ParseHost always returns false
+//     so the main listener never serves previews.
 //   - previewID: the single DNS label before the preview suffix when valid,
 //     else "".
 func (r *OriginResolver) ParseHost(hostHeader string) (previewID string, isPreviewHost bool) {
@@ -151,7 +245,8 @@ func (r *OriginResolver) ParseHost(hostHeader string) (previewID string, isPrevi
 	if host == "" {
 		return "", false
 	}
-	if r.previewDomain != "" {
+	switch r.mode {
+	case OriginDomain:
 		if host == r.previewDomain {
 			return "", true
 		}
@@ -164,21 +259,24 @@ func (r *OriginResolver) ParseHost(hostHeader string) (previewID string, isPrevi
 			return sub, true
 		}
 		return "", true
-	}
-	// Loopback mode: <preview_id>.localhost (never bare "localhost" which is the main app).
-	const localSuffix = ".localhost"
-	if !strings.HasSuffix(host, localSuffix) {
+	case OriginLoopback:
+		// Loopback mode: <preview_id>.localhost (never bare "localhost" which is the main app).
+		const localSuffix = ".localhost"
+		if !strings.HasSuffix(host, localSuffix) {
+			return "", false
+		}
+		sub := strings.TrimSuffix(host, localSuffix)
+		if validLabel(sub) {
+			return sub, true
+		}
+		return "", true
+	default:
 		return "", false
 	}
-	sub := strings.TrimSuffix(host, localSuffix)
-	if validLabel(sub) {
-		return sub, true
-	}
-	return "", true
 }
 
 // ExpectedOrigin returns the canonical Origin header value expected for
-// requests targeting hostHeader.
+// requests targeting hostHeader in domain or loopback mode.
 func (r *OriginResolver) ExpectedOrigin(hostHeader string) string {
 	scheme := "http"
 	if r.https {
@@ -187,10 +285,32 @@ func (r *OriginResolver) ExpectedOrigin(hostHeader string) string {
 	return scheme + "://" + strings.ToLower(strings.TrimSpace(hostHeader))
 }
 
-// ValidateDomainSeparation verifies that previewDomain is a valid non-IP DNS
-// domain and has a strictly different registrable domain (eTLD+1) from every
-// non-empty siteURL.
-func ValidateDomainSeparation(previewDomain string, siteURLs ...string) error {
+// ExpectedDedicatedOrigin validates hostHeader on the dedicated plain-HTTP
+// preview listener and returns its canonical Origin. Requests whose Host port
+// does not match the active dedicated preview port are rejected.
+func (r *OriginResolver) ExpectedDedicatedOrigin(hostHeader string) (string, bool) {
+	if !r.Enabled() || r.mode != OriginDedicatedPort {
+		return "", false
+	}
+	raw := strings.ToLower(strings.TrimSpace(hostHeader))
+	host, portStr, err := net.SplitHostPort(raw)
+	if err != nil || host == "" || normalizeRequestHost(host) == "" {
+		return "", false
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || uint32(port) != r.port.Load() {
+		return "", false
+	}
+	return "http://" + net.JoinHostPort(host, portStr), true
+}
+
+// validateDomainSeparation verifies previewDomain against siteURLs.
+// When allowSameRegistrable is false (cloud), previewDomain must have a
+// strictly different eTLD+1 from every siteURL. When allowSameRegistrable is
+// true (self-hosted single), same-eTLD+1 non-overlapping subdomains are
+// permitted while exact matches and wildcard namespaces covering siteHost are
+// still rejected.
+func validateDomainSeparation(previewDomain string, allowSameRegistrable bool, siteURLs ...string) error {
 	dom := strings.ToLower(strings.TrimSpace(previewDomain))
 	if dom == "" || strings.Contains(dom, "://") || strings.ContainsAny(dom, "/:\\ \t\r\n") ||
 		strings.HasPrefix(dom, ".") || strings.HasSuffix(dom, ".") {
@@ -219,7 +339,13 @@ func ValidateDomainSeparation(previewDomain string, siteURLs ...string) error {
 		if _, err := netip.ParseAddr(siteHost); err == nil {
 			continue
 		}
-		if siteHost == dom || strings.HasSuffix(siteHost, "."+dom) || strings.HasSuffix(dom, "."+siteHost) {
+		if siteHost == dom || strings.HasSuffix(siteHost, "."+dom) {
+			return fmt.Errorf("%w: preview domain %q must not match or cover main site %q", ErrSameOriginPreviewDomain, dom, siteHost)
+		}
+		if allowSameRegistrable {
+			continue
+		}
+		if strings.HasSuffix(dom, "."+siteHost) {
 			return fmt.Errorf("%w: preview %q overlaps site %q", ErrSameOriginPreviewDomain, dom, siteHost)
 		}
 		siteETLD, err := publicsuffix.EffectiveTLDPlusOne(siteHost)
@@ -231,6 +357,49 @@ func ValidateDomainSeparation(previewDomain string, siteURLs ...string) error {
 		}
 	}
 	return nil
+}
+
+func firstNonLoopbackSiteHost(siteURLs []string) string {
+	for _, raw := range siteURLs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		h := extractHost(raw)
+		if h == "" || isLoopbackHost(h) {
+			continue
+		}
+		return h
+	}
+	return ""
+}
+
+func normalizeRequestHost(raw string) string {
+	h := strings.ToLower(strings.TrimSpace(stripPort(raw)))
+	if h == "" || strings.ContainsAny(h, "/\\@ \t\r\n") {
+		return ""
+	}
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return ip.Unmap().String()
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || strings.HasPrefix(h, ".") || strings.Contains(h, "..") {
+		return ""
+	}
+	for _, label := range strings.Split(h, ".") {
+		if !validLabel(label) {
+			return ""
+		}
+	}
+	return h
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 func extractHost(rawURL string) string {

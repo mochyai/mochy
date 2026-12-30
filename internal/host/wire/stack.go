@@ -376,24 +376,50 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, op
 	})
 
 	listenPort := parseListenPort(plan.Cfg.Listen)
+	previewPort := parseListenPort(plan.SandboxPolicy.PreviewListen)
+	siteURLs := []string{plan.Cfg.SiteURL, plan.Cfg.BaseURL}
+	if siteURLs[0] == "" {
+		siteURLs[0] = opt.SiteURL
+	}
+	if siteURLs[1] == "" {
+		siteURLs[1] = opt.BaseURL
+	}
+	var originMode previewproxy.OriginMode
+	switch plan.SandboxPolicy.PreviewOrigin {
+	case hostdomain.PreviewOriginDomain:
+		originMode = previewproxy.OriginDomain
+	case hostdomain.PreviewOriginDedicatedPort:
+		originMode = previewproxy.OriginDedicatedPort
+	case hostdomain.PreviewOriginLoopback:
+		originMode = previewproxy.OriginLoopback
+	default:
+		originMode = previewproxy.OriginDisabled
+	}
 	originRes, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
-		PreviewDomain: plan.SandboxPolicy.PreviewDomain,
-		SiteURLs:      []string{opt.SiteURL, opt.BaseURL},
-		LoopbackOnly:  plan.Listen == hostdomain.ListenLoopback,
-		ListenPort:    listenPort,
+		Mode:                       originMode,
+		PreviewDomain:              plan.SandboxPolicy.PreviewDomain,
+		AllowSameRegistrableDomain: plan.Form == hostdomain.FormSingle,
+		SiteURLs:                   siteURLs,
+		PreviewPort:                previewPort,
+		ListenPort:                 listenPort,
 	})
 	if err != nil {
 		return err
 	}
 	s.PreviewOrigin = originRes
+	var authURL func(previewID, ticket, requestHost string) (string, error)
+	if originMode != previewproxy.OriginDisabled {
+		authURL = originRes.AuthURL
+	}
 	s.Previews = envapp.NewPreviews(envapp.PreviewsConfig{
-		DB:             db,
-		Store:          previewsRepo,
-		Lifecycle:      s.Lifecycle,
-		Machines:       s.Machine.Service,
-		SelfListenPort: listenPort,
-		OriginFor:      originRes.OriginFor,
-		Clock:          s.Clock,
+		DB:              db,
+		Store:           previewsRepo,
+		Lifecycle:       s.Lifecycle,
+		Machines:        s.Machine.Service,
+		SelfListenPort:  listenPort,
+		SelfPreviewPort: previewPort,
+		AuthURL:         authURL,
+		Clock:           s.Clock,
 	})
 	return nil
 }

@@ -191,6 +191,7 @@ var settings = []setting{
 	{"model-catalog-url", []string{"MOCHY_MODEL_CATALOG_URL"}, func(f *deployFile) string { return f.Eino.ModelCatalogURL }, false},
 	{flag: "title-summary", env: []string{"MOCHY_TITLE_SUMMARY"}},
 	{"preview-domain", []string{"MOCHY_PREVIEW_DOMAIN"}, func(f *deployFile) string { return f.Server.PreviewDomain }, false},
+	{"preview-listen", []string{"MOCHY_PREVIEW_LISTEN"}, func(f *deployFile) string { return f.Server.PreviewListen }, false},
 	{"sandbox-idle-sleep", []string{"MOCHY_SANDBOX_IDLE_SLEEP"}, func(f *deployFile) string { return f.Runner.IdleSleepAfter }, false},
 	{"sandbox-isolated-sleep", []string{"MOCHY_SANDBOX_ISOLATED_SLEEP"}, func(f *deployFile) string { return f.Runner.IsolatedIdleSleepAfter }, false},
 	{"sandbox-reclaim-after", []string{"MOCHY_SANDBOX_RECLAIM_AFTER"}, func(f *deployFile) string { return f.Runner.IsolatedReclaimAfter }, false},
@@ -287,6 +288,7 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		edgeKeyID               string
 		edgeTimeBucket          time.Duration
 		previewDomain           string
+		previewListen           string
 		sandboxIdleSleep        time.Duration
 		sandboxIsolatedSleep    time.Duration
 		sandboxReclaimAfter     time.Duration
@@ -321,7 +323,8 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 	set.StringVar(&c.BaseURL, "base-url", DefaultBaseURL, "the backend's public address (the old server.base_url); the terminal accepts its origin")
 	set.StringVar(&c.ModelCatalogURL, "model-catalog-url", "", "remote models.json URL for live preset updates; empty uses the default URL, 'off' disables remote sync")
 	set.StringVar(&titleSummary, "title-summary", "", "background session title summarization: empty or 'on' enables, 'off' disables")
-	set.StringVar(&previewDomain, "preview-domain", "", "distinct registrable domain (eTLD+1) serving hosted sandbox previews")
+	set.StringVar(&previewDomain, "preview-domain", "", "wildcard domain serving isolated web previews (distinct eTLD+1 in cloud; non-overlapping subdomain allowed in single)")
+	set.StringVar(&previewListen, "preview-listen", "", "dedicated host:port HTTP listener serving isolated web previews in single form without a domain")
 	set.DurationVar(&sandboxIdleSleep, "sandbox-idle-sleep", 0, "idle duration before sleeping primary/personal sandboxes; 0 is 30m")
 	set.DurationVar(&sandboxIsolatedSleep, "sandbox-isolated-sleep", 0, "idle duration before sleeping isolated sandboxes; 0 is 15m")
 	set.DurationVar(&sandboxReclaimAfter, "sandbox-reclaim-after", 0, "stopped duration before auto-reclaiming isolated sandboxes; 0 is 168h (7d)")
@@ -510,7 +513,10 @@ func parseConfigWith(args []string, getenv func(string) string, stderr io.Writer
 		SandboxIdleSleep:       sandboxIdleSleep,
 		SandboxIsolatedSleep:   sandboxIsolatedSleep,
 		SandboxReclaimAfter:    sandboxReclaimAfter,
+		SiteURL:                c.SiteURL,
+		BaseURL:                c.BaseURL,
 		PreviewDomain:          previewDomain,
+		PreviewListen:          previewListen,
 		DSN:                    dsn,
 		BlobDir:                blobDir,
 		BlobURL:                blobURL,

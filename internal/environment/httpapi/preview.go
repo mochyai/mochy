@@ -162,7 +162,7 @@ func (h handler) mintPreviewOpenTicket(w http.ResponseWriter, r *http.Request) {
 		sessionID = ext.SessionID
 		sessionEx = ext.Expires
 	}
-	res, err := h.u.Previews.MintOpenTicket(r.Context(), p, r.PathValue("id"), sessionID, sessionEx)
+	res, err := h.u.Previews.MintOpenTicket(r.Context(), p, r.PathValue("id"), sessionID, sessionEx, r.Host)
 	if err != nil {
 		h.previewError(w, r, err)
 		return

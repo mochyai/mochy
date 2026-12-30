@@ -28,6 +28,8 @@ type Runtime struct {
 	handler        http.Handler
 	metricsListen  string
 	metricsHandler http.Handler
+	previewListen  string
+	previewHandler http.Handler
 	work           Worker
 	steps          []func(ctx context.Context) error
 	release        []io.Closer
@@ -41,10 +43,15 @@ type Runtime struct {
 	metricsSrv    *http.Server
 	metricsAddr   string
 	metricsServed chan error
+	previewSrv    *http.Server
+	previewAddr   string
+	previewServed chan error
 
 	// activeRuns counts the desktop owner's runs that have not ended; nil
 	// on a form without a single local owner.
 	activeRuns func(context.Context) (int, error)
+	// onPreviewListen runs once net.Listen binds the dedicated preview port.
+	onPreviewListen func(port uint16)
 	// onListen runs once net.Listen binds a port, before serving HTTP or
 	// starting workers (updates dynamic :0 loopback preview ports).
 	onListen func(port uint16)
@@ -91,6 +98,21 @@ func (r *Runtime) Start(ctx context.Context) error {
 			return errors.Join(err, ln.Close())
 		}
 	}
+	var pln net.Listener
+	if r.previewListen != "" && r.previewHandler != nil {
+		pln, err = net.Listen("tcp", r.previewListen)
+		if err != nil {
+			if mln != nil {
+				return errors.Join(err, mln.Close(), ln.Close())
+			}
+			return errors.Join(err, ln.Close())
+		}
+	}
+	if pln != nil && r.onPreviewListen != nil {
+		if tcpAddr, ok := pln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+			r.onPreviewListen(uint16(tcpAddr.Port))
+		}
+	}
 	if r.onListen != nil {
 		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
 			r.onListen(uint16(tcpAddr.Port))
@@ -114,9 +136,22 @@ func (r *Runtime) Start(ctx context.Context) error {
 		go func() { mserved <- msrv.Serve(mln) }()
 	}
 
+	var (
+		psrv    *http.Server
+		paddr   string
+		pserved chan error
+	)
+	if pln != nil {
+		psrv = &http.Server{Handler: r.previewHandler, ReadHeaderTimeout: 10 * time.Second}
+		paddr = pln.Addr().String()
+		pserved = make(chan error, 1)
+		go func() { pserved <- psrv.Serve(pln) }()
+	}
+
 	r.mu.Lock()
 	r.srv, r.addr, r.served = srv, ln.Addr().String(), served
 	r.metricsSrv, r.metricsAddr, r.metricsServed = msrv, maddr, mserved
+	r.previewSrv, r.previewAddr, r.previewServed = psrv, paddr, pserved
 	r.mu.Unlock()
 	// The loops outlive Start's ctx: Drain stops them.
 	r.work.Start(context.WithoutCancel(ctx))
@@ -150,7 +185,7 @@ func (r *Runtime) Drain(ctx context.Context) error {
 	}
 	forced := r.work.Drain(workCtx, grace)
 	r.mu.Lock()
-	srv, msrv := r.srv, r.metricsSrv
+	srv, msrv, psrv := r.srv, r.metricsSrv, r.previewSrv
 	r.mu.Unlock()
 	var err error
 	if forced > 0 {
@@ -159,6 +194,11 @@ func (r *Runtime) Drain(ctx context.Context) error {
 	if srv != nil {
 		if serr := srv.Shutdown(ctx); serr != nil {
 			err = errors.Join(err, serr, srv.Close())
+		}
+	}
+	if psrv != nil {
+		if perr := psrv.Shutdown(ctx); perr != nil {
+			err = errors.Join(err, perr, psrv.Close())
 		}
 	}
 	if msrv != nil {
@@ -175,13 +215,20 @@ func (r *Runtime) Close() error {
 	r.mu.Lock()
 	srv, served := r.srv, r.served
 	msrv, mserved := r.metricsSrv, r.metricsServed
+	psrv, pserved := r.previewSrv, r.previewServed
 	release := r.release
-	r.srv, r.metricsSrv, r.release = nil, nil, nil
+	r.srv, r.metricsSrv, r.previewSrv, r.release = nil, nil, nil, nil
 	r.mu.Unlock()
 	var err error
 	if srv != nil {
 		err = srv.Close()
 		if s := <-served; !errors.Is(s, http.ErrServerClosed) {
+			err = errors.Join(err, s)
+		}
+	}
+	if psrv != nil {
+		err = errors.Join(err, psrv.Close())
+		if s := <-pserved; !errors.Is(s, http.ErrServerClosed) {
 			err = errors.Join(err, s)
 		}
 	}
@@ -219,4 +266,12 @@ func (r *Runtime) MetricsAddr() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.metricsAddr
+}
+
+// PreviewAddr is the bound address of the dedicated preview listener, valid
+// after Start when PreviewListen was configured, or "" otherwise.
+func (r *Runtime) PreviewAddr() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.previewAddr
 }

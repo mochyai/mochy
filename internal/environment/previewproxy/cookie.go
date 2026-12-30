@@ -90,6 +90,17 @@ func (s cookieSigner) issue(previewID string, owner kernel.OwnerID, sessionID st
 }
 
 func (s cookieSigner) verify(r *http.Request, hostPreviewID string, now time.Time) (cookieClaims, error) {
+	claims, err := s.verifyAny(r, now)
+	if err != nil {
+		return cookieClaims{}, err
+	}
+	if claims.PreviewID != hostPreviewID {
+		return cookieClaims{}, errInvalidCookie
+	}
+	return claims, nil
+}
+
+func (s cookieSigner) verifyAny(r *http.Request, now time.Time) (cookieClaims, error) {
 	if len(s.key) == 0 {
 		return cookieClaims{}, errInvalidCookie
 	}
@@ -113,7 +124,7 @@ func (s cookieSigner) verify(r *http.Request, hostPreviewID string, now time.Tim
 	if err := json.Unmarshal(raw, &claims); err != nil {
 		return cookieClaims{}, errInvalidCookie
 	}
-	if claims.PreviewID != hostPreviewID || claims.Owner == "" {
+	if !validLabel(claims.PreviewID) || claims.Owner == "" {
 		return cookieClaims{}, errInvalidCookie
 	}
 	// On local identity, bind cookie strictly to this process's random BootID so

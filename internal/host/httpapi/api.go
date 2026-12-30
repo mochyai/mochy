@@ -218,6 +218,12 @@ func drained(drain <-chan struct{}, next http.Handler) http.Handler {
 	})
 }
 
+// DrainedStream wraps next so long-lived requests cancel with
+// http.ErrServerClosed when drain closes.
+func DrainedStream(drain <-chan struct{}, next http.Handler) http.Handler {
+	return drainedAt(drain, next)
+}
+
 // drainedAt releases a long-lived stream request when drain closes: its ctx is
 // cancelled with cause http.ErrServerClosed so its reader ends instead of
 // holding shutdown. Late arrivals after drain closes are dropped earlier by

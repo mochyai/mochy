@@ -201,6 +201,14 @@ func (a *Assembler) Assemble(ctx context.Context, plan hostdomain.DeploymentPlan
 	rt := NewRuntime(plan.Cfg.Listen, nil, l, steps...)
 	rt.metricsListen = plan.Cfg.MetricsAddr
 	rt.metricsHandler = metricsHandler
+	if plan.SandboxPolicy.PreviewOrigin == hostdomain.PreviewOriginDedicatedPort && s.PreviewHandler != nil {
+		rt.previewListen = plan.SandboxPolicy.PreviewListen
+		rt.previewHandler = httpapi.DrainedStream(rt.DrainSignal(), s.PreviewHandler.DedicatedHandler())
+		rt.onPreviewListen = func(port uint16) {
+			s.PreviewOrigin.SetPreviewPort(port)
+			s.Previews.SetSelfPreviewPort(port)
+		}
+	}
 	rt.capsFn = caps.Load
 	rt.onListen = func(port uint16) {
 		s.PreviewOrigin.SetListenPort(port)

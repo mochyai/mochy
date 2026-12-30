@@ -74,6 +74,11 @@ docker compose -f compose.single.yaml up -d
 - **单目录持久化**：SQLite 数据库、自动生成的根密钥和上传附件全部保存在当前目录的 `./data` 下。执行 `docker compose -f compose.single.yaml down` 停机后，备份整个 `./data` 目录与 `.env` 即完成完整备份。
 - **升级镜像**：在同一目录下执行 `docker compose -f compose.single.yaml pull && docker compose -f compose.single.yaml up -d`。
 - **公网与远程访问安全**：若通过公网远程访问（例如手机在外面连接云服务器），请在 `.env` 中加入 `MOCHY_BIND=127.0.0.1` 关闭公网明文直连端口，再通过同机 Caddy、Nginx 或 Cloudflare Tunnel 等 HTTPS 反向代理将域名转发到 `127.0.0.1:52538`（同源 HTTPS 反代开箱即用，无需额外配置域名变量）；若使用 Tailscale 等私网组网访问，可将 `MOCHY_BIND` 设为私网网卡地址，避免在公网上用明文 HTTP 传输密码与会话。
+- **独立源 Web 预览（分级支持）**：
+  - 本机回环启动（桌面版或监听 `127.0.0.1` 且未配公网 `MOCHY_SITE_URL` 的单机版）：零配置自动使用 `http://<id>.localhost:<端口>`。
+  - 单机自建有 1 个域名（如 `mochy.example.com`）：无需另买第二主域，在 `.env` 配置同主域非重叠泛解析子域 `MOCHY_PREVIEW_DOMAIN=preview.example.com`，并在外层 HTTPS 反向代理中将 `*.preview.example.com` 与主站同样转发到 `127.0.0.1:52538` 即可（`web` 容器会自动按 `MOCHY_PREVIEW_DOMAIN` 将预览子域透传给后端），预览运行在 `https://<id>.preview.example.com`。
+  - 单机自建无域名（局域网/裸 IP）：在 `.env` 配置独立预览端口 `MOCHY_PREVIEW_LISTEN=:52539` 并映射对应端口，预览运行在独立端口源 `http://<访问主机>:52539`（与主站分端口隔离并自动剥离主站会话 Cookie）。
+  - 远端单机未配置上述任一项时，预览保持默认关闭（`preview_mode: disabled`）；多实例云端（`--form=cloud`）强制要求不同根域（`eTLD+1`）的 `MOCHY_PREVIEW_DOMAIN`。
 
 ## 接入 OIDC
 

@@ -255,3 +255,65 @@ func TestCapsCacheServesLockFreeAndRefreshesInBackground(t *testing.T) {
 		t.Fatal("capsCache.Run did not stop on context cancel")
 	}
 }
+
+func TestRuntimeDedicatedPreviewListener(t *testing.T) {
+	t.Parallel()
+	var log []string
+	w := &workerFake{log: &log}
+	mainH := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusOK) })
+	previewH := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(http.StatusAccepted) })
+
+	rt := NewRuntime("127.0.0.1:0", mainH, w)
+	rt.previewListen = "127.0.0.1:0"
+	rt.previewHandler = previewH
+	var callbackOrder []string
+	var boundPreviewPort uint16
+	rt.onPreviewListen = func(port uint16) {
+		boundPreviewPort = port
+		callbackOrder = append(callbackOrder, "preview")
+	}
+	rt.onListen = func(uint16) {
+		callbackOrder = append(callbackOrder, "main")
+	}
+
+	if err := rt.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if rt.PreviewAddr() == "" || boundPreviewPort == 0 {
+		t.Fatalf("PreviewAddr=%q boundPreviewPort=%d", rt.PreviewAddr(), boundPreviewPort)
+	}
+	if !slices.Equal(callbackOrder, []string{"preview", "main"}) {
+		t.Fatalf("callbackOrder = %v, want [preview main]", callbackOrder)
+	}
+
+	respMain, err := testClient.Get("http://" + rt.Addr() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respMain.Body.Close()
+	if respMain.StatusCode != http.StatusOK {
+		t.Fatalf("main status = %d, want 200", respMain.StatusCode)
+	}
+
+	respPreview, err := testClient.Get("http://" + rt.PreviewAddr() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	respPreview.Body.Close()
+	if respPreview.StatusCode != http.StatusAccepted {
+		t.Fatalf("preview status = %d, want 202", respPreview.StatusCode)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := rt.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := net.DialTimeout("tcp", rt.PreviewAddr(), time.Second); err == nil {
+		c.Close()
+		t.Fatal("preview listener still accepts after Close")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -88,6 +89,17 @@ const (
 	PreviewModeDisabled      = "disabled"
 )
 
+// PreviewOriginKind is the mutually exclusive preview origin strategy chosen
+// once by Plan from form, listen address, site URLs, and preview config.
+type PreviewOriginKind string
+
+const (
+	PreviewOriginDisabled      PreviewOriginKind = "disabled"
+	PreviewOriginDomain        PreviewOriginKind = "domain"
+	PreviewOriginDedicatedPort PreviewOriginKind = "dedicated_port"
+	PreviewOriginLoopback      PreviewOriginKind = "loopback"
+)
+
 // Default sandbox lifecycle intervals.
 const (
 	DefaultPrimaryIdleSleep    = 30 * time.Minute
@@ -104,7 +116,9 @@ type SandboxPolicy struct {
 	IdleSleepAfter         time.Duration
 	IsolatedIdleSleepAfter time.Duration
 	IsolatedReclaimAfter   time.Duration
+	PreviewOrigin          PreviewOriginKind
 	PreviewDomain          string
+	PreviewListen          string
 	PreviewMode            string
 }
 
@@ -208,7 +222,10 @@ type RawConfig struct {
 	SandboxIdleSleep       time.Duration
 	SandboxIsolatedSleep   time.Duration
 	SandboxReclaimAfter    time.Duration
+	SiteURL                string
+	BaseURL                string
 	PreviewDomain          string
+	PreviewListen          string
 }
 
 // DeploymentPlan is the form plus the provider chosen on every axis. Only
@@ -386,6 +403,9 @@ func Plan(bin Binary, cfg RawConfig) (DeploymentPlan, error) {
 	if err := checkMetricsAddr(cfg.MetricsAddr, cfg.Listen, rule.listen); err != nil {
 		return DeploymentPlan{}, err
 	}
+	if err := checkPreviewConfig(cfg, listen); err != nil {
+		return DeploymentPlan{}, err
+	}
 	if err := cfg.Timings.Validate(); err != nil {
 		return DeploymentPlan{}, err
 	}
@@ -452,14 +472,22 @@ func planSandboxPolicy(cfg RawConfig, rule formRule) (SandboxPolicy, error) {
 	}
 
 	previewDomain := strings.TrimSpace(cfg.PreviewDomain)
+	previewListen := strings.TrimSpace(cfg.PreviewListen)
+	previewOrigin := PreviewOriginDisabled
+	switch {
+	case previewDomain != "":
+		previewOrigin = PreviewOriginDomain
+	case previewListen != "":
+		previewOrigin = PreviewOriginDedicatedPort
+	case cfg.Form == FormDesktop:
+		previewOrigin = PreviewOriginLoopback
+	case cfg.Form == FormSingle && isLoopbackListen(cfg.Listen) &&
+		isEmptyOrLoopbackURL(cfg.SiteURL) && isEmptyOrLoopbackURL(cfg.BaseURL):
+		previewOrigin = PreviewOriginLoopback
+	}
 	previewMode := PreviewModeDisabled
-	switch cfg.Form {
-	case FormDesktop, FormSingle:
+	if previewOrigin != PreviewOriginDisabled {
 		previewMode = PreviewModeIsolatedProxy
-	case FormCloud:
-		if previewDomain != "" {
-			previewMode = PreviewModeIsolatedProxy
-		}
 	}
 
 	return SandboxPolicy{
@@ -469,7 +497,9 @@ func planSandboxPolicy(cfg RawConfig, rule formRule) (SandboxPolicy, error) {
 		IdleSleepAfter:         idleSleep,
 		IsolatedIdleSleepAfter: isolatedSleep,
 		IsolatedReclaimAfter:   reclaimAfter,
+		PreviewOrigin:          previewOrigin,
 		PreviewDomain:          previewDomain,
+		PreviewListen:          previewListen,
 		PreviewMode:            previewMode,
 	}, nil
 }
@@ -562,4 +592,57 @@ func isLoopbackHost(host string) bool {
 	}
 	ip, err := netip.ParseAddr(host)
 	return err == nil && ip.Unmap().IsLoopback()
+}
+
+func isLoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	return err == nil && isLoopbackHost(host)
+}
+
+func isEmptyOrLoopbackURL(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return true
+	}
+	s := raw
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return host != "" && isLoopbackHost(host)
+}
+
+func checkPreviewConfig(cfg RawConfig, scope ListenScope) error {
+	dom := strings.TrimSpace(cfg.PreviewDomain)
+	addr := strings.TrimSpace(cfg.PreviewListen)
+	if cfg.Form == FormDesktop && (dom != "" || addr != "") {
+		return fmt.Errorf("%w: desktop form uses loopback previews only", ErrAxisProviderNotAllowed)
+	}
+	if addr != "" && cfg.Form != FormSingle {
+		return fmt.Errorf("%w: %s does not allow dedicated preview listener %q", ErrAxisProviderNotAllowed, cfg.Form, addr)
+	}
+	if dom != "" && addr != "" {
+		return fmt.Errorf("%w: preview domain and preview listen are mutually exclusive", ErrInvalidConfig)
+	}
+	if addr == "" {
+		return nil
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("%w: preview listen %q: %v", ErrInvalidConfig, addr, err)
+	}
+	if port == "" {
+		return fmt.Errorf("%w: preview listen %q: missing port", ErrInvalidConfig, addr)
+	}
+	if scope != ListenAny && !isLoopbackHost(host) {
+		return fmt.Errorf("%w: preview listen %q is not loopback", ErrAxisProviderNotAllowed, addr)
+	}
+	if port != "0" && (addr == cfg.Listen || (cfg.MetricsAddr != "" && addr == cfg.MetricsAddr)) {
+		return fmt.Errorf("%w: preview listen %q must differ from listen and metrics addresses", ErrInvalidConfig, addr)
+	}
+	return nil
 }

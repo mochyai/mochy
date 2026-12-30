@@ -14,6 +14,23 @@
 		output stdout
 	}
 
+	# Isolated web preview origins when MOCHY_PREVIEW_DOMAIN is configured
+	# (e.g. single-server wildcard subdomain preview.example.com sharing the
+	# web entry port): forward whole preview hosts directly to the backend.
+	@preview {
+		not vars "{$MOCHY_PREVIEW_DOMAIN}" ""
+		header_regexp Host (?i)^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)?\Q{$MOCHY_PREVIEW_DOMAIN}\E(?::\d+)?$
+	}
+	handle @preview {
+		request_body {
+			max_size 128MiB
+		}
+		reverse_proxy {$MOCHY_BACKEND_UPSTREAM:mochy:52538} {
+			header_up X-Real-IP {client_ip}
+			flush_interval -1
+		}
+	}
+
 	# API and health probes reverse proxy: single source of truth for the backend
 	# path boundary. Handled ahead of static/SPA routes so API paths ending in
 	# .html reach the backend untouched, with unbuffered streaming for SSE and

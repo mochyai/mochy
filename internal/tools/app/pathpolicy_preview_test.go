@@ -235,7 +235,13 @@ func TestPreviewEnvironmentActionsAndBoundaryAuthz(t *testing.T) {
 	listM := envapp.NewListMachines(staticMachines{}, repos, staticMachines{}, plan)
 	previews := envapp.NewPreviews(envapp.PreviewsConfig{
 		DB: db, Store: prevRepo, Lifecycle: lc, Clock: clk,
-		OriginFor: func(id string) (string, error) { return "http://" + id + ".localhost:8080", nil },
+		AuthURL: func(id, ticket, _ string) (string, error) {
+			origin := "http://" + id + ".localhost:8080"
+			if ticket == "" {
+				return origin, nil
+			}
+			return origin + "/_mochy_preview_auth?ticket=" + ticket, nil
+		},
 	})
 
 	// Seed personal branch and isolated B1 branch.
