@@ -20,6 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
@@ -31,10 +32,14 @@ import (
 	"github.com/mochyai/mochy/internal/store/sqlite"
 )
 
-type plainSealer struct{}
-
-func (plainSealer) Seal(domain.CallID, http.Header) (domain.SealedHeaders, error) { return nil, nil }
-func (plainSealer) Open(domain.CallID, domain.SealedHeaders) (http.Header, error) { return nil, nil }
+func testSealbox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	box, err := sealbox.New(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
 
 // realServer is the daemon WebSocket over a SQLite machine store.
 type realServer struct {
@@ -51,7 +56,7 @@ func newRealServer(t *testing.T) *realServer {
 	t.Cleanup(func() { _ = db.Close() })
 	st := machinesql.New(db)
 	v := domain.ProtocolVersion(proto.Current)
-	svc, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{}, Holds: db.Process(),
+	svc, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealbox(t), Holds: db.Process(),
 		Clock: wallclock.Clock{}, Supported: domain.Supported{Min: v, Max: v}})
 	if err != nil {
 		t.Fatal(err)

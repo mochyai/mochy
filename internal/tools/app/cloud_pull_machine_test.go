@@ -5,11 +5,9 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -19,6 +17,7 @@ import (
 	"github.com/mochyai/mochy/internal/execenv"
 	filesdomain "github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
@@ -33,15 +32,13 @@ import (
 	"github.com/mochyai/mochy/internal/tools/domain"
 )
 
-type machinePlainSealer struct{}
-
-func (machinePlainSealer) Seal(_ machinedomain.CallID, h http.Header) (machinedomain.SealedHeaders, error) {
-	return json.Marshal(h)
-}
-
-func (machinePlainSealer) Open(_ machinedomain.CallID, s machinedomain.SealedHeaders) (http.Header, error) {
-	var h http.Header
-	return h, json.Unmarshal(s, &h)
+func testMachineSealbox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	box, err := sealbox.New(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
 }
 
 func openMachineWorldForTools(t *testing.T, maxMsg int64) (execenv.World, string) {
@@ -57,7 +54,7 @@ func openMachineWorldForTools(t *testing.T, maxMsg int64) (execenv.World, string
 		Bind:      st.Bind,
 		Reader:    st,
 		Wakeups:   st,
-		Sealer:    machinePlainSealer{},
+		Sealer:    testMachineSealbox(t),
 		Holds:     db.Process(),
 		Clock:     wallclock.Clock{},
 		Supported: machinedomain.SupportedThrough(machinedomain.ProtocolVersion(proto.Current)),
@@ -255,7 +252,7 @@ func openCountingMachineWorld(t *testing.T, maxMsg int64, protoOverride *machine
 		Bind:      st.Bind,
 		Reader:    st,
 		Wakeups:   st,
-		Sealer:    machinePlainSealer{},
+		Sealer:    testMachineSealbox(t),
 		Holds:     db.Process(),
 		Clock:     wallclock.Clock{},
 		Supported: machinedomain.SupportedThrough(machinedomain.ProtocolVersion(proto.Current)),

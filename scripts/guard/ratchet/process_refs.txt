@@ -89,7 +89,6 @@ internal/inbox/domain/supersede.go 2
 internal/inbox/httpapi/httpapi.go 1
 internal/inbox/tool/result_test.go 1
 internal/inbox/tool/tool_test.go 1
-internal/machine/app/connect.go 1
 internal/machine/app/ports.go 1
 internal/machine/app/service.go 1
 internal/machine/data/sql/tx.go 1

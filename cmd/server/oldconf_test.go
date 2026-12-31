@@ -298,8 +298,9 @@ executions: {background_total: 4}
 	}) {
 		t.Errorf("a linked part reported off: %q", c.Disabled)
 	}
-	if c.ClientExecutor == nil || !slices.Equal(c.ClientExecutor.AllowedOrigins, []string{"http://localhost:5173"}) {
-		t.Errorf("client executor = %+v, want allowed_origins [http://localhost:5173]", c.ClientExecutor)
+	if ce := c.ClientExecutor; ce == nil || !slices.Equal(ce.AllowedOrigins, []string{"http://localhost:5173"}) ||
+		ce.ConnectsPerMinute != 30 || ce.LeasesPerMinute != 240 || ce.RequestsPerMinute != 120 || ce.TransferBytesPerMinute != 1<<30 {
+		t.Errorf("client executor = %+v, want allowed_origins [http://localhost:5173] and old default rate limits", c.ClientExecutor)
 	}
 	if c.Raw.Identity != domain.IdentityOIDC || c.Raw.BlobURL == "" || c.Raw.Sandbox != domain.SandboxDocker {
 		t.Errorf("identity %q, blob URL %q, sandbox %q: auth, storage and runner are linked", c.Raw.Identity, c.Raw.BlobURL, c.Raw.Sandbox)
