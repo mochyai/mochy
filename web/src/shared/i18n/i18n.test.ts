@@ -1,12 +1,16 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   clearAccountCaches,
   getAppStorageKey,
   readAppStorage,
+  writeAppStorage,
 } from '@/shared/lib/storage/appStorage'
 import { en } from './messages/en'
 import { zhCN, type MessageKey } from './messages/zh-CN'
 import {
+  formatMessage,
   getActiveLocale,
   initLocale,
   isLocalePreference,
@@ -19,8 +23,10 @@ import {
   useI18n,
 } from './index'
 
+const PLACEHOLDER_RE = /\{([a-zA-Z0-9_]+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g
+
 const extractPlaceholders = (template: string): string[] =>
-  [...template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]!).sort()
+  [...new Set([...template.matchAll(PLACEHOLDER_RE)].map((m) => m[1]!))].sort()
 
 describe('shared i18n foundation', () => {
   it('enforces 100% key and placeholder parity between zh-CN and en dictionaries', () => {
@@ -215,4 +221,97 @@ describe('shared i18n foundation', () => {
       'No preview ports available. Close an existing preview and try again.'
     )
   })
+
+  it('inflects singular and plural English templates cleanly for 1, "1", 0, 2, and multi-param keys', () => {
+    setLocalePreference('en')
+    expect(t('env.totalCount', { count: 1 })).toBe('1 item')
+    expect(t('env.totalCount', { count: '1' })).toBe('1 item')
+    expect(t('env.totalCount', { count: 0 })).toBe('0 items')
+    expect(t('env.totalCount', { count: 2 })).toBe('2 items')
+
+    expect(t('files.siblingCopiesNote', { count: 1 })).toBe(
+      '1 other copy shares the same content and will not be affected.'
+    )
+    expect(t('files.siblingCopiesNote', { count: 2 })).toBe(
+      '2 other copies share the same content and will not be affected.'
+    )
+
+    expect(t('files.deleteDirRefsBody', { files: 1, refs: 1 })).toBe(
+      '1 file in this folder is referenced by past chats (1 reference). Deleting makes it unavailable there. Delete anyway?'
+    )
+    expect(t('files.deleteDirRefsBody', { files: 2, refs: 3 })).toBe(
+      '2 files in this folder are referenced by past chats (3 references). Deleting makes them unavailable there. Delete anyway?'
+    )
+
+    expect(t('tools.grep.contentSummary', { matches: 1, files: 1 })).toBe('Found 1 match in 1 file')
+    expect(t('tools.grep.contentSummary', { matches: 5, files: 2 })).toBe(
+      'Found 5 matches in 2 files'
+    )
+  })
+
+  it('never renders uninflected singular nouns, (s), or uninterpolated tokens across all en keys when params are 1', () => {
+    setLocalePreference('en')
+    const singularPluralBugRe =
+      /\b1 (?:items|files|chats|models|channels|turns|messages|tools|lines|matches|results|bytes|sessions|branches|retries|images|skills|chars|levels|previews|references|copies|bubbles|formats|requests|bindings|endpoints|calls)\b/i
+
+    for (const key of Object.keys(en) as MessageKey[]) {
+      const names = extractPlaceholders(en[key])
+      const rendered =
+        names.length === 0
+          ? (t as (k: MessageKey) => string)(key)
+          : (t as (k: MessageKey, p: Record<string, number>) => string)(
+              key,
+              Object.fromEntries(names.map((name) => [name, 1]))
+            )
+
+      expect(rendered, `singular pluralization bug in ${key}: ${rendered}`).not.toMatch(
+        singularPluralBugRe
+      )
+      expect(rendered, `parenthetical (s) in ${key}: ${rendered}`).not.toMatch(/\([sS]\)/)
+      expect(rendered, `uninterpolated placeholder in ${key}: ${rendered}`).not.toMatch(
+        /\{[^{}]*\}/
+      )
+    }
+  })
+
+  it('formats templates directly via exported formatMessage', () => {
+    expect(formatMessage('{count} {count|item|items}', { count: 1 })).toBe('1 item')
+    expect(formatMessage('{count} {count|item|items}', { count: 2 })).toBe('2 items')
+    expect(formatMessage('plain text')).toBe('plain text')
+  })
+
+  it.each([
+    ['zh-CN', 'en-US', 'zh-CN'],
+    ['en', 'zh-CN', 'en'],
+    ['system', 'en-US', 'en'],
+    ['system', 'zh-TW', 'zh-CN'],
+    [null, 'en-GB', 'en'],
+    ['invalid-locale', 'zh-Hans-CN', 'zh-CN'],
+  ])(
+    'sets <html lang> on first paint in lockstep with initLocale (stored=%s, nav=%s)',
+    (stored, navLang, expected) => {
+      const html = readFileSync(resolve(__dirname, '../../../index.html'), 'utf-8')
+      const source = html.match(/<script id="first-paint-theme">([\s\S]*?)<\/script>/)?.[1] ?? ''
+      localStorage.clear()
+      if (stored !== null) writeAppStorage('locale', stored)
+      Object.defineProperty(window.navigator, 'languages', {
+        configurable: true,
+        value: [navLang],
+      })
+      Object.defineProperty(window.navigator, 'language', {
+        configurable: true,
+        value: navLang,
+      })
+      initLocale()
+
+      const root = document.createElement('html')
+      new Function('document', 'localStorage', 'matchMedia', source)(
+        { documentElement: root },
+        localStorage,
+        () => ({ matches: false })
+      )
+      expect(locale.value).toBe(expected)
+      expect(root.lang).toBe(expected)
+    }
+  )
 })

@@ -4,12 +4,9 @@ import { profile2 } from '@/features/chat/__tests__/profile2'
 import { nativeRow } from '@/features/chat/__tests__/nativeRowFixture'
 import { useChat } from '@/features/chat/composables/useChat'
 import { useChatStore } from '@/features/chat/stores/chatStore'
+import { t } from '@/shared/i18n'
 import { ApiClientError } from '@/shared/api/errors'
-import {
-  CHAT_STREAM_INCOMPLETE_CODE,
-  CHAT_STREAM_INTERRUPTED_MESSAGE,
-  CHAT_STREAM_RESET_CODE,
-} from '@/shared/api/sse/agUiAdapter'
+import { CHAT_STREAM_INCOMPLETE_CODE, CHAT_STREAM_RESET_CODE } from '@/shared/api/sse/agUiAdapter'
 import type { StreamChatCallbacks } from '@/features/chat/api/chatApi'
 import type { WireEvent } from '@/shared/types'
 
@@ -45,7 +42,7 @@ const streamResetErr = () =>
   new ApiClientError({
     kind: 'network',
     code: CHAT_STREAM_RESET_CODE,
-    message: CHAT_STREAM_INTERRUPTED_MESSAGE,
+    message: t('chat.error.streamInterrupted'),
     retryable: true,
   })
 
@@ -53,7 +50,7 @@ const streamIncompleteErr = () =>
   new ApiClientError({
     kind: 'network',
     code: CHAT_STREAM_INCOMPLETE_CODE,
-    message: CHAT_STREAM_INTERRUPTED_MESSAGE,
+    message: t('chat.error.streamInterrupted'),
     retryable: true,
   })
 

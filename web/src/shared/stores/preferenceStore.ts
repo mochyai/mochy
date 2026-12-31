@@ -12,7 +12,6 @@ import {
   type LightStyle,
 } from '@/shared/theme/palette'
 import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
-import { initLocale } from '@/shared/i18n'
 import {
   getPreferences,
   updatePreferences,
@@ -149,7 +148,6 @@ export const usePreferenceStore = defineStore('preference', () => {
   }
 
   const initTheme = (): void => {
-    initLocale()
     theme.value = getStoredTheme() ?? 'system'
     lightStyle.value = readAppStorage('lightStyle') === 'classic' ? 'classic' : 'clear'
     const storedAccent = readAppStorage('accentPreset')

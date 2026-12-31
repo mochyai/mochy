@@ -66,7 +66,7 @@ const raw = {
   'chat.map.status.interrupted': 'Stopped',
   'chat.map.generating': 'Generating',
   'chat.map.noNewReply': 'No new reply',
-  'chat.map.toolCallSummary': '{count} tool calls · {names}',
+  'chat.map.toolCallSummary': '{count} {count|tool call|tool calls} · {names}',
   'chat.share.downloadUnsupported':
     'Direct download is not supported here. Copy the image or open in browser to save.',
   'chat.share.downloadFailed': 'Failed to save to Downloads. Try copying instead.',

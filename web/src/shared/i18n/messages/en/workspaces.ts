@@ -177,7 +177,7 @@ const raw = {
   'env.loadMore': 'Load more',
   'env.listTruncated': 'List truncated',
   'env.matchedCount': '{count} matching',
-  'env.totalCount': '{count} items',
+  'env.totalCount': '{count} {count|item|items}',
 
   // Environment modals
   'env.modalRenameDevice': 'Rename Device',

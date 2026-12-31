@@ -24,11 +24,7 @@ const emit = defineEmits<{
   >
     <div class="mb-1 flex items-center gap-1.5 text-meta text-ink-3">
       <MessageSquare :size="12" aria-hidden="true" />
-      <span>{{
-        references.length === 1
-          ? t('files.referencedByOne')
-          : t('files.referencedByCount', { count: references.length })
-      }}</span>
+      <span>{{ t('files.referencedByCount', { count: references.length }) }}</span>
       <Loader2 v-if="loading" :size="12" class="animate-spin" aria-hidden="true" />
     </div>
     <ul v-if="references.length" class="flex flex-wrap gap-1.5" role="list">

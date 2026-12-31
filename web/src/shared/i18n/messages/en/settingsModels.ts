@@ -10,7 +10,7 @@ const raw = {
   'settings.models.channelBalanceExhausted': 'Channel balance exhausted',
   'settings.models.deletedReselect': 'Model deleted — select another',
   'settings.models.noAvailableChannel': 'No available channels',
-  'settings.models.allChannelsUnavailable': 'All {count} channels unavailable',
+  'settings.models.allChannelsUnavailable': 'All {count} {count|channel|channels} unavailable',
   'settings.models.channelUnavailable': '"{name}" unavailable',
   'settings.models.viaMore': '{names} +{count} total',
   'settings.models.presetSweetSummary': '{window} · sweet spot {sweet}',
@@ -24,8 +24,8 @@ const raw = {
   'settings.models.ladderValueRequired': 'Enter a value',
   'settings.models.ladderWordFormat': 'Lowercase letters, digits, - and _ only (max 20 chars)',
   'settings.models.ladderDuplicate': 'Duplicates another level',
-  'settings.models.ladderMinLevels': 'At least {min} levels',
-  'settings.models.ladderMaxLevels': 'At most {max} levels',
+  'settings.models.ladderMinLevels': 'At least {min} {min|level|levels}',
+  'settings.models.ladderMaxLevels': 'At most {max} {max|level|levels}',
 
   // Chat -> Settings entry labels
   'settings.entry.editAgent': 'Edit "{name}"',
@@ -73,7 +73,7 @@ const raw = {
     'Restores built-in models and their default names, descriptions, context windows, thinking levels, and order. Custom models without channels will be removed; routed ones stay at the end.',
   'settings.models.resetConfirmTitle': 'Reset model list?',
   'settings.models.resetConfirmBodyDrop':
-    'This will remove {count} custom models without channels ({names}); remaining models will revert to default names, descriptions, context windows, thinking levels, and order.',
+    'This will remove {count} custom {count|model|models} without channels ({names}); remaining models will revert to default names, descriptions, context windows, thinking levels, and order.',
   'settings.models.resetConfirmBodyKeep':
     'Models will revert to default names, descriptions, context windows, thinking levels, and order. No models will be deleted.',
   'settings.models.resetConfirmActionDrop': 'Reset & delete {count}',
@@ -192,8 +192,8 @@ const raw = {
   'settings.models.clear': 'Clear',
   'settings.models.fillOfficialTemplate': 'Insert official template',
   'settings.models.ladderChipNone': 'No thinking levels',
-  'settings.models.ladderChipCount': '{count} thinking levels',
-  'settings.models.ladderChipCustom': '{count} thinking levels · Custom',
+  'settings.models.ladderChipCount': '{count} thinking {count|level|levels}',
+  'settings.models.ladderChipCustom': '{count} thinking {count|level|levels} · Custom',
   'settings.models.ladderTitle': 'Thinking levels',
   'settings.models.ladderDefaultBadge': 'Default',
   'settings.models.ladderCustomBadge': 'Custom',
@@ -211,7 +211,7 @@ const raw = {
   'settings.models.ladderRenameAria': 'Rename level {step}',
   'settings.models.ladderRenameTitle': 'Edit level value',
   'settings.models.ladderDeleteAria': 'Remove level {step}',
-  'settings.models.ladderDeleteMinTitle': 'Keep at least {min} levels',
+  'settings.models.ladderDeleteMinTitle': 'Keep at least {min} {min|level|levels}',
   'settings.models.ladderDeleteTitle': 'Remove level',
   'settings.models.ladderUnfilled': 'Empty',
   'settings.models.ladderStudAria':
@@ -239,7 +239,7 @@ const raw = {
     'Model added, but failed to attach to {names}. You can retry.',
   'settings.models.deleteConfirmTitle': 'Delete "{name}"?',
   'settings.models.deleteDetailChannels':
-    'IDs linked to this model across {count} channels will remain unlinked',
+    'IDs linked to this model across {count} {count|channel|channels} will remain unlinked',
   'settings.models.deleteDetailAgents':
     'Used by {names}; they will need another model after deletion',
   'settings.models.deleteDetailUnused': 'Not linked to any channels or used by any agents.',

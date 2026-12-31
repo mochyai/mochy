@@ -789,7 +789,7 @@ describe('probeLine: the line under a new channel’s key', () => {
         )
       ).toEqual({
         tone: 'ok',
-        text: 'Detected OpenAI Compatible · 1 models available',
+        text: 'Detected OpenAI Compatible · 1 model available',
       })
     } finally {
       setLocalePreference('zh-CN')
@@ -831,7 +831,10 @@ describe('named & tNamed: channel names in Chinese and English sentences', () =>
       'Restores API formats and endpoints to recommended values for OpenAI. Your name, API key, and selected models stay unchanged.'
     )
     expect(tNamed('settings.channels.addedWithModels', 'OpenRouter', { count: 3 })).toBe(
-      'OpenRouter added; 3 model(s) are now ready to use'
+      'OpenRouter added; 3 models are now ready to use'
+    )
+    expect(tNamed('settings.channels.addedWithModels', 'OpenRouter', { count: 1 })).toBe(
+      'OpenRouter added; 1 model is now ready to use'
     )
   })
 })

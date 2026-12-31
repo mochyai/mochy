@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -15,18 +15,7 @@ import {
   resolveServerBinary,
 } from './serverHarness'
 
-const SCREENSHOT_DIR = process.env.LIVE_I18N_SCREENSHOT_DIR ?? ''
 const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/
-
-async function snap(page: Page, name: string): Promise<void> {
-  if (!SCREENSHOT_DIR) return
-  mkdirSync(SCREENSHOT_DIR, { recursive: true })
-  await page.screenshot({
-    path: path.join(SCREENSHOT_DIR, name),
-    fullPage: false,
-    animations: 'disabled',
-  })
-}
 
 async function openLocalizedContext(
   browser: Browser,
@@ -320,7 +309,6 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     expect(wrongResp.status()).toBe(401)
     await expect(page.getByRole('alert')).toHaveText('Incorrect password. Please try again.')
     await audit(page, 'en', 'live step 2')
-    await snap(page, '01-login-en-error.png')
 
     // 3) Corner 中文 / EN toggle switches alert & headings live without reload.
     const langSwitch = page.getByTestId('login-language-switch')
@@ -329,7 +317,6 @@ test('builtin password auth: en-US login, 401 alert, live language toggle, pre-p
     await expect(page.getByRole('alert')).toHaveText('密码不正确，请重试')
     await expect(page.getByRole('button', { name: '登录' })).toBeVisible()
     await audit(page, 'zh-CN', 'live step 3')
-    await snap(page, '02-login-zh-live-toggle.png')
 
     // 4) Correct password login succeeds -> lands on /chat in zh-CN.
     const okRespPromise = page.waitForResponse(
@@ -461,7 +448,6 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await expect(page.getByText('streaming Markdown')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden()
     await audit(page, 'en', 'live step 10')
-    await snap(page, '03-chat-stream-tool-en.png')
 
     // Confirm real file was actually written into space:/ on cmd/server.
     const listRes = await page.request.get(`${server.baseUrl}/api/cloud-space/files?path=`)
@@ -520,7 +506,6 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await expect(troubleBanner).toBeVisible({ timeout: 25_000 })
     await expect(troubleBanner.getByRole('button').first()).toBeVisible({ timeout: 25_000 })
     await audit(page, 'en', 'live step 13')
-    await snap(page, '04-chat-trouble-en.png')
 
     // 5) Live language switch en -> zh-CN WITHOUT page reload!
     const chatUrl = page.url()
@@ -536,7 +521,6 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
       `Expected Chinese RunTrouble banner, got: ${zhTroubleText}`
     ).toBe(true)
     await audit(page, 'zh-CN', 'live step 15')
-    await snap(page, '05-chat-trouble-zh.png')
 
     // 6) Live switch zh-CN -> system (en-US context resolves back to en) WITHOUT reload!
     await switchDisplayLanguage(page, '跟随系统')
@@ -662,7 +646,6 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     await expect(discardDialog).toBeVisible()
     await expect(discardDialog).toContainText('Discard unsaved changes?')
     await audit(page, 'en', 'live step 20', { allowedCjk: [zhFilename] })
-    await snap(page, '06-filespace-discard-en.png')
 
     // Click Keep editing -> Save -> reload & verify content persisted.
     await page.getByTestId('preview-discard-cancel').click()
@@ -677,7 +660,6 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
       .first()
       .click()
     await expect(page.getByText('Persisted live via real cmd/server.')).toBeVisible()
-    await snap(page, '07-filespace-en.png')
 
     // 5) Context menu: Rename notes.md -> notes-renamed.md, then Quote in chat, then Delete.
     const treeRow = page.getByTestId('tree-file-item').filter({ hasText: enFilename }).first()
@@ -717,7 +699,6 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     await page.getByRole('button', { name: '文件空间', exact: true }).click()
     await expect(page.getByTestId('file-space-master-tree')).toBeVisible()
     await audit(page, 'zh-CN', 'live step 21')
-    await snap(page, '08-filespace-zh.png')
 
     // Switch back to English and delete the temporary renamed file via context menu.
     await switchDisplayLanguage(page, 'English')
@@ -832,7 +813,6 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     await targetTimeoutRadio.click()
     await expect(targetTimeoutRadio).toHaveAttribute('aria-checked', 'true')
     await audit(page, 'en', 'live step 28')
-    await snap(page, '09-settings-routing-en.png')
 
     // 4) Agents CRUD: create agent preset -> edit.
     await page.getByRole('button', { name: 'Agents', exact: true }).click()
@@ -867,7 +847,6 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     await expect(page.getByRole('cell', { name: 'Total', exact: true })).toBeVisible()
     await expect(page.getByText(LIVE_MODEL_ID)).toBeVisible()
     await audit(page, 'en', 'live step 31')
-    await snap(page, '10-settings-usage-en.png')
 
     // Switch live to zh-CN and verify Usage Stats updates reactively.
     await switchDisplayLanguage(page, '简体中文')
@@ -876,7 +855,6 @@ test('settings CRUD in en & zh-CN: Channel, Model, Routing presets, Agent preset
     await expect(page.getByRole('radio', { name: '用户', exact: true })).toBeVisible()
     await expect(page.getByRole('radio', { name: '模型', exact: true })).toBeVisible()
     await audit(page, 'zh-CN', 'live step 32')
-    await snap(page, '11-settings-usage-zh.png')
 
     expect(liveStack.unexpectedApiErrors()).toEqual([])
     expect(liveStack.pageErrors).toEqual([])

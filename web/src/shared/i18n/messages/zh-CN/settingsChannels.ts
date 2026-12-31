@@ -290,7 +290,6 @@ export const zhSettingsChannels = {
   'settings.channels.resetChannelsNote':
     '删除你添加的所有渠道及其 API Key，服务端配置的渠道不受影响。',
   'settings.channels.officialExhaustedSkipped': '渠道余额已用尽 · 将被跳过',
-  'settings.channels.modelCountOne': '1 个模型',
   'settings.channels.modelCountLabel': '{count} 个模型',
   'settings.channels.enableFailed': '未能启用「{name}」',
   'settings.channels.disableFailed': '未能停用「{name}」',

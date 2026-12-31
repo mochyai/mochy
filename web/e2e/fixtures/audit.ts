@@ -58,8 +58,10 @@ export async function audit(page: Page, lang: Language, state: string, options?:
             if (document.documentElement.scrollWidth > innerWidth + 1)
               issues.add('document overflow')
             const brokenRe = new RegExp(
-              `\\b(?:${prefixes.join('|')})\\.[a-zA-Z]\\w*|\\{\\{?\\s*\\w+\\s*\\}\\}?|\\b(?:undefined|NaN)\\b|\\[object Object\\]`
+              `\\b(?:${prefixes.join('|')})\\.[a-zA-Z]\\w*|\\{\\{?\\s*\\w+\\s*\\}\\}?|\\{[a-zA-Z0-9_]+\\|[^{}]*\\}|\\b(?:undefined|NaN)\\b|\\[object Object\\]`
             )
+            const singularPluralRe =
+              /\b1 (?:items|files|chats|models|channels|turns|messages|tools|lines|matches|results|bytes|sessions|branches|retries|images|skills|chars|levels|previews|references|copies|bubbles|formats|requests|bindings|endpoints)\b/i
             const check = (source: string, value: string, el?: Element) => {
               const text = value.trim()
               if (!text) return
@@ -78,6 +80,7 @@ export async function audit(page: Page, lang: Language, state: string, options?:
                   )
                 )
                   issues.add(source + ' CJK: ' + text)
+                if (singularPluralRe.test(text)) issues.add(source + ' singular: ' + text)
               }
               if (brokenRe.test(text)) issues.add(source + ' broken: ' + text)
             }

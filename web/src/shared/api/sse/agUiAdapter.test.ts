@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { t } from '@/shared/i18n'
 import {
   CHAT_STREAM_INCOMPLETE_CODE,
-  CHAT_STREAM_INTERRUPTED_MESSAGE,
   CHAT_STREAM_RESET_CODE,
   createAgUiStreamAdapter,
 } from '@/shared/api/sse/agUiAdapter'
@@ -14,7 +14,7 @@ describe('createAgUiStreamAdapter', () => {
 
     adapter.handleMessage({ data: '[DONE]' })
     expect(onDone).not.toHaveBeenCalled()
-    expect(() => adapter.ensureCompleted()).toThrow(CHAT_STREAM_INTERRUPTED_MESSAGE)
+    expect(() => adapter.ensureCompleted()).toThrow(t('chat.error.streamInterrupted'))
     adapter.handleMessage({ data: finished })
     adapter.handleMessage({ data: finished })
 
@@ -90,7 +90,7 @@ describe('createAgUiStreamAdapter', () => {
       expect.objectContaining({
         kind: 'network',
         code: CHAT_STREAM_INCOMPLETE_CODE,
-        message: CHAT_STREAM_INTERRUPTED_MESSAGE,
+        message: t('chat.error.streamInterrupted'),
         retryable: true,
       })
     )

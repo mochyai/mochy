@@ -194,14 +194,24 @@ type ParamsArg<K extends MessageKey> = [ExtractParams<ZhMessages[K]>] extends [n
 export const hasMessageKey = (key: string): key is MessageKey =>
   Object.prototype.hasOwnProperty.call(zhCN, key)
 
+export function formatMessage(template: string, params?: TranslationParams): string {
+  if (!params) return template
+  return template.replace(
+    /\{([a-zA-Z0-9_]+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g,
+    (match, name: string, one?: string, other?: string) => {
+      const value = params[name]
+      if (value === undefined) return match
+      if (one !== undefined && other !== undefined) {
+        return value === 1 || value === '1' ? one : other
+      }
+      return String(value)
+    }
+  )
+}
+
 export function t<K extends MessageKey>(key: K, ...args: ParamsArg<K>): string {
   const template = CATALOGS[locale.value][key] ?? zhCN[key]
-  const params = args[0] as TranslationParams | undefined
-  if (!params) return template
-  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name: string) => {
-    const value = params[name]
-    return value === undefined ? match : String(value)
-  })
+  return formatMessage(template, args[0] as TranslationParams | undefined)
 }
 
 export const useI18n = () => ({

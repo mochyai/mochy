@@ -1,4 +1,6 @@
 import { locale, t, type PlainMessageKey } from '@/shared/i18n'
+import { en } from '@/shared/i18n/messages/en'
+import { zhCN } from '@/shared/i18n/messages/zh-CN'
 
 // Deterministic backend failure texts from internal/run/domain/loop/failuretext.go,
 // internal/model/app/media/{image_undeliverable,prepare,url}.go,
@@ -75,17 +77,27 @@ const localizeImageDetail = (prefix: string, detail: string): string | null => {
 
 // Client-side chat errors stored in message.errorText can be created in either
 // locale and must re-localize live when the user switches languages.
-const BIDIRECTIONAL_CLIENT_ERROR_KEYS = new Map<string, PlainMessageKey>([
-  ['无权访问该会话', 'chat.error.noConversationAccess'], // i18n-match
-  ['No permission to access this conversation', 'chat.error.noConversationAccess'],
-  ['无权执行此操作', 'chat.error.forbiddenAction'], // i18n-match
-  ['No permission to perform this action', 'chat.error.forbiddenAction'],
-  ['未知错误', 'chat.error.unknown'], // i18n-match
-  ['Unknown error', 'chat.error.unknown'],
-])
+const CLIENT_ERROR_KEYS: readonly PlainMessageKey[] = [
+  'chat.error.noConversationAccess',
+  'chat.error.forbiddenAction',
+  'chat.error.unknown',
+  'chat.error.streamInterrupted',
+]
 
-const STOP_UNCONFIRMED_ZH_RE = /^停止尚未确认：([\s\S]+)$/ // i18n-match
-const STOP_UNCONFIRMED_EN_RE = /^Stop not yet confirmed: ([\s\S]+)$/
+const BIDIRECTIONAL_CLIENT_ERROR_KEYS = new Map<string, PlainMessageKey>(
+  CLIENT_ERROR_KEYS.flatMap((key) => [[zhCN[key], key] as const, [en[key], key] as const])
+)
+
+const extractReasonFromTemplate = (raw: string, template: string): string | null => {
+  const marker = '{reason}'
+  const idx = template.indexOf(marker)
+  if (idx < 0) return null
+  const prefix = template.slice(0, idx)
+  const suffix = template.slice(idx + marker.length)
+  if (!raw.startsWith(prefix) || !raw.endsWith(suffix)) return null
+  const reason = raw.slice(prefix.length, suffix.length ? -suffix.length : undefined)
+  return reason || null
+}
 
 /** Localizes deterministic backend and client run failure texts at the presentation boundary. */
 export function localizeRunFailure(message: string): string {
@@ -95,9 +107,11 @@ export function localizeRunFailure(message: string): string {
   const clientKey = BIDIRECTIONAL_CLIENT_ERROR_KEYS.get(raw)
   if (clientKey) return t(clientKey)
 
-  const stopMatch = STOP_UNCONFIRMED_ZH_RE.exec(raw) ?? STOP_UNCONFIRMED_EN_RE.exec(raw)
-  if (stopMatch?.[1]) {
-    return t('chat.error.stopUnconfirmed', { reason: stopMatch[1] })
+  const stopReason =
+    extractReasonFromTemplate(raw, zhCN['chat.error.stopUnconfirmed']) ??
+    extractReasonFromTemplate(raw, en['chat.error.stopUnconfirmed'])
+  if (stopReason) {
+    return t('chat.error.stopUnconfirmed', { reason: stopReason })
   }
 
   const fixedKey = FIXED_FAILURE_KEYS.get(raw)

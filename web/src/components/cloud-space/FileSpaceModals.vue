@@ -240,11 +240,7 @@ const deleteDescription = computed(() => {
           data-testid="file-delete-sibling-note"
           class="rounded-md bg-fill-1 px-2.5 py-1.5 text-xs text-ink-2"
         >
-          {{
-            deleteImpact.sibling_copies === 1
-              ? t('files.siblingCopyOne')
-              : t('files.siblingCopiesNote', { count: deleteImpact.sibling_copies })
-          }}
+          {{ t('files.siblingCopiesNote', { count: deleteImpact.sibling_copies }) }}
         </p>
         <p
           v-if="impactDrifted"

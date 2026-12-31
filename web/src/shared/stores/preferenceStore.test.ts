@@ -12,7 +12,6 @@ vi.mock('@/shared/api/preferencesApi', () => ({
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { locale } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import type { UserPreferences } from '@/shared/api/preferencesApi'
 import { readAppStorage, writeAppStorage } from '@/shared/lib/storage/appStorage'
@@ -689,37 +688,4 @@ describe('first-paint theme script in index.html', () => {
     expect(firstPaint(blocked, true)).toBe(true)
     expect(firstPaint(blocked, false, 'dark')).toBe(false)
   })
-
-  it.each([
-    ['zh-CN', 'en-US', 'zh-CN'],
-    ['en', 'zh-CN', 'en'],
-    ['system', 'en-US', 'en'],
-    ['system', 'zh-TW', 'zh-CN'],
-    [null, 'en-GB', 'en'],
-    ['invalid-locale', 'zh-Hans-CN', 'zh-CN'],
-  ])(
-    'sets <html lang> on first paint in lockstep with initTheme (stored=%s, nav=%s)',
-    (stored, navLang, expected) => {
-      if (stored !== null) writeAppStorage('locale', stored)
-      Object.defineProperty(window.navigator, 'languages', {
-        configurable: true,
-        value: [navLang],
-      })
-      Object.defineProperty(window.navigator, 'language', {
-        configurable: true,
-        value: navLang,
-      })
-      const store = usePreferenceStore()
-      store.initTheme()
-
-      const root = document.createElement('html')
-      new Function('document', 'localStorage', 'matchMedia', source)(
-        { documentElement: root },
-        localStorage,
-        () => ({ matches: false })
-      )
-      expect(locale.value).toBe(expected)
-      expect(root.lang).toBe(expected)
-    }
-  )
 })

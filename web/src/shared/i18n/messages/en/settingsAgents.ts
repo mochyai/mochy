@@ -4,7 +4,7 @@ import { zhSettingsAgents } from '../zh-CN/settingsAgents'
 const raw = {
   'settings.agents.nameRequired': 'Enter a name',
   'settings.agents.nameTaken': 'An agent with this name already exists',
-  'settings.agents.toolCount': '{count} tools',
+  'settings.agents.toolCount': '{count} {count|tool|tools}',
   'settings.agents.noModelSelected': 'No model selected — choose one',
 
   // Pages & list
@@ -45,7 +45,7 @@ const raw = {
   'settings.agents.thinkingNone': 'This model has no configurable thinking levels.',
   'settings.agents.thinkingNeedModel': 'Choose a model to configure thinking levels.',
   'settings.agents.systemPromptSection': 'System Prompt',
-  'settings.agents.charCount': '{count} chars',
+  'settings.agents.charCount': '{count} {count|char|chars}',
   'settings.agents.systemPromptPlaceholder': "Define the agent's role, workflow, and boundaries",
   'settings.agents.toolsTitle': 'Tools · {selected}/{total} selected',
   'settings.agents.deselectAll': 'Deselect all',
@@ -57,7 +57,7 @@ const raw = {
   'settings.agents.skillsNote':
     'Selected skills are loaded on demand by this agent; unselected ones are unavailable.',
   'settings.agents.noSkills': 'No available skills.',
-  'settings.agents.skillCountSuffix': '{summary} · {count} skills',
+  'settings.agents.skillCountSuffix': '{summary} · {count} {count|skill|skills}',
   'settings.agents.memorySection': 'Memory Sections',
   'settings.agents.memorySectionCount': 'Memory Sections · {selected}/{total} selected',
   'settings.agents.memoryMissing': 'No longer exists (uncheck to remove)',

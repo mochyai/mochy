@@ -23,7 +23,7 @@ const raw = {
   'common.vendor.doubao': 'Doubao',
   'common.imageBackground.opaque': 'Opaque',
   'common.imageBackground.transparent': 'Transparent',
-  'common.imageCount': '{count} images',
+  'common.imageCount': '{count} {count|image|images}',
   'common.commaSep': ', ',
   'common.listSep': ', ',
   'common.colonSep': ': ',

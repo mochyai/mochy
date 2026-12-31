@@ -83,12 +83,13 @@ const raw = {
   'settings.channels.probeRejectedCustom':
     '{name} rejected this key. Verify it was copied completely.',
   'settings.channels.probeDetected': 'Detected {formats}',
-  'settings.channels.probeOkDetectedModels': 'Key valid · {detected} · {count} models',
+  'settings.channels.probeOkDetectedModels':
+    'Key valid · {detected} · {count} {count|model|models}',
   'settings.channels.probeOkDetected': 'Key valid · {detected}',
-  'settings.channels.probeDetectedModels': '{detected} · {count} models available',
+  'settings.channels.probeDetectedModels': '{detected} · {count} {count|model|models} available',
   'settings.channels.probeDetectedUnverified':
     '{detected}. The key will be verified on first chat.',
-  'settings.channels.probeConnectedModels': 'Connected · {count} models available',
+  'settings.channels.probeConnectedModels': 'Connected · {count} {count|model|models} available',
   'settings.channels.probeQuotaLow': 'Key is valid, but balance is insufficient.',
   'settings.channels.probeFromMachine': 'Your computer',
   'settings.channels.probeFromClient': 'Browser',
@@ -99,11 +100,11 @@ const raw = {
   'settings.channels.probeHttpErrorWithStatus': '{base} (HTTP {status}).',
   'settings.channels.probeHttpErrorNoStatus': '{base}.',
   'settings.channels.probeOkBalance': 'Key valid · {balance}',
-  'settings.channels.probeOkModels': 'Key valid · {count} models available',
+  'settings.channels.probeOkModels': 'Key valid · {count} {count|model|models} available',
   'settings.channels.probeNoList':
     '{name} does not expose a model list; the key will be verified on first chat.',
   'settings.channels.probeModelsUnverified':
-    '{count} models available; the key will be verified on first chat.',
+    '{count} {count|model|models} available; the key will be verified on first chat.',
 
   // Channel pages & sheets
   'settings.channels.title': 'Channels',
@@ -129,9 +130,12 @@ const raw = {
   'settings.channels.removeBindingTitle': 'Remove {key} from channel?',
   'settings.channels.removeBindingBody': '{detail}. The model itself is not affected.',
   'settings.channels.removeConfirm': 'Remove',
-  'settings.channels.addressErrorsCount': '{count} format endpoint(s) have errors',
-  'settings.channels.addressWarningsCount': '{count} format endpoint(s) need attention',
-  'settings.channels.customAddressesCount': '{count} format(s) use custom endpoints',
+  'settings.channels.addressErrorsCount':
+    '{count} format {count|endpoint has|endpoints have} errors',
+  'settings.channels.addressWarningsCount':
+    '{count} format {count|endpoint needs|endpoints need} attention',
+  'settings.channels.customAddressesCount':
+    '{count} {count|format uses|formats use} custom endpoints',
   'settings.channels.nameLabel': 'Name',
   'settings.channels.selectFormatPlaceholder': 'Select API format',
   'settings.channels.namePlaceholderFallback': 'Defaults to host domain',
@@ -153,7 +157,7 @@ const raw = {
   'settings.channels.refreshBalance': 'Refresh balance',
   'settings.channels.balanceLoadFailed': 'Could not read balance right now',
   'settings.channels.retry': 'Retry',
-  'settings.channels.freeRequestsLeft': '{count} free model requests left today',
+  'settings.channels.freeRequestsLeft': '{count} free model {count|request|requests} left today',
   'settings.channels.addOrRemove': 'Add or remove',
   'settings.channels.unlinkedNotSelectable': 'Unlinked — unavailable in chat',
   'settings.channels.chooseChannelModels': 'Select models for this channel',
@@ -176,7 +180,7 @@ const raw = {
   'settings.channels.restoreConfirm': 'Restore',
   'settings.channels.deleteConfirmTitle': 'Delete "{name}"?',
   'settings.channels.deleteConfirmBody':
-    'Deletes its API key and {count} model binding(s). Models themselves are not affected.',
+    'Deletes its API key and {count} model {count|binding|bindings}. Models themselves are not affected.',
   'settings.channels.deleteFailed': 'Failed to delete channel',
   'settings.channels.pasteKeyPlaceholder': 'Paste your {name} API key',
   'settings.channels.connSettings': 'Connection settings',
@@ -189,7 +193,7 @@ const raw = {
   'settings.channels.switchToPreset': 'Switch to {name}',
   'settings.channels.fillAsPreset': 'Fill for {name}',
   'settings.channels.localKeyOptional': 'Leave blank for local services that need no key.',
-  'settings.channels.formatsMore': '{first} +{count} formats',
+  'settings.channels.formatsMore': '{first} +{count} {count|format|formats}',
   'settings.channels.summaryName': 'Name: {name}',
   'settings.channels.keySaved': 'Saved',
   'settings.channels.keyReplace': 'Replace',
@@ -241,7 +245,8 @@ const raw = {
   'settings.channels.customBalanceOk': '{prefix} · {seg}',
   'settings.channels.summaryPicked': 'Selected {count} of your models: {names}',
   'settings.channels.summaryAdjust': 'Adjust',
-  'settings.channels.summaryUnmatched': 'Channel offers {count} models not yet in your model list',
+  'settings.channels.summaryUnmatched':
+    'Channel offers {count} {count|model|models} not yet in your model list',
   'settings.channels.summaryGoPick': 'Choose',
   'settings.channels.summaryUnread': 'Could not read model list',
   'settings.channels.blockerNeedUrlOrName': 'Enter a Base URL or name to add',
@@ -251,8 +256,9 @@ const raw = {
   'settings.channels.stepProblem': 'Needs attention',
   'settings.channels.createFailed': 'Failed to add channel',
   'settings.channels.partialModelsFailed':
-    'Channel added, but {count} model(s) failed to save. Try again.',
-  'settings.channels.addedWithModels': '{name} added; {count} model(s) are now ready to use',
+    'Channel added, but {count} {count|model|models} failed to save. Try again.',
+  'settings.channels.addedWithModels':
+    '{name} added; {count} {count|model is|models are} now ready to use',
   'settings.channels.addedSimple': '{name} added',
   'settings.channels.pickerLead':
     'Pick where you got your API key — endpoint and formats fill in automatically.',
@@ -317,15 +323,14 @@ const raw = {
   'settings.channels.resetChannelsNote':
     'Deletes all channels and API keys you added. Server-configured channels are unaffected.',
   'settings.channels.officialExhaustedSkipped': 'Balance exhausted · will be skipped',
-  'settings.channels.modelCountOne': '1 model',
-  'settings.channels.modelCountLabel': '{count} models',
+  'settings.channels.modelCountLabel': '{count} {count|model|models}',
   'settings.channels.enableFailed': 'Failed to enable "{name}"',
   'settings.channels.disableFailed': 'Failed to disable "{name}"',
   'settings.channels.resetConfirmTitle': 'Delete all your channels and keys?',
   'settings.channels.resetConfirmBodyCount':
-    'This deletes the {count} channel(s) you added and cannot be undone. Server-configured channels are unaffected.',
+    'This deletes the {count} {count|channel|channels} you added and cannot be undone. Server-configured channels are unaffected.',
   'settings.channels.resetConfirmBodyEmpty': 'Server-configured channels are unaffected.',
-  'settings.channels.resetConfirmCountBtn': 'Delete {count} channels',
+  'settings.channels.resetConfirmCountBtn': 'Delete {count} {count|channel|channels}',
   'settings.channels.resetConfirmBtn': 'Reset',
   'settings.channels.resetFailed': 'Failed to reset channels',
   'settings.channels.epAddressAria': '{format} endpoint settings',

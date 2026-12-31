@@ -4,8 +4,10 @@ export type LocalePreference = 'system' | AppLocale
 
 export type TranslationParams = Record<string, string | number>
 
-export type ExtractParams<S extends string> = S extends `${string}{${infer Param}}${infer Rest}`
-  ? Param | ExtractParams<Rest>
+type ParamName<Raw extends string> = Raw extends `${infer Name}|${string}|${string}` ? Name : Raw
+
+export type ExtractParams<S extends string> = S extends `${string}{${infer Raw}}${infer Rest}`
+  ? ParamName<Raw> | ExtractParams<Rest>
   : never
 
 type SameParams<Base extends string, Candidate extends string> = [ExtractParams<Base>] extends [

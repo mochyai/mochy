@@ -7,7 +7,6 @@ import { createWireReader, mochyName } from '@/shared/api/sse/mochyProfile'
 
 export const CHAT_STREAM_RESET_CODE = 'STREAM_RESET'
 export const CHAT_STREAM_INCOMPLETE_CODE = 'STREAM_INCOMPLETE'
-export const CHAT_STREAM_INTERRUPTED_MESSAGE = '流式连接中断，请重新发送。' // i18n-match
 
 interface AgUiStreamCallbacks {
   /** One AG-UI 1.0 event; `id` is the SSE event id (the server stream offset), when present. */
