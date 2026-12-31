@@ -7,10 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -30,6 +30,9 @@ type (
 const (
 	// LeaseTTL is the server-side validity window for a browser executor lease.
 	LeaseTTL = 90 * time.Second
+	// DefaultMaxSessionsPerOwner bounds simultaneous live browser executor
+	// sessions per owner when RateLimits.MaxSessionsPerOwner is unset.
+	DefaultMaxSessionsPerOwner = 16
 	// MaxConcurrency is the default per-connection concurrent request limit
 	// advertised in the ready handshake.
 	MaxConcurrency = 64
@@ -41,24 +44,64 @@ const (
 	MaxHeaderBytes = 64 << 10
 	// RelayMaxDuration is the default upper bound when a caller provides no deadline.
 	RelayMaxDuration = 10 * time.Minute
+	// CallRetention is how long terminal cross-replica calls and bodies are kept
+	// before PurgeExpired removes them.
+	CallRetention = 15 * time.Minute
 )
 
+// LeaseKey returns the store.Leases key that fences executor id's session and
+// cross-replica call writes.
+func LeaseKey(id ExecutorID) string {
+	return "clientexec/" + string(id)
+}
+
+// RateLimits configures per-owner rate and session limits for browser
+// executors. A zero or negative per-minute limit disables that check; a zero
+// or negative MaxSessionsPerOwner defaults to DefaultMaxSessionsPerOwner.
+type RateLimits struct {
+	ConnectsPerMinute      int
+	LeasesPerMinute        int
+	RequestsPerMinute      int
+	MaxSessionsPerOwner    int
+	TransferBytesPerMinute int64
+}
+
+// EffectiveMaxSessionsPerOwner returns MaxSessionsPerOwner or the default.
+func (l RateLimits) EffectiveMaxSessionsPerOwner() int {
+	if l.MaxSessionsPerOwner <= 0 {
+		return DefaultMaxSessionsPerOwner
+	}
+	return l.MaxSessionsPerOwner
+}
+
 // CallState tracks the lifecycle of a persisted cross-replica relay call.
-type CallState string
+type CallState int
 
 const (
-	CallPending    CallState = "pending"
-	CallDispatched CallState = "dispatched"
-	CallStreaming  CallState = "streaming"
-	CallDone       CallState = "done"
-	CallFailed     CallState = "failed"
-	CallCanceled   CallState = "canceled"
+	CallQueued CallState = iota + 1
+	CallDispatched
+	CallStreaming
+	CallEnded
 )
 
 // Terminal reports whether s is a final call state.
 func (s CallState) Terminal() bool {
-	return s == CallDone || s == CallFailed || s == CallCanceled
+	return s == CallEnded
 }
+
+// CallOutcome records why a persisted cross-replica call reached CallEnded.
+type CallOutcome int
+
+const (
+	OutcomeNone CallOutcome = iota
+	OutcomeOK
+	OutcomeFailed
+	OutcomeCancelled
+	OutcomeTimedOut
+	OutcomeCallerLost
+	OutcomeExecutorLost
+	OutcomeAbandoned
+)
 
 var (
 	ErrNoExecutor       = errors.New("clientexec: no active browser executor")
@@ -66,18 +109,26 @@ var (
 	ErrInvalidRequest   = errors.New("clientexec: invalid request")
 	ErrExecutorBusy     = errors.New("clientexec: browser executor busy")
 	ErrExecutorClosed   = errors.New("clientexec: browser executor disconnected")
-	ErrMixedContent     = errors.New("clientexec: browser target requires https or loopback http")
 	ErrForbiddenOrigin  = errors.New("clientexec: origin not allowed")
+	ErrTooManySessions  = errors.New("clientexec: too many active browser executor sessions")
+	ErrRateLimited      = errors.New("clientexec: rate limit exceeded")
+	ErrCallerLost       = errors.New("clientexec: caller lease lost")
+	ErrDraining         = errors.New("clientexec: service is draining")
 )
 
-// Lease is one registered browser executor connection.
-type Lease struct {
+// Session is one registered browser executor connection fenced by store.Leases.
+type Session struct {
 	ExecutorID ExecutorID
 	Owner      kernel.OwnerID
 	InstanceID InstanceID
-	Holder     string
+	Epoch      int64
 	ExpiresAt  time.Time
 	CreatedAt  time.Time
+}
+
+// LeaseRef returns the holder's fenced store.Leases reference for this session.
+func (s Session) LeaseRef() kernel.LeaseRef {
+	return kernel.LeaseRef{Key: LeaseKey(s.ExecutorID), Gen: s.Epoch}
 }
 
 // CallSpec describes a single upstream HTTP call executed by a browser tab.
@@ -88,31 +139,39 @@ type CallSpec struct {
 	Header         http.Header
 	Body           []byte
 	Timeout        time.Duration
+	Caller         kernel.LeaseRef
+	TimeoutCause   *atomic.Pointer[error]
 }
 
 // StoredCall is the persisted representation of a cross-replica call.
 type StoredCall struct {
-	ID             CallID
-	ExecutorID     ExecutorID
-	Owner          kernel.OwnerID
-	Method         string
-	URL            string
-	AllowedBaseURL string
-	SealedHeaders  SealedHeaders
-	Body           []byte
-	TimeoutMs      int64
-	State          CallState
-	StatusCode     int
-	RespHeader     http.Header
-	ErrCode        string
-	ErrMessage     string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID              CallID
+	ExecutorID      ExecutorID
+	Owner           kernel.OwnerID
+	Epoch           int64
+	Caller          kernel.LeaseRef
+	Method          string
+	URL             string
+	BoundURL        string
+	SealedHeaders   SealedHeaders
+	ReqBody         []byte
+	Deadline        time.Time
+	State           CallState
+	Dispatched      bool
+	CancelRequested bool
+	StatusCode      int
+	RespHeader      http.Header
+	Outcome         CallOutcome
+	ErrCode         string
+	ErrMessage      string
+	CreatedAt       time.Time
+	EndedAt         time.Time
+	Version         int64
 }
 
 // ResponseChunk is one ordered binary chunk of a cross-replica response stream.
 type ResponseChunk struct {
-	Seq  int64
+	Seq  kernel.Seq
 	Data []byte
 }
 
@@ -132,6 +191,8 @@ type RelayError struct {
 	Timeout      bool
 	NoExecutor   bool
 	ExecutorLost bool
+	CallerLost   bool
+	RateLimited  bool
 }
 
 func (e *RelayError) Error() string {
@@ -178,52 +239,12 @@ func ParseUUID(raw string) ([16]byte, bool) {
 	return out, err == nil && n == 16
 }
 
-// IsLoopbackHost reports whether host is localhost or a loopback IP address.
-func IsLoopbackHost(host string) bool {
-	h := strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
-	if h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
-
-// ValidateTarget checks that targetURL is allowed under allowedBaseURL with the
-// same origin, scheme (https or loopback http), no userinfo, and path prefix
-// rules enforced by the browser executor.
-func ValidateTarget(targetURL, allowedBaseURL string) error {
-	target, err := url.Parse(targetURL)
-	if err != nil || target.Host == "" || target.User != nil {
-		return fmt.Errorf("%w: invalid target url", ErrInvalidRequest)
-	}
-	base, err := url.Parse(allowedBaseURL)
-	if err != nil || base.Host == "" || base.User != nil {
-		return fmt.Errorf("%w: invalid allowed base url", ErrInvalidRequest)
-	}
-	if !strings.EqualFold(target.Scheme, base.Scheme) || !strings.EqualFold(target.Host, base.Host) {
-		return fmt.Errorf("%w: target outside allowed origin", ErrInvalidRequest)
-	}
-	scheme := strings.ToLower(target.Scheme)
-	if scheme != "https" && !(scheme == "http" && IsLoopbackHost(target.Hostname())) {
-		return ErrMixedContent
-	}
-	if !pathWithinBase(target.Path, base.Path) {
-		return fmt.Errorf("%w: target path outside allowed base", ErrInvalidRequest)
-	}
-	return nil
-}
-
-func pathWithinBase(pathname, basePathname string) bool {
-	base := strings.TrimRight(basePathname, "/")
-	if base == "" {
-		return strings.HasPrefix(pathname, "/") || pathname == ""
-	}
-	return pathname == base || strings.HasPrefix(pathname, base+"/")
-}
-
 // ValidateOrigin checks whether origin matches one of the configured allowed
-// origins (exact scheme + host comparison).
+// origins (exact scheme + host comparison). Empty allowed always returns false.
 func ValidateOrigin(origin string, allowed []string) bool {
+	if len(allowed) == 0 {
+		return false
+	}
 	u, err := parseStrictOrigin(origin)
 	if err != nil {
 		return false

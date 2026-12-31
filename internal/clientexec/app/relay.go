@@ -4,199 +4,28 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
+	"sync/atomic"
 
 	"github.com/mochyai/mochy/internal/clientexec/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
+	"github.com/mochyai/mochy/internal/store"
 )
 
-type chunkEvent struct {
-	data []byte
-	err  error
-	eof  bool
-}
-
-type callSink struct {
-	// local fast path state (unused for store-backed remote calls)
-	headOnce    sync.Once
-	headCh      chan headResult
-	qMu         sync.Mutex
-	queue       []chunkEvent
-	queuedBytes int
-	qClosed     bool
-	wake        chan struct{}
-	done        chan struct{}
-	doneOnce    sync.Once
-	cancelConn  func()
-
-	// store-backed remote relay sink
-	remote   bool
-	remoteMu sync.Mutex
-	nextSeq  int64
-	callID   domain.CallID
-	execID   domain.ExecutorID
-	svc      *Service
-	callCtx  context.Context
-	cancel   context.CancelFunc
-}
-
-type headResult struct {
-	head domain.ResponseHead
-	err  error
-}
-
-func (c *callSink) signalWake() {
-	select {
-	case c.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (c *callSink) pushLocal(ev chunkEvent) {
-	var cancelFn func()
-	c.qMu.Lock()
-	if c.qClosed {
-		c.qMu.Unlock()
-		return
-	}
-	if len(ev.data) > 0 {
-		if c.queuedBytes+len(ev.data) > maxLocalQueueBytes {
-			c.queue = append(c.queue, chunkEvent{err: &domain.RelayError{
-				Code:    "buffer_overflow",
-				Message: "local response stream buffer exceeded",
-				Sent:    true,
-			}})
-			c.qClosed = true
-			cancelFn = c.cancelConn
-			c.qMu.Unlock()
-			c.signalWake()
-			if cancelFn != nil {
-				cancelFn()
-			}
-			return
-		}
-		c.queuedBytes += len(ev.data)
-	}
-	c.queue = append(c.queue, ev)
-	if ev.eof || ev.err != nil {
-		c.qClosed = true
-	}
-	c.qMu.Unlock()
-	c.signalWake()
-}
-
-func (c *callSink) popLocal() (chunkEvent, bool) {
-	c.qMu.Lock()
-	defer c.qMu.Unlock()
-	if len(c.queue) == 0 {
-		return chunkEvent{}, false
-	}
-	ev := c.queue[0]
-	c.queue[0] = chunkEvent{}
-	c.queue = c.queue[1:]
-	if len(c.queue) == 0 {
-		c.queue = nil
-	}
-	c.queuedBytes -= len(ev.data)
-	return ev, true
-}
-
-func (c *callSink) finishDone() {
-	c.doneOnce.Do(func() {
-		c.qMu.Lock()
-		c.qClosed = true
-		c.qMu.Unlock()
-		if c.done != nil {
-			close(c.done)
-		}
-		if c.cancel != nil {
-			c.cancel()
-		}
-	})
-}
-
-func (c *callSink) deliverHead(h domain.ResponseHead) {
-	if c.remote {
-		c.remoteMu.Lock()
-		defer c.remoteMu.Unlock()
-		if err := c.svc.store.WriteResponseHead(c.callCtx, c.callID, h.Status, h.Header, c.svc.clock.Now()); err != nil {
-			c.svc.log.WarnContext(c.callCtx, "clientexec: write remote response head", "call_id", c.callID, "err", err)
-		}
-		return
-	}
-	c.headOnce.Do(func() {
-		c.headCh <- headResult{head: h}
-	})
-}
-
-func (c *callSink) deliverChunk(data []byte) {
-	cp := append([]byte(nil), data...)
-	if c.remote {
-		c.remoteMu.Lock()
-		defer c.remoteMu.Unlock()
-		c.nextSeq++
-		seq := c.nextSeq
-		if err := c.svc.store.AppendChunk(c.callCtx, c.callID, seq, cp); err != nil {
-			c.svc.log.WarnContext(c.callCtx, "clientexec: append remote chunk", "call_id", c.callID, "err", err)
-		}
-		return
-	}
-	c.pushLocal(chunkEvent{data: cp})
-}
-
-func (c *callSink) deliverEnd() {
-	if c.remote {
-		c.remoteMu.Lock()
-		defer c.remoteMu.Unlock()
-		if err := c.svc.store.FinishCall(c.callCtx, c.callID, c.execID, domain.CallDone, "", "", c.svc.clock.Now()); err != nil {
-			c.svc.log.WarnContext(c.callCtx, "clientexec: finish remote call", "call_id", c.callID, "err", err)
-		}
-		c.finishDone()
-		return
-	}
-	c.headOnce.Do(func() {
-		c.headCh <- headResult{err: &domain.RelayError{
-			Code:    "protocol_error",
-			Message: "response ended before status head",
-			Sent:    true,
-		}}
-	})
-	c.pushLocal(chunkEvent{eof: true})
-	c.finishDone()
-}
-
-func (c *callSink) deliverError(ctx context.Context, err error) {
-	if c.remote {
-		c.remoteMu.Lock()
-		defer c.remoteMu.Unlock()
-		code, msg := "CLIENT_FETCH_FAILED", err.Error()
-		var re *domain.RelayError
-		if errors.As(err, &re) {
-			code, msg = re.Code, re.Message
-		}
-		if ferr := c.svc.store.FinishCall(ctx, c.callID, c.execID, domain.CallFailed, code, msg, c.svc.clock.Now()); ferr != nil {
-			c.svc.log.WarnContext(ctx, "clientexec: record remote call error", "call_id", c.callID, "err", ferr)
-		}
-		c.finishDone()
-		return
-	}
-	deliveredHead := false
-	c.headOnce.Do(func() {
-		c.headCh <- headResult{err: err}
-		deliveredHead = true
-	})
-	if !deliveredHead {
-		c.pushLocal(chunkEvent{err: err})
-	}
-	c.finishDone()
-}
+const bodyPageLimit = 128
 
 // Relay executes spec through one of owner's active browser executors, using
-// the local in-process WebSocket fast path when connected to this replica and
-// falling back to the AEAD-sealed store relay otherwise.
+// the zero-write local in-process WebSocket fast path when connected to this
+// replica and falling back to the AEAD-sealed store relay otherwise.
 func (s *Service) Relay(ctx context.Context, owner kernel.OwnerID, spec domain.CallSpec) (*Relayed, error) {
 	if owner == "" {
 		return nil, &domain.RelayError{Code: "no_executor", Message: "missing owner", NoExecutor: true}
+	}
+	if !s.limits.allowRequest(owner) {
+		return nil, &domain.RelayError{Code: "rate_limited", Message: "request rate limit exceeded", Sent: false, RateLimited: true}
+	}
+	if !s.limits.allowTransfer(owner, int64(len(spec.Body))) {
+		return nil, &domain.RelayError{Code: "rate_limited", Message: "transfer rate limit exceeded", Sent: false, RateLimited: true}
 	}
 	if spec.Timeout <= 0 {
 		if d, ok := ctx.Deadline(); ok {
@@ -212,124 +41,170 @@ func (s *Service) Relay(ctx context.Context, owner kernel.OwnerID, spec domain.C
 	}
 	callID := domain.CallID(rawID)
 
-	if sess, busy := s.pickLocalSession(owner); sess != nil {
-		return s.relayLocal(ctx, sess, callID, spec)
-	} else if busy {
-		return nil, &domain.RelayError{Code: "executor_busy", Message: "browser executor busy", Busy: true}
+	res, triedLocal, sawBusy, err := s.tryLocalRelay(ctx, owner, callID, spec)
+	if triedLocal || err != nil {
+		return res, err
 	}
 
-	return s.relayRemote(ctx, owner, callID, spec)
-}
-
-func (s *Service) pickLocalSession(owner kernel.OwnerID) (picked *localSession, sawBusy bool) {
-	s.mu.Lock()
-	ids := append([]domain.ExecutorID(nil), s.byOwner[owner]...)
-	sessions := make([]*localSession, 0, len(ids))
-	for i := len(ids) - 1; i >= 0; i-- {
-		if sess := s.sessions[ids[i]]; sess != nil {
-			sessions = append(sessions, sess)
+	remoteRes, rerr := s.relayRemote(ctx, owner, callID, spec)
+	if rerr != nil && sawBusy {
+		var re *domain.RelayError
+		if errors.As(rerr, &re) && re.NoExecutor {
+			return nil, &domain.RelayError{Code: "executor_busy", Message: "browser executor busy", Busy: true}
 		}
 	}
-	s.mu.Unlock()
+	return remoteRes, rerr
+}
 
-	for _, sess := range sessions {
-		sess.mu.Lock()
-		closed := sess.closed
-		count := len(sess.active)
-		maxConc := sess.maxConc
-		sess.mu.Unlock()
+func (s *Service) tryLocalRelay(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec) (res *Relayed, handled bool, sawBusy bool, err error) {
+	locals := s.localSessionsFor(owner)
+	for _, ls := range locals {
+		ls.mu.Lock()
+		closed := ls.closed
+		busy := len(ls.active) >= ls.maxConc
+		ls.mu.Unlock()
 		if closed {
 			continue
 		}
-		if count < maxConc {
-			return sess, false
+		if busy {
+			sawBusy = true
+			continue
 		}
-		sawBusy = true
+
+		// Authoritative single read-only snapshot (0 SQL writes, 0 Call/Body rows).
+		sessionLive, callerLive, verr := s.store.VerifyLocalAdmit(ctx, owner, ls.id, ls.epoch, spec.Caller, s.clock.Now())
+		if verr != nil {
+			return nil, true, sawBusy, verr
+		}
+		if !callerLive {
+			return nil, true, sawBusy, &domain.RelayError{
+				Code:       "caller_lost",
+				Message:    "caller lease lost",
+				Sent:       false,
+				CallerLost: true,
+			}
+		}
+		if !sessionLive {
+			ls.conn.Close()
+			continue
+		}
+		r, lerr := s.relayLocal(ctx, ls, callID, spec)
+		if lerr != nil {
+			var re *domain.RelayError
+			if errors.As(lerr, &re) && re.Busy {
+				sawBusy = true
+				continue
+			}
+		}
+		return r, true, sawBusy, lerr
 	}
-	return nil, sawBusy
+	return nil, false, sawBusy, nil
 }
 
-func (s *Service) relayLocal(ctx context.Context, sess *localSession, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
-	sink := &callSink{
-		headCh:     make(chan headResult, 1),
-		wake:       make(chan struct{}, 1),
-		done:       make(chan struct{}),
-		cancelConn: func() { sess.conn.CancelCall(callID) },
-	}
-	sess.mu.Lock()
-	if sess.closed {
-		sess.mu.Unlock()
+func (s *Service) relayLocal(ctx context.Context, ls *localSession, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
+	sink := newLocalSink(callID, ls.id, spec.Caller, func() { ls.conn.CancelCall(callID) })
+
+	ls.mu.Lock()
+	if ls.closed {
+		ls.mu.Unlock()
 		return nil, &domain.RelayError{Code: "no_executor", Message: "browser executor closed", NoExecutor: true}
 	}
-	if len(sess.active) >= sess.maxConc {
-		sess.mu.Unlock()
+	if len(ls.active) >= ls.maxConc {
+		ls.mu.Unlock()
 		return nil, &domain.RelayError{Code: "executor_busy", Message: "browser executor busy", Busy: true}
 	}
-	sess.active[callID] = sink
-	sess.mu.Unlock()
+	ls.active[callID] = sink
+	ls.mu.Unlock()
 
-	if err := sess.conn.SendCall(ctx, callID, spec); err != nil {
-		s.removeCall(sess, callID)
-		sink.finishDone()
-		return nil, &domain.RelayError{Code: "executor_disconnected", Message: err.Error(), Sent: false, ExecutorLost: true}
+	attempted, sendErr := ls.conn.SendCall(ctx, callID, spec)
+	if sendErr != nil {
+		s.removeCall(ls, callID)
+		sink.queue.Close()
+		return nil, &domain.RelayError{
+			Code:         "executor_disconnected",
+			Message:      sendErr.Error(),
+			Sent:         attempted,
+			ExecutorLost: true,
+		}
 	}
 
+	deadline := s.clock.Now().Add(spec.Timeout)
+	headTimer := s.clock.NewTimer(spec.Timeout)
 	var head domain.ResponseHead
 	select {
 	case res := <-sink.headCh:
+		headTimer.Stop()
 		if res.err != nil {
-			s.removeCall(sess, callID)
-			sink.finishDone()
+			s.removeCall(ls, callID)
+			sink.queue.Close()
 			return nil, res.err
 		}
 		head = res.head
+	case <-headTimer.C():
+		s.removeCall(ls, callID)
+		sink.queue.Close()
+		ls.conn.CancelCall(callID)
+		return nil, &domain.RelayError{Code: "request_timeout", Message: "browser relay timed out waiting for head", Sent: true, Timeout: true}
 	case <-ctx.Done():
-		s.removeCall(sess, callID)
-		sink.finishDone()
-		sess.conn.CancelCall(callID)
+		headTimer.Stop()
+		s.removeCall(ls, callID)
+		sink.queue.Close()
+		ls.conn.CancelCall(callID)
 		return nil, ctx.Err()
 	}
 
+	owner := ls.owner
 	body := func(yield func([]byte, error) bool) {
+		sw := relayapp.NewStreamWaiter(s.clock, deadline, 0)
 		defer func() {
-			s.removeCall(sess, callID)
-			sink.finishDone()
+			sw.Stop()
+			s.removeCall(ls, callID)
+			sink.queue.Close()
 		}()
 		for {
-			if ev, ok := sink.popLocal(); ok {
-				if ev.eof {
+			data, done, qerr, ok := sink.queue.Pop()
+			if ok {
+				if len(data) > 0 {
+					if !s.limits.allowTransfer(owner, int64(len(data))) {
+						ls.conn.CancelCall(callID)
+						yield(nil, &domain.RelayError{
+							Code:        "rate_limited",
+							Message:     "transfer rate limit exceeded",
+							Sent:        true,
+							RateLimited: true,
+						})
+						return
+					}
+					if !yield(data, nil) {
+						ls.conn.CancelCall(callID)
+						return
+					}
+				}
+				if qerr != nil {
+					if errors.Is(qerr, relayapp.ErrByteQueueOverflow) {
+						qerr = &domain.RelayError{
+							Code:    "buffer_overflow",
+							Message: "local response stream buffer exceeded",
+							Sent:    true,
+						}
+					}
+					yield(nil, qerr)
 					return
 				}
-				if ev.err != nil {
-					yield(nil, ev.err)
-					return
-				}
-				if !yield(ev.data, nil) {
-					sess.conn.CancelCall(callID)
+				if done {
 					return
 				}
 				continue
 			}
-			select {
-			case <-sink.wake:
-			case <-sink.done:
-				// Drain all remaining queued chunks and any terminal error/EOF
-				// pushed before finishDone closed done.
-				for {
-					ev, ok := sink.popLocal()
-					if !ok || ev.eof {
-						return
-					}
-					if ev.err != nil {
-						yield(nil, ev.err)
-						return
-					}
-					if !yield(ev.data, nil) {
-						return
-					}
-				}
-			case <-ctx.Done():
-				sess.conn.CancelCall(callID)
+			switch sw.Wait(ctx, sink.queue.Notify(), nil) {
+			case relayapp.WaitWoken:
+				continue
+			case relayapp.WaitDeadline:
+				ls.conn.CancelCall(callID)
+				yield(nil, &domain.RelayError{Code: "request_timeout", Message: "browser relay deadline exceeded", Sent: true, Timeout: true})
+				return
+			case relayapp.WaitCtxDone:
+				ls.conn.CancelCall(callID)
 				yield(nil, ctx.Err())
 				return
 			}
@@ -340,138 +215,294 @@ func (s *Service) relayLocal(ctx context.Context, sess *localSession, callID dom
 
 func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
 	now := s.clock.Now()
-	leases, err := s.store.ActiveLeases(ctx, owner, now)
+	sessions, err := s.store.ActiveSessions(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	if len(leases) == 0 {
+	if len(sessions) == 0 {
 		return nil, &domain.RelayError{Code: "no_executor", Message: "no active browser executor", NoExecutor: true}
 	}
-	execID := leases[0].ExecutorID
 	sealed, err := s.sealer.Seal(string(callID), spec.Header)
 	if err != nil {
 		return nil, fmt.Errorf("clientexec/app: seal headers: %w", err)
 	}
-	stored := domain.StoredCall{
-		ID:             callID,
-		ExecutorID:     execID,
-		Owner:          owner,
-		Method:         spec.Method,
-		URL:            spec.URL,
-		AllowedBaseURL: spec.AllowedBaseURL,
-		SealedHeaders:  domain.SealedHeaders(sealed),
-		Body:           spec.Body,
-		TimeoutMs:      spec.Timeout.Milliseconds(),
-		State:          domain.CallPending,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
-	if err := s.store.EnqueueCall(ctx, stored); err != nil {
-		return nil, err
+	deadline := now.Add(spec.Timeout)
+
+	// Subscribe to callTopic and liveness hints BEFORE EnqueueCall so no
+	// immediate completion or holder crash notification is missed.
+	wake, unsubCall := s.store.WatchCall(ctx, callID)
+	livenessWake, unsubLive := s.watchLiveness(ctx)
+	unsub := func() {
+		unsubCall()
+		unsubLive()
 	}
 
-	wake, unsub := s.store.WatchCall(ctx, callID)
+	var chosen domain.Session
+	enqueued := false
+	for _, cand := range sessions {
+		stored := domain.StoredCall{
+			ID:            callID,
+			ExecutorID:    cand.ExecutorID,
+			Owner:         owner,
+			Epoch:         cand.Epoch,
+			Caller:        spec.Caller,
+			Method:        spec.Method,
+			URL:           spec.URL,
+			BoundURL:      spec.AllowedBaseURL,
+			SealedHeaders: domain.SealedHeaders(sealed),
+			ReqBody:       spec.Body,
+			Deadline:      deadline,
+			State:         domain.CallQueued,
+			CreatedAt:     now,
+		}
+		err = s.store.EnqueueCall(ctx, stored, cand.LeaseRef(), s.clock.Now())
+		if err == nil {
+			chosen = cand
+			enqueued = true
+			break
+		}
+		if errors.Is(err, domain.ErrCallerLost) {
+			unsub()
+			return nil, &domain.RelayError{Code: "caller_lost", Message: "caller lease lost", Sent: false, CallerLost: true}
+		}
+		if errors.Is(err, domain.ErrNoExecutor) {
+			continue
+		}
+		unsub()
+		return nil, err
+	}
+	if !enqueued {
+		unsub()
+		return nil, &domain.RelayError{Code: "no_executor", Message: "no active browser executor", NoExecutor: true}
+	}
+
+	sw := relayapp.NewStreamWaiter(s.clock, deadline, remoteStreamResync)
 	var (
 		head      domain.ResponseHead
 		preChunks []domain.ResponseChunk
-		terminal  domain.CallState
+		terminal  bool
 		termErr   error
 	)
 	for {
-		call, chunks, rerr := s.store.ReadCall(ctx, callID, 0)
+		call, chunks, holderLive, rerr := s.store.ReadCallPage(ctx, callID, 0, bodyPageLimit)
 		if rerr != nil {
+			sw.Stop()
 			unsub()
+			if ctx.Err() != nil {
+				return nil, s.attributeRelayTimeout(ctx, callID, false, spec.TimeoutCause, context.Cause(ctx))
+			}
 			return nil, rerr
+		}
+		if !call.State.Terminal() && !holderLive {
+			settled, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now())
+			if serr == nil {
+				call = settled
+			}
 		}
 		if call.StatusCode > 0 {
 			head = domain.ResponseHead{Status: call.StatusCode, Header: call.RespHeader}
 			preChunks = chunks
-			if call.State.Terminal() {
-				terminal = call.State
-				if call.State == domain.CallFailed {
-					termErr = classifyBrowserError(call.ErrCode, call.ErrMessage)
-				} else if call.State == domain.CallCanceled {
-					termErr = &domain.RelayError{Code: "canceled", Message: "call canceled", Sent: true}
-				}
+			if call.State.Terminal() && len(chunks) < bodyPageLimit {
+				terminal = true
+				termErr = classifyStoredOutcome(call.Outcome, call.Dispatched, call.ErrCode, call.ErrMessage)
 			}
 			break
 		}
 		if call.State.Terminal() {
+			sw.Stop()
 			unsub()
-			if call.State == domain.CallFailed {
-				return nil, classifyBrowserError(call.ErrCode, call.ErrMessage)
+			if cerr := classifyStoredOutcome(call.Outcome, call.Dispatched, call.ErrCode, call.ErrMessage); cerr != nil {
+				return nil, cerr
 			}
-			return nil, &domain.RelayError{Code: "canceled", Message: "call canceled before response", Sent: call.State != domain.CallPending}
+			return nil, &domain.RelayError{Code: "protocol_error", Message: "response ended before status head", Sent: call.Dispatched}
 		}
-		timer := s.clock.NewTimer(remotePollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+
+		switch sw.Wait(ctx, wake, livenessWake) {
+		case relayapp.WaitCtxDone:
+			sw.Stop()
 			unsub()
-			if ferr := s.store.FinishCall(ctx, callID, execID, domain.CallCanceled, "canceled", "", s.clock.Now()); ferr != nil {
-				s.log.WarnContext(ctx, "clientexec: cancel remote call", "call_id", callID, "err", ferr)
+			return nil, s.attributeRelayTimeout(ctx, callID, false, spec.TimeoutCause, context.Cause(ctx))
+		case relayapp.WaitDeadline:
+			if _, serr := s.store.SettleOverdueCall(ctx, callID, s.clock.Now()); serr != nil && ctx.Err() == nil {
+				s.log.WarnContext(ctx, "clientexec: settle overdue call", "call_id", callID, "err", serr)
 			}
-			return nil, ctx.Err()
-		case <-wake:
-			timer.Stop()
-		case <-timer.C():
+		case relayapp.WaitWoken, relayapp.WaitExtra, relayapp.WaitResync:
 		}
 	}
 
+	execID := chosen.ExecutorID
 	body := func(yield func([]byte, error) bool) {
-		defer unsub()
-		cancelRemote := func() {
-			if err := s.store.FinishCall(ctx, callID, execID, domain.CallCanceled, "canceled", "", s.clock.Now()); err != nil {
-				s.log.WarnContext(ctx, "clientexec: cancel remote call", "call_id", callID, "err", err)
-			}
-		}
-		var lastSeq int64
+		defer func() {
+			sw.Stop()
+			unsub()
+		}()
+		var lastSeq kernel.Seq
 		for _, ch := range preChunks {
 			lastSeq = ch.Seq
+			if !s.limits.allowTransfer(owner, int64(len(ch.Data))) {
+				go s.cancelRemoteDetached(ctx, callID)
+				yield(nil, &domain.RelayError{Code: "rate_limited", Message: "transfer rate limit exceeded", Sent: true, RateLimited: true})
+				return
+			}
 			if !yield(ch.Data, nil) {
-				cancelRemote()
+				go s.cancelRemoteDetached(ctx, callID)
 				return
 			}
 		}
-		if terminal != "" {
+		if terminal {
 			if termErr != nil {
 				yield(nil, termErr)
 			}
 			return
 		}
 		for {
-			call, chunks, rerr := s.store.ReadCall(ctx, callID, lastSeq)
+			call, chunks, holderLive, rerr := s.store.ReadCallPage(ctx, callID, lastSeq, bodyPageLimit)
 			if rerr != nil {
+				if ctx.Err() != nil {
+					yield(nil, s.attributeRelayTimeout(ctx, callID, true, spec.TimeoutCause, context.Cause(ctx)))
+					return
+				}
 				yield(nil, rerr)
 				return
 			}
+			if !call.State.Terminal() && !holderLive {
+				settled, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now())
+				if serr == nil {
+					call = settled
+				}
+			}
 			for _, ch := range chunks {
 				lastSeq = ch.Seq
+				if !s.limits.allowTransfer(owner, int64(len(ch.Data))) {
+					go s.cancelRemoteDetached(ctx, callID)
+					yield(nil, &domain.RelayError{Code: "rate_limited", Message: "transfer rate limit exceeded", Sent: true, RateLimited: true})
+					return
+				}
 				if !yield(ch.Data, nil) {
-					cancelRemote()
+					go s.cancelRemoteDetached(ctx, callID)
 					return
 				}
 			}
+			if len(chunks) == bodyPageLimit {
+				continue
+			}
 			if call.State.Terminal() {
-				if call.State == domain.CallFailed {
-					yield(nil, classifyBrowserError(call.ErrCode, call.ErrMessage))
-				} else if call.State == domain.CallCanceled {
-					yield(nil, &domain.RelayError{Code: "canceled", Message: "call canceled", Sent: true})
+				if cerr := classifyStoredOutcome(call.Outcome, call.Dispatched, call.ErrCode, call.ErrMessage); cerr != nil {
+					yield(nil, cerr)
 				}
 				return
 			}
-			timer := s.clock.NewTimer(remotePollInterval)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				cancelRemote()
-				yield(nil, ctx.Err())
+			switch sw.Wait(ctx, wake, livenessWake) {
+			case relayapp.WaitCtxDone:
+				yield(nil, s.attributeRelayTimeout(ctx, callID, true, spec.TimeoutCause, context.Cause(ctx)))
 				return
-			case <-wake:
-				timer.Stop()
-			case <-timer.C():
+			case relayapp.WaitDeadline:
+				if _, serr := s.store.SettleOverdueCall(ctx, callID, s.clock.Now()); serr != nil && ctx.Err() == nil {
+					s.log.WarnContext(ctx, "clientexec: settle overdue streaming call", "call_id", callID, "executor_id", execID, "err", serr)
+				}
+			case relayapp.WaitWoken, relayapp.WaitExtra, relayapp.WaitResync:
 			}
 		}
 	}
 	return &Relayed{Status: head.Status, Header: head.Header, Body: body}, nil
+}
+
+func (s *Service) watchLiveness(ctx context.Context) (<-chan struct{}, func()) {
+	subCtx, cancel := context.WithCancel(ctx)
+	hints := s.db.Hints().Subscribe(subCtx, store.LivenessTopic)
+	wake := make(chan struct{}, 1)
+	go func() {
+		for range hints {
+			select {
+			case wake <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	return wake, cancel
+}
+
+func (s *Service) cancelRemoteDetached(ctx context.Context, callID domain.CallID) {
+	dctx, done := relayapp.DetachedContext(ctx, s.clock, cleanupTimeout)
+	defer done()
+	if _, err := s.store.ConfirmCancel(dctx, callID, s.clock.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.log.WarnContext(dctx, "clientexec: cancel remote call", "call_id", callID, "err", err)
+	}
+}
+
+// attributeRelayTimeout resolves timeout attribution for a remote call when
+// ctx was canceled by the caller's own attempt timer (Observation.TimeoutCause).
+// Sent=false (MaybeSent=false) is returned ONLY when ConfirmCancel proves the
+// call was canceled or settled before dispatch (dispatched=0).
+func (s *Service) attributeRelayTimeout(ctx context.Context, callID domain.CallID, headReceived bool, timeoutCause *atomic.Pointer[error], err error) error {
+	isAttemptTimer := false
+	if timeoutCause != nil {
+		if tc := timeoutCause.Load(); tc != nil && *tc != nil && context.Cause(ctx) == *tc {
+			isAttemptTimer = true
+		}
+	}
+	if !isAttemptTimer {
+		go s.cancelRemoteDetached(ctx, callID)
+		if err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
+
+	dctx, done := relayapp.DetachedContext(ctx, s.clock, cleanupTimeout)
+	defer done()
+	res, cerr := s.store.ConfirmCancel(dctx, callID, s.clock.Now())
+	if cerr != nil {
+		if !errors.Is(cerr, store.ErrNotFound) {
+			s.log.WarnContext(dctx, "clientexec: confirm cancel on timeout", "call_id", callID, "err", cerr)
+		}
+		if err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
+	if !headReceived && res.CanceledBeforeDispatch {
+		return &domain.RelayError{
+			Code:    "dispatch_timeout",
+			Message: "call canceled before dispatch",
+			Sent:    false,
+			Timeout: true,
+		}
+	}
+	if res.Ended {
+		if classified := classifyStoredOutcome(res.Outcome, res.Dispatched || headReceived, res.ErrCode, res.ErrMessage); classified != nil {
+			return classified
+		}
+	}
+	return &domain.RelayError{
+		Code:    "request_timeout",
+		Message: "browser relay timed out after dispatch",
+		Sent:    true,
+		Timeout: true,
+	}
+}
+
+func classifyStoredOutcome(outcome domain.CallOutcome, dispatched bool, errCode, errMsg string) error {
+	switch outcome {
+	case domain.OutcomeNone, domain.OutcomeOK:
+		return nil
+	case domain.OutcomeCallerLost:
+		return &domain.RelayError{Code: "caller_lost", Message: errMsg, Sent: dispatched, CallerLost: true}
+	case domain.OutcomeAbandoned:
+		return &domain.RelayError{Code: "executor_disconnected", Message: errMsg, Sent: false, ExecutorLost: true}
+	case domain.OutcomeExecutorLost:
+		return &domain.RelayError{Code: "executor_disconnected", Message: errMsg, Sent: true, ExecutorLost: true}
+	case domain.OutcomeTimedOut:
+		return &domain.RelayError{Code: "request_timeout", Message: errMsg, Sent: dispatched, Timeout: true}
+	case domain.OutcomeCancelled:
+		return &domain.RelayError{Code: "canceled", Message: errMsg, Sent: dispatched}
+	case domain.OutcomeFailed:
+		re := classifyBrowserError(errCode, errMsg)
+		if !dispatched && re.Code == "decrypt_failed" {
+			re.Sent = false
+		}
+		return re
+	default:
+		return &domain.RelayError{Code: "CLIENT_FETCH_FAILED", Message: errMsg, Sent: true}
+	}
 }

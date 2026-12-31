@@ -13,6 +13,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
 // BrowserSender sends model HTTP requests through an active browser executor
@@ -30,15 +31,16 @@ func NewBrowserSender(svc *clientapp.Service, clock kernel.Clock) *BrowserSender
 	return &BrowserSender{
 		svc: svc,
 		guard: domain.Guard{
-			AnyHTTP:         false,
-			MaxRequestBytes: clientdomain.MaxRequestBodyBytes,
-			MaxHeaderBytes:  clientdomain.MaxHeaderBytes,
+			AnyHTTP:          false,
+			BrowserForbidden: true,
+			MaxRequestBytes:  clientdomain.MaxRequestBodyBytes,
+			MaxHeaderBytes:   clientdomain.MaxHeaderBytes,
 		},
 		clock: clock,
 	}
 }
 
-// Ready checks committed durable lease state for t.Owner.
+// Ready checks committed durable session and lease state for t.Owner.
 func (s *BrowserSender) Ready(ctx context.Context, t egress.Target) egress.Readiness {
 	if err := domain.ValidateTarget(t); err != nil || t.Location != domain.LocationBrowser {
 		return domain.NotReady(domain.ReasonLocationInvalid, string(t.Location))
@@ -71,18 +73,25 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	if err := domain.ValidateRequest(r); err != nil {
 		return nil, err
 	}
+	if r.Bound == "" {
+		r.Bound = r.URL
+	}
 	if err := s.guard.Check(r); err != nil {
 		return nil, err
 	}
-	bound := r.Bound
-	if bound == "" {
-		bound = r.URL
-	}
-	if err := clientdomain.ValidateTarget(r.URL, bound); err != nil {
-		if errors.Is(err, clientdomain.ErrMixedContent) {
-			return nil, domain.Refuse(domain.ReasonMixedContent, r.URL)
+
+	var (
+		caller        kernel.LeaseRef
+		releaseCaller func()
+	)
+	if t.Caller != nil {
+		caller = *t.Caller
+	} else {
+		var err error
+		caller, releaseCaller, err = relayapp.HoldPrivateCaller(ctx, s.svc.DB(), s.clock, r.ID)
+		if err != nil {
+			return nil, &domain.Error{Kind: domain.KindInterrupted, MaybeSent: false, Err: err}
 		}
-		return nil, domain.Refuse(domain.ReasonInvalidRequest, err.Error())
 	}
 
 	h := domain.CleanHeader(r.Header)
@@ -102,19 +111,24 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	res, err := s.svc.Relay(ctx, t.Owner, clientdomain.CallSpec{
 		Method:         r.Method,
 		URL:            r.URL,
-		AllowedBaseURL: bound,
+		AllowedBaseURL: r.Bound,
 		Header:         h,
 		Body:           r.Body,
 		Timeout:        timeout,
+		Caller:         caller,
+		TimeoutCause:   obs.TimeoutCause(),
 	})
 	if err != nil {
+		if releaseCaller != nil {
+			releaseCaller()
+		}
 		return nil, browserFailure(ctx, err)
 	}
 	obs.RecordHead(s.clock.Now())
 	return &egress.Response{
 		Status: res.Status,
 		Header: domain.CleanHeader(res.Header),
-		Body:   relayBody(ctx, res.Body),
+		Body:   relayBody(ctx, res.Body, releaseCaller),
 	}, nil
 }
 
@@ -122,9 +136,17 @@ func browserFailure(ctx context.Context, err error) error {
 	var re *clientdomain.RelayError
 	if errors.As(err, &re) {
 		switch {
+		case re.CallerLost:
+			e := domain.Refuse(domain.ReasonCallerLost, "")
+			e.Err = errors.Join(e.Err, err)
+			return e
 		case re.NoExecutor:
 			return domain.Refuse(domain.ReasonNoBrowserExecutor, re.Message)
 		case re.Busy:
+			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
+		case re.RateLimited && !re.Sent:
+			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
+		case re.Timeout && !re.Sent:
 			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
 		case !re.Sent && re.ExecutorLost:
 			return domain.Refuse(domain.ReasonNoBrowserExecutor, re.Message)
@@ -146,8 +168,11 @@ func browserFailure(ctx context.Context, err error) error {
 	return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 }
 
-func relayBody(ctx context.Context, body iter.Seq2[[]byte, error]) iter.Seq2[[]byte, error] {
+func relayBody(ctx context.Context, body iter.Seq2[[]byte, error], release func()) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
+		if release != nil {
+			defer release()
+		}
 		for chunk, err := range body {
 			if err != nil {
 				yield(nil, browserFailure(ctx, err))

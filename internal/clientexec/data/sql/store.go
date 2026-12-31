@@ -1,14 +1,12 @@
-// Package sql persists browser executor leases and cross-replica relay calls on
-// the dual-engine store seam (SQLite and PostgreSQL).
+// Package sql persists browser executor sessions and cross-replica relay calls
+// on the dual-engine store seam (SQLite and PostgreSQL).
 package sql
 
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"io/fs"
-	"net/http"
 	"strings"
 	"time"
 
@@ -39,6 +37,12 @@ func sub(dir string) fs.FS {
 	return f
 }
 
+const (
+	bodyTable = "clientexec_bodies"
+	chunkType = "chunk"
+	chunkVer  = 1
+)
+
 // Store implements app.Store over store.DB.
 type Store struct {
 	db store.DB
@@ -54,187 +58,53 @@ func New(db store.DB) *Store {
 func execTopic(id domain.ExecutorID) string { return "clientexec/exec/" + string(id) }
 func callTopic(id domain.CallID) string     { return "clientexec/call/" + string(id) }
 
-const cleanupTimeout = 5 * time.Second
+var (
+	errSessionNotMatched = errors.New("clientexec/sql: session did not match")
+	errVersionConflict   = errors.New("clientexec/sql: version conflict")
+)
 
-// cleanupCtx bounds post-disconnect/post-cancel durable writes when the caller's
-// request context has already been canceled.
-func cleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
-	if ctx.Err() == nil {
-		return ctx, func() {}
+func leaseMap(s store.Snapshot, db store.DB, keys []string) (map[string]store.LeaseInfo, error) {
+	if len(keys) == 0 {
+		return nil, nil
 	}
-	return context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-}
-
-func (s *Store) RegisterLease(ctx context.Context, lease domain.Lease) error {
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		q := query.Of(tx)
-		_, err := q.Exec(`
-			INSERT INTO client_executor_leases
-				(executor_id, owner_id, instance_id, holder_id, expires_at_ms, created_at_ms)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (executor_id) DO UPDATE SET
-				owner_id = excluded.owner_id,
-				instance_id = excluded.instance_id,
-				holder_id = excluded.holder_id,
-				expires_at_ms = excluded.expires_at_ms
-		`, string(lease.ExecutorID), string(lease.Owner), string(lease.InstanceID),
-			lease.Holder, lease.ExpiresAt.UnixMilli(), lease.CreatedAt.UnixMilli())
-		return err
-	})
-}
-
-func (s *Store) RenewLease(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID, now, expiresAt time.Time) (bool, error) {
-	var ok bool
-	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		q := query.Of(tx)
-		res, err := q.Exec(`
-			UPDATE client_executor_leases
-			SET expires_at_ms = ?
-			WHERE executor_id = ? AND owner_id = ? AND instance_id = ? AND expires_at_ms > ?
-		`, expiresAt.UnixMilli(), string(id), string(owner), string(instance), now.UnixMilli())
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		renewed := n > 0
-		tx.OnCommit(func() { ok = renewed })
-		return nil
-	})
-	return ok, err
-}
-
-func (s *Store) RevokeLease(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID) (bool, error) {
-	ctx, cancel := cleanupCtx(ctx)
-	defer cancel()
-	var ok bool
-	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		q := query.Of(tx)
-		var (
-			res query.Result
-			err error
-		)
-		if instance != "" {
-			res, err = q.Exec(`
-				DELETE FROM client_executor_leases
-				WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
-			`, string(id), string(owner), string(instance))
-		} else {
-			res, err = q.Exec(`
-				DELETE FROM client_executor_leases
-				WHERE executor_id = ? AND owner_id = ?
-			`, string(id), string(owner))
-		}
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		removed := n > 0
-		if removed {
-			if err := s.db.Hints().Publish(tx, execTopic(id), []byte("revoked")); err != nil {
-				return err
-			}
-		}
-		tx.OnCommit(func() { ok = removed })
-		return nil
-	})
-	return ok, err
-}
-
-func (s *Store) ActiveLeases(ctx context.Context, owner kernel.OwnerID, now time.Time) ([]domain.Lease, error) {
-	var out []domain.Lease
-	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
-		out = nil
-		rows, err := query.Of(snap).Query(`
-			SELECT executor_id, owner_id, instance_id, holder_id, expires_at_ms, created_at_ms
-			FROM client_executor_leases
-			WHERE owner_id = ? AND expires_at_ms > ?
-			ORDER BY expires_at_ms DESC, created_at_ms DESC
-		`, string(owner), now.UnixMilli())
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }() // read-only cursor close
-		for rows.Next() {
-			var (
-				execID, ownerID, instID, holder string
-				expMs, createdMs                int64
-			)
-			if err := rows.Scan(&execID, &ownerID, &instID, &holder, &expMs, &createdMs); err != nil {
-				return err
-			}
-			out = append(out, domain.Lease{
-				ExecutorID: domain.ExecutorID(execID),
-				Owner:      kernel.OwnerID(ownerID),
-				InstanceID: domain.InstanceID(instID),
-				Holder:     holder,
-				ExpiresAt:  time.UnixMilli(expMs).UTC(),
-				CreatedAt:  time.UnixMilli(createdMs).UTC(),
-			})
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
-func (s *Store) EnqueueCall(ctx context.Context, call domain.StoredCall) error {
-	body := call.Body
-	if body == nil {
-		body = []byte{}
+	infos, err := db.Leases().Get(s, keys...)
+	if err != nil {
+		return nil, err
 	}
-	sealed := []byte(call.SealedHeaders)
-	if sealed == nil {
-		sealed = []byte{}
+	byKey := make(map[string]store.LeaseInfo, len(infos))
+	for _, info := range infos {
+		byKey[info.Ref.Key] = info
 	}
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		_, err := query.Of(tx).Exec(`
-			INSERT INTO client_executor_calls
-				(call_id, executor_id, owner_id, method, url, allowed_base_url,
-				 sealed_headers, body, timeout_ms, state, status_code, resp_headers_json,
-				 err_code, err_message, created_at_ms, updated_at_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', '', '', ?, ?)
-		`, string(call.ID), string(call.ExecutorID), string(call.Owner), call.Method, call.URL,
-			call.AllowedBaseURL, sealed, body, call.TimeoutMs, string(domain.CallPending),
-			call.CreatedAt.UnixMilli(), call.UpdatedAt.UnixMilli())
-		if err != nil {
-			return err
-		}
-		return s.db.Hints().Publish(tx, execTopic(call.ExecutorID), []byte(call.ID))
-	})
+	return byKey, nil
 }
 
-func (s *Store) ClaimPendingCalls(ctx context.Context, id domain.ExecutorID, limit int, now time.Time) ([]domain.StoredCall, error) {
-	if limit <= 0 {
-		limit = 1
-	}
-	var claimed []domain.StoredCall
+func (s *Store) AttachSession(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID, now, expiresAt time.Time, maxPerOwner int) (domain.Session, error) {
+	var out domain.Session
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
 		rows, err := q.Query(`
-			SELECT call_id, executor_id, owner_id, method, url, allowed_base_url,
-			       sealed_headers, body, timeout_ms, state, status_code, resp_headers_json,
-			       err_code, err_message, created_at_ms, updated_at_ms
-			FROM client_executor_calls
-			WHERE executor_id = ? AND state = ?
-			ORDER BY created_at_ms ASC
-			LIMIT ?
-		`, string(id), string(domain.CallPending), int64(limit))
+			SELECT executor_id, epoch, expires_at_ms
+			FROM clientexec_sessions
+			WHERE owner_id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+			string(owner))
 		if err != nil {
 			return err
 		}
-		var candidates []domain.StoredCall
+		type existing struct {
+			id    domain.ExecutorID
+			epoch int64
+			expMs int64
+		}
+		var cand []existing
 		for rows.Next() {
-			c, err := scanCall(rows)
-			if err != nil {
+			var e existing
+			var eid string
+			if err := rows.Scan(&eid, &e.epoch, &e.expMs); err != nil {
 				_ = rows.Close() // closing cursor on scan error
 				return err
 			}
-			candidates = append(candidates, c)
+			e.id = domain.ExecutorID(eid)
+			cand = append(cand, e)
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close() // closing cursor on iteration error
@@ -243,13 +113,138 @@ func (s *Store) ClaimPendingCalls(ctx context.Context, id domain.ExecutorID, lim
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		var batch []domain.StoredCall
-		for _, c := range candidates {
-			res, err := q.Exec(`
-				UPDATE client_executor_calls
-				SET state = ?, updated_at_ms = ?
-				WHERE call_id = ? AND state = ?
-			`, string(domain.CallDispatched), now.UnixMilli(), string(c.ID), string(domain.CallPending))
+
+		if len(cand) > 0 && maxPerOwner > 0 {
+			keys := make([]string, len(cand))
+			for i, c := range cand {
+				keys[i] = domain.LeaseKey(c.id)
+			}
+			byKey, err := leaseMap(tx, s.db, keys)
+			if err != nil {
+				return err
+			}
+			liveCount := 0
+			nowMs := now.UnixMilli()
+			for _, c := range cand {
+				info, ok := byKey[domain.LeaseKey(c.id)]
+				if c.expMs > nowMs && ok && info.Live && info.Ref.Gen == c.epoch {
+					liveCount++
+				}
+			}
+			if liveCount >= maxPerOwner {
+				return domain.ErrTooManySessions
+			}
+		}
+
+		ref, err := s.db.Leases().Acquire(tx, domain.LeaseKey(id))
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(`
+			INSERT INTO clientexec_sessions
+				(executor_id, owner_id, instance_id, epoch, expires_at_ms, created_at_ms)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, string(id), string(owner), string(instance), ref.Gen, expiresAt.UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		sess := domain.Session{
+			ExecutorID: id,
+			Owner:      owner,
+			InstanceID: instance,
+			Epoch:      ref.Gen,
+			ExpiresAt:  expiresAt.UTC(),
+			CreatedAt:  now.UTC(),
+		}
+		tx.OnCommit(func() { out = sess })
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) RenewSession(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID, now, expiresAt time.Time) (bool, error) {
+	var ok bool
+	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		q := query.Of(tx)
+		var (
+			gotOwner, gotInstance string
+			epoch, expMs          int64
+		)
+		err := q.QueryRow(`
+			SELECT owner_id, instance_id, epoch, expires_at_ms
+			FROM clientexec_sessions
+			WHERE executor_id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+			string(id)).Scan(&gotOwner, &gotInstance, &epoch, &expMs)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if kernel.OwnerID(gotOwner) != owner || domain.InstanceID(gotInstance) != instance {
+			return nil
+		}
+		key := domain.LeaseKey(id)
+		infos, err := s.db.Leases().Get(tx, key)
+		if err != nil {
+			return err
+		}
+		live := len(infos) == 1 && infos[0].Live && infos[0].Ref.Gen == epoch
+		if !live || expMs <= now.UnixMilli() {
+			if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(id)); err != nil {
+				return err
+			}
+			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
+				return err
+			}
+			if len(infos) == 1 && !infos[0].Live {
+				if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+					return ferr
+				}
+			} else if live {
+				if rerr := s.db.Leases().Release(tx, infos[0].Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+					return rerr
+				}
+				if err := s.db.Hints().Publish(tx, execTopic(id), []byte("expired")); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if _, err := q.Exec(`UPDATE clientexec_sessions SET expires_at_ms = ? WHERE executor_id = ?`,
+			expiresAt.UnixMilli(), string(id)); err != nil {
+			return err
+		}
+		tx.OnCommit(func() { ok = true })
+		return nil
+	})
+	return ok, err
+}
+
+func (s *Store) DetachSession(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, holderRef kernel.LeaseRef, now time.Time) error {
+	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		q := query.Of(tx)
+		if _, err := q.Exec(`
+			DELETE FROM clientexec_sessions
+			WHERE executor_id = ? AND owner_id = ? AND epoch = ?
+		`, string(id), string(owner), holderRef.Gen); err != nil {
+			return err
+		}
+		if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
+			return err
+		}
+		if rerr := s.db.Leases().Release(tx, holderRef); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+			return rerr
+		}
+		return s.db.Hints().Publish(tx, execTopic(id), []byte("detached"))
+	}, store.FencedRelease(holderRef))
+	if errors.Is(err, store.ErrLeaseLost) {
+		// Lease was already released (e.g. remote Revoke or process stop);
+		// ensure no session row or open calls remain for this epoch.
+		return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			res, err := query.Of(tx).Exec(`
+				DELETE FROM clientexec_sessions
+				WHERE executor_id = ? AND owner_id = ? AND epoch = ?
+			`, string(id), string(owner), holderRef.Gen)
 			if err != nil {
 				return err
 			}
@@ -257,176 +252,390 @@ func (s *Store) ClaimPendingCalls(ctx context.Context, id domain.ExecutorID, lim
 			if err != nil {
 				return err
 			}
-			if n == 1 {
-				c.State = domain.CallDispatched
-				c.UpdatedAt = now
-				batch = append(batch, c)
-			}
-		}
-		tx.OnCommit(func() { claimed = batch })
-		return nil
-	})
-	return claimed, err
-}
-
-func (s *Store) CanceledCalls(ctx context.Context, ids []domain.CallID) ([]domain.CallID, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, string(domain.CallCanceled))
-	placeholders := make([]string, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args = append(args, string(id))
-	}
-	sqlText := `SELECT call_id FROM client_executor_calls WHERE state = ? AND call_id IN (` + strings.Join(placeholders, ",") + `)`
-	var out []domain.CallID
-	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
-		out = nil
-		rows, err := query.Of(snap).Query(sqlText, args...)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }() // read-only cursor close
-		for rows.Next() {
-			var cid string
-			if err := rows.Scan(&cid); err != nil {
+			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
 				return err
 			}
-			out = append(out, domain.CallID(cid))
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
-func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, status int, header http.Header, now time.Time) error {
-	raw, err := json.Marshal(header)
-	if err != nil {
-		return err
+			if n > 0 {
+				return s.db.Hints().Publish(tx, execTopic(id), []byte("detached"))
+			}
+			return nil
+		})
 	}
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		_, err := query.Of(tx).Exec(`
-			UPDATE client_executor_calls
-			SET state = ?, status_code = ?, resp_headers_json = ?, updated_at_ms = ?
-			WHERE call_id = ? AND state IN (?, ?)
-		`, string(domain.CallStreaming), int64(status), string(raw), now.UnixMilli(),
-			string(id), string(domain.CallPending), string(domain.CallDispatched))
-		if err != nil {
-			return err
-		}
-		return s.db.Hints().Publish(tx, callTopic(id), []byte("head"))
-	})
+	return err
 }
 
-func (s *Store) AppendChunk(ctx context.Context, id domain.CallID, seq int64, data []byte) error {
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		_, err := query.Of(tx).Exec(`
-			INSERT INTO client_executor_chunks (call_id, seq, data)
-			VALUES (?, ?, ?)
-			ON CONFLICT (call_id, seq) DO NOTHING
-		`, string(id), seq, data)
+func (s *Store) RevokeSession(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID, now time.Time) (bool, error) {
+	var (
+		epoch int64
+		found bool
+	)
+	if err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		found = false
+		var (
+			gotEpoch int64
+			err      error
+		)
+		if instance != "" {
+			err = query.Of(snap).QueryRow(`
+				SELECT epoch FROM clientexec_sessions
+				WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
+			`, string(id), string(owner), string(instance)).Scan(&gotEpoch)
+		} else {
+			err = query.Of(snap).QueryRow(`
+				SELECT epoch FROM clientexec_sessions
+				WHERE executor_id = ? AND owner_id = ?
+			`, string(id), string(owner)).Scan(&gotEpoch)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		return s.db.Hints().Publish(tx, callTopic(id), []byte("chunk"))
-	})
-}
+		epoch = gotEpoch
+		found = true
+		return nil
+	}); err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
 
-func (s *Store) FinishCall(ctx context.Context, id domain.CallID, execID domain.ExecutorID, state domain.CallState, errCode, errMsg string, now time.Time) error {
-	ctx, cancel := cleanupCtx(ctx)
-	defer cancel()
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		res, err := query.Of(tx).Exec(`
-			UPDATE client_executor_calls
-			SET state = ?, err_code = ?, err_message = ?, updated_at_ms = ?
-			WHERE call_id = ? AND state NOT IN (?, ?, ?)
-		`, string(state), errCode, errMsg, now.UnixMilli(),
-			string(id), string(domain.CallDone), string(domain.CallFailed), string(domain.CallCanceled))
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
+	holderRef := kernel.LeaseRef{Key: domain.LeaseKey(id), Gen: epoch}
+	var removed bool
+	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		n, err := deleteMatchingSessionTx(tx, owner, id, instance)
 		if err != nil {
 			return err
 		}
 		if n == 0 {
-			return nil
+			return errSessionNotMatched
 		}
-		if err := s.db.Hints().Publish(tx, callTopic(id), []byte(state)); err != nil {
+		if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
 			return err
 		}
-		if state == domain.CallCanceled && execID != "" {
-			return s.db.Hints().Publish(tx, execTopic(execID), []byte("cancel:"+string(id)))
+		if rerr := s.db.Leases().Release(tx, holderRef); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+			return rerr
+		}
+		if err := s.db.Hints().Publish(tx, execTopic(id), []byte("revoked")); err != nil {
+			return err
+		}
+		tx.OnCommit(func() { removed = true })
+		return nil
+	}, store.FencedRelease(holderRef))
+	if errors.Is(err, errSessionNotMatched) {
+		return false, nil
+	}
+	if errors.Is(err, store.ErrLeaseLost) {
+		err = s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			n, err := deleteMatchingSessionTx(tx, owner, id, instance)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return nil
+			}
+			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
+				return err
+			}
+			if err := s.db.Hints().Publish(tx, execTopic(id), []byte("revoked")); err != nil {
+				return err
+			}
+			tx.OnCommit(func() { removed = true })
+			return nil
+		})
+	}
+	return removed, err
+}
+
+func deleteMatchingSessionTx(tx store.Tx, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID) (int64, error) {
+	q := query.Of(tx)
+	var (
+		res query.Result
+		err error
+	)
+	if instance != "" {
+		res, err = q.Exec(`
+			DELETE FROM clientexec_sessions
+			WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
+		`, string(id), string(owner), string(instance))
+	} else {
+		res, err = q.Exec(`
+			DELETE FROM clientexec_sessions
+			WHERE executor_id = ? AND owner_id = ?
+		`, string(id), string(owner))
+	}
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) ActiveSessions(ctx context.Context, owner kernel.OwnerID, now time.Time) ([]domain.Session, error) {
+	var out []domain.Session
+	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		out = nil
+		rows, err := query.Of(snap).Query(`
+			SELECT executor_id, owner_id, instance_id, epoch, expires_at_ms, created_at_ms
+			FROM clientexec_sessions
+			WHERE owner_id = ? AND expires_at_ms > ?
+			ORDER BY expires_at_ms DESC, created_at_ms DESC
+		`, string(owner), now.UnixMilli())
+		if err != nil {
+			return err
+		}
+		var cand []domain.Session
+		for rows.Next() {
+			var (
+				execID, ownerID, instID string
+				epoch, expMs, createdMs int64
+			)
+			if err := rows.Scan(&execID, &ownerID, &instID, &epoch, &expMs, &createdMs); err != nil {
+				_ = rows.Close() // closing cursor on scan error
+				return err
+			}
+			cand = append(cand, domain.Session{
+				ExecutorID: domain.ExecutorID(execID),
+				Owner:      kernel.OwnerID(ownerID),
+				InstanceID: domain.InstanceID(instID),
+				Epoch:      epoch,
+				ExpiresAt:  time.UnixMilli(expMs).UTC(),
+				CreatedAt:  time.UnixMilli(createdMs).UTC(),
+			})
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close() // closing cursor on iteration error
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(cand) == 0 {
+			return nil
+		}
+		keys := make([]string, len(cand))
+		for i, c := range cand {
+			keys[i] = domain.LeaseKey(c.ExecutorID)
+		}
+		byKey, err := leaseMap(snap, s.db, keys)
+		if err != nil {
+			return err
+		}
+		for _, c := range cand {
+			info, ok := byKey[domain.LeaseKey(c.ExecutorID)]
+			if ok && info.Live && info.Ref.Gen == c.Epoch {
+				out = append(out, c)
+			}
 		}
 		return nil
 	})
+	return out, err
 }
 
-func (s *Store) ReadCall(ctx context.Context, id domain.CallID, afterSeq int64) (domain.StoredCall, []domain.ResponseChunk, error) {
+func (s *Store) VerifyLocalAdmit(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, epoch int64, caller kernel.LeaseRef, now time.Time) (bool, bool, error) {
 	var (
-		call   domain.StoredCall
-		chunks []domain.ResponseChunk
+		sessionLive bool
+		callerLive  bool
 	)
 	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
-		chunks = nil
-		q := query.Of(snap)
-		row := q.QueryRow(`
-			SELECT call_id, executor_id, owner_id, method, url, allowed_base_url,
-			       sealed_headers, body, timeout_ms, state, status_code, resp_headers_json,
-			       err_code, err_message, created_at_ms, updated_at_ms
-			FROM client_executor_calls
-			WHERE call_id = ?
-		`, string(id))
-		c, err := scanCall(row)
+		sessionLive = false
+		callerLive = caller.Key == ""
+		var (
+			gotOwner        string
+			gotEpoch, expMs int64
+		)
+		rowOK := true
+		err := query.Of(snap).QueryRow(`
+			SELECT owner_id, epoch, expires_at_ms
+			FROM clientexec_sessions
+			WHERE executor_id = ?
+		`, string(id)).Scan(&gotOwner, &gotEpoch, &expMs)
+		if errors.Is(err, store.ErrNotFound) {
+			rowOK = false
+		} else if err != nil {
+			return err
+		} else {
+			rowOK = kernel.OwnerID(gotOwner) == owner && gotEpoch == epoch && expMs > now.UnixMilli()
+		}
+
+		keys := []string{domain.LeaseKey(id)}
+		if caller.Key != "" {
+			keys = append(keys, caller.Key)
+		}
+		byKey, err := leaseMap(snap, s.db, keys)
 		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return domain.ErrInvalidRequest
-			}
 			return err
 		}
-		call = c
-		rows, err := q.Query(`
-			SELECT seq, data
-			FROM client_executor_chunks
-			WHERE call_id = ? AND seq > ?
-			ORDER BY seq ASC
-		`, string(id), afterSeq)
-		if err != nil {
-			return err
+		if rowOK {
+			info, ok := byKey[domain.LeaseKey(id)]
+			sessionLive = ok && info.Live && info.Ref.Gen == epoch
 		}
-		defer func() { _ = rows.Close() }() // read-only cursor close
-		for rows.Next() {
-			var (
-				seq  int64
-				data []byte
-			)
-			if err := rows.Scan(&seq, &data); err != nil {
-				return err
-			}
-			chunks = append(chunks, domain.ResponseChunk{Seq: seq, Data: append([]byte(nil), data...)})
+		if caller.Key != "" {
+			info, ok := byKey[caller.Key]
+			callerLive = ok && info.Live && info.Ref.Gen == caller.Gen
 		}
-		return rows.Err()
+		return nil
 	})
-	return call, chunks, err
+	return sessionLive, callerLive, err
 }
 
 func (s *Store) PurgeExpired(ctx context.Context, now, callCutoff time.Time) error {
+	nowMs := now.UnixMilli()
+	cutoffMs := callCutoff.UnixMilli()
 	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
-		if _, err := q.Exec(`DELETE FROM client_executor_leases WHERE expires_at_ms <= ?`, now.UnixMilli()); err != nil {
+
+		// 1. Delete expired or dead-holder sessions, settle their open calls,
+		// and forget their UUID v4 lease keys.
+		if err := s.purgeSessionsTx(tx, now, nowMs); err != nil {
+			return err
+		}
+
+		// 2. Settle overdue or dead-holder open calls.
+		if err := s.settleOpenCallsTx(tx, now, nowMs); err != nil {
+			return err
+		}
+
+		// 3. Delete ONLY terminal (CallEnded) calls + body log rows past retention.
+		rows, err := q.Query(`
+			SELECT id, executor_id
+			FROM clientexec_calls
+			WHERE state = ? AND ended_at_ms IS NOT NULL AND ended_at_ms <= ?
+			ORDER BY ended_at_ms ASC, id ASC
+			LIMIT 500
+		`, int64(domain.CallEnded), cutoffMs)
+		if err != nil {
+			return err
+		}
+		var (
+			purgeIDs   []string
+			purgeExecs []domain.ExecutorID
+		)
+		for rows.Next() {
+			var cid, eid string
+			if err := rows.Scan(&cid, &eid); err != nil {
+				_ = rows.Close() // closing cursor on scan error
+				return err
+			}
+			purgeIDs = append(purgeIDs, cid)
+			purgeExecs = append(purgeExecs, domain.ExecutorID(eid))
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close() // closing cursor on iteration error
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(purgeIDs) > 0 {
+			args := make([]any, len(purgeIDs))
+			for i, id := range purgeIDs {
+				args[i] = id
+			}
+			in := "(?" + strings.Repeat(", ?", len(args)-1) + ")"
+			for _, del := range []string{
+				`DELETE FROM ` + bodyTable + ` WHERE key IN `,
+				`DELETE FROM ` + bodyTable + `_heads WHERE key IN `,
+				`DELETE FROM clientexec_calls WHERE id IN `,
+			} {
+				if _, err := q.Exec(del+in, args...); err != nil {
+					return err
+				}
+			}
+			seenExec := map[domain.ExecutorID]bool{}
+			for _, eid := range purgeExecs {
+				if seenExec[eid] {
+					continue
+				}
+				seenExec[eid] = true
+				if ferr := s.db.Leases().Forget(tx, domain.LeaseKey(eid)); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+					return ferr
+				}
+			}
+		}
+
+		// 4. Keep cleaning legacy 0001 tables for rollback compatibility.
+		if _, err := q.Exec(`DELETE FROM client_executor_leases WHERE expires_at_ms <= ?`, nowMs); err != nil {
 			return err
 		}
 		if _, err := q.Exec(`
 			DELETE FROM client_executor_chunks
 			WHERE call_id IN (SELECT call_id FROM client_executor_calls WHERE updated_at_ms < ?)
-		`, callCutoff.UnixMilli()); err != nil {
+		`, cutoffMs); err != nil {
 			return err
 		}
-		_, err := q.Exec(`DELETE FROM client_executor_calls WHERE updated_at_ms < ?`, callCutoff.UnixMilli())
+		_, err = q.Exec(`DELETE FROM client_executor_calls WHERE updated_at_ms < ?`, cutoffMs)
 		return err
 	})
+}
+
+func (s *Store) purgeSessionsTx(tx store.Tx, now time.Time, nowMs int64) error {
+	q := query.Of(tx)
+	rows, err := q.Query(`SELECT executor_id, epoch, expires_at_ms FROM clientexec_sessions`)
+	if err != nil {
+		return err
+	}
+	type sessRow struct {
+		id    domain.ExecutorID
+		epoch int64
+		expMs int64
+	}
+	var all []sessRow
+	for rows.Next() {
+		var r sessRow
+		var eid string
+		if err := rows.Scan(&eid, &r.epoch, &r.expMs); err != nil {
+			_ = rows.Close() // closing cursor on scan error
+			return err
+		}
+		r.id = domain.ExecutorID(eid)
+		all = append(all, r)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close() // closing cursor on iteration error
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	keys := make([]string, len(all))
+	for i, r := range all {
+		keys[i] = domain.LeaseKey(r.id)
+	}
+	byKey, err := leaseMap(tx, s.db, keys)
+	if err != nil {
+		return err
+	}
+	for _, r := range all {
+		key := domain.LeaseKey(r.id)
+		info, ok := byKey[key]
+		live := ok && info.Live && info.Ref.Gen == r.epoch
+		if live && r.expMs > nowMs {
+			continue
+		}
+		if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(r.id)); err != nil {
+			return err
+		}
+		if err := s.settleExecutorCallsTx(tx, r.id, now); err != nil {
+			return err
+		}
+		if live {
+			if rerr := s.db.Leases().Release(tx, info.Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+				return rerr
+			}
+			if err := s.db.Hints().Publish(tx, execTopic(r.id), []byte("expired")); err != nil {
+				return err
+			}
+		}
+		if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+			return ferr
+		}
+	}
+	return nil
 }
 
 func (s *Store) WatchExec(ctx context.Context, id domain.ExecutorID) (<-chan struct{}, func()) {
@@ -450,48 +659,4 @@ func (s *Store) watch(ctx context.Context, topic string) (<-chan struct{}, func(
 		}
 	}()
 	return wake, cancel
-}
-
-type scanner interface {
-	Scan(dest ...any) error
-}
-
-func scanCall(r scanner) (domain.StoredCall, error) {
-	var (
-		callID, execID, ownerID, method, rawURL, baseURL string
-		sealed, body                                     []byte
-		timeoutMs, statusCode, createdMs, updatedMs      int64
-		state, respHeadersJSON, errCode, errMsg          string
-	)
-	if err := r.Scan(
-		&callID, &execID, &ownerID, &method, &rawURL, &baseURL,
-		&sealed, &body, &timeoutMs, &state, &statusCode, &respHeadersJSON,
-		&errCode, &errMsg, &createdMs, &updatedMs,
-	); err != nil {
-		return domain.StoredCall{}, err
-	}
-	var hdr http.Header
-	if respHeadersJSON != "" && respHeadersJSON != "{}" {
-		if err := json.Unmarshal([]byte(respHeadersJSON), &hdr); err != nil {
-			return domain.StoredCall{}, err
-		}
-	}
-	return domain.StoredCall{
-		ID:             domain.CallID(callID),
-		ExecutorID:     domain.ExecutorID(execID),
-		Owner:          kernel.OwnerID(ownerID),
-		Method:         method,
-		URL:            rawURL,
-		AllowedBaseURL: baseURL,
-		SealedHeaders:  domain.SealedHeaders(append([]byte(nil), sealed...)),
-		Body:           append([]byte(nil), body...),
-		TimeoutMs:      timeoutMs,
-		State:          domain.CallState(state),
-		StatusCode:     int(statusCode),
-		RespHeader:     hdr,
-		ErrCode:        errCode,
-		ErrMessage:     errMsg,
-		CreatedAt:      time.UnixMilli(createdMs).UTC(),
-		UpdatedAt:      time.UnixMilli(updatedMs).UTC(),
-	}, nil
 }

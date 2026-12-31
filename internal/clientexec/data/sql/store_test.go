@@ -2,6 +2,8 @@ package sql_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -12,153 +14,471 @@ import (
 	"github.com/mochyai/mochy/internal/clientexec/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/query"
+	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
+func TestMigrationParity(t *testing.T) {
+	matrix.CheckMigrationParity(t, []store.Migrations{clientexecsql.Migrations()})
+}
+
 func TestStoreMatrix(t *testing.T) {
 	matrix.Run(t, []store.Migrations{clientexecsql.Migrations()}, func(t *testing.T, db store.DB) {
+		storetest.CheckLogShape(t, db, "clientexec_bodies")
+
 		st := clientexecsql.New(db)
 		ctx := t.Context()
 		now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 		owner := kernel.OwnerID("owner-1")
-		lease := domain.Lease{
-			ExecutorID: "exec-1",
-			Owner:      owner,
-			InstanceID: "inst-1",
-			Holder:     "holder-a",
-			ExpiresAt:  now.Add(domain.LeaseTTL),
-			CreatedAt:  now,
+
+		execID := domain.ExecutorID("11111111-1111-4111-8111-111111111111")
+		_, doneHold := db.Process().Hold(ctx, domain.LeaseKey(execID))
+		defer doneHold()
+
+		sess, err := st.AttachSession(ctx, owner, execID, "inst-1", now, now.Add(domain.LeaseTTL), 2)
+		if err != nil {
+			t.Fatalf("AttachSession: %v", err)
 		}
-		if err := st.RegisterLease(ctx, lease); err != nil {
-			t.Fatal(err)
+		if sess.Epoch != 1 {
+			t.Fatalf("Epoch = %d, want 1", sess.Epoch)
 		}
-		active, err := st.ActiveLeases(ctx, owner, now)
-		if err != nil || len(active) != 1 || active[0].ExecutorID != "exec-1" {
-			t.Fatalf("ActiveLeases = %v, %v", active, err)
+
+		// MaxSessionsPerOwner cap: 2nd succeeds, 3rd returns ErrTooManySessions.
+		exec2 := domain.ExecutorID("22222222-2222-4222-8222-222222222222")
+		_, doneHold2 := db.Process().Hold(ctx, domain.LeaseKey(exec2))
+		defer doneHold2()
+		sess2, err := st.AttachSession(ctx, owner, exec2, "inst-2", now, now.Add(domain.LeaseTTL), 2)
+		if err != nil {
+			t.Fatalf("AttachSession #2: %v", err)
 		}
-		// Wrong instance cannot renew.
-		ok, err := st.RenewLease(ctx, owner, "exec-1", "wrong-inst", now, now.Add(2*domain.LeaseTTL))
+		exec3 := domain.ExecutorID("33333333-3333-4333-8333-333333333333")
+		_, doneHold3 := db.Process().Hold(ctx, domain.LeaseKey(exec3))
+		defer doneHold3()
+		if _, err := st.AttachSession(ctx, owner, exec3, "inst-3", now, now.Add(domain.LeaseTTL), 2); !errors.Is(err, domain.ErrTooManySessions) {
+			t.Fatalf("AttachSession #3 err = %v, want ErrTooManySessions", err)
+		}
+
+		// ActiveSessions returns both live sessions.
+		active, err := st.ActiveSessions(ctx, owner, now)
+		if err != nil || len(active) != 2 {
+			t.Fatalf("ActiveSessions = %v, %v", active, err)
+		}
+
+		// VerifyLocalAdmit checks session + caller liveness in one snapshot.
+		sLive, cLive, err := st.VerifyLocalAdmit(ctx, owner, execID, sess.Epoch, kernel.LeaseRef{}, now)
+		if err != nil || !sLive || !cLive {
+			t.Fatalf("VerifyLocalAdmit live = %v, %v, %v", sLive, cLive, err)
+		}
+		sLive, cLive, err = st.VerifyLocalAdmit(ctx, owner, execID, sess.Epoch, kernel.LeaseRef{Key: "missing/caller", Gen: 1}, now)
+		if err != nil || !sLive || cLive {
+			t.Fatalf("VerifyLocalAdmit dead caller = %v, %v, %v", sLive, cLive, err)
+		}
+
+		// Wrong instance cannot renew; matching instance renews.
+		ok, err := st.RenewSession(ctx, owner, execID, "wrong-inst", now, now.Add(2*domain.LeaseTTL))
 		if err != nil || ok {
-			t.Fatalf("RenewLease wrong instance = %v, %v", ok, err)
+			t.Fatalf("RenewSession wrong instance = %v, %v", ok, err)
 		}
-		// Matching instance renews.
-		ok, err = st.RenewLease(ctx, owner, "exec-1", "inst-1", now, now.Add(2*domain.LeaseTTL))
+		ok, err = st.RenewSession(ctx, owner, execID, "inst-1", now, now.Add(2*domain.LeaseTTL))
 		if err != nil || !ok {
-			t.Fatalf("RenewLease matching = %v, %v", ok, err)
+			t.Fatalf("RenewSession matching = %v, %v", ok, err)
 		}
-		// Enqueue, claim, stream head + chunks, finish, read.
+
+		// Enqueue, burn-on-dispatch claim, stream head + chunks + finalChunks, read.
 		call := domain.StoredCall{
-			ID:             "11111111-2222-4333-8444-555555555555",
-			ExecutorID:     "exec-1",
-			Owner:          owner,
-			Method:         http.MethodPost,
-			URL:            "https://api.example.com/v1/chat",
-			AllowedBaseURL: "https://api.example.com/v1",
-			SealedHeaders:  domain.SealedHeaders("ciphertext"),
-			Body:           []byte(`{"hello":"world"}`),
-			TimeoutMs:      5000,
-			State:          domain.CallPending,
-			CreatedAt:      now,
-			UpdatedAt:      now,
+			ID:            "11111111-2222-4333-8444-555555555555",
+			ExecutorID:    execID,
+			Owner:         owner,
+			Epoch:         sess.Epoch,
+			Method:        http.MethodPost,
+			URL:           "https://api.example.com/v1/chat",
+			BoundURL:      "https://api.example.com/v1",
+			SealedHeaders: domain.SealedHeaders("ciphertext"),
+			ReqBody:       []byte(`{"hello":"world"}`),
+			Deadline:      now.Add(5 * time.Second),
+			State:         domain.CallQueued,
+			CreatedAt:     now,
 		}
-		if err := st.EnqueueCall(ctx, call); err != nil {
-			t.Fatal(err)
+		if err := st.EnqueueCall(ctx, call, sess.LeaseRef(), now); err != nil {
+			t.Fatalf("EnqueueCall: %v", err)
 		}
-		claimed, err := st.ClaimPendingCalls(ctx, "exec-1", 4, now)
+		claimed, err := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 4, now)
 		if err != nil || len(claimed) != 1 || claimed[0].ID != call.ID {
 			t.Fatalf("ClaimPendingCalls = %v, %v", claimed, err)
 		}
-		// Second claim returns nothing (CAS prevented double dispatch).
-		again, err := st.ClaimPendingCalls(ctx, "exec-1", 4, now)
+		if string(claimed[0].SealedHeaders) != "ciphertext" || string(claimed[0].ReqBody) != `{"hello":"world"}` {
+			t.Fatalf("claimed payload missing: sealed=%q body=%q", claimed[0].SealedHeaders, claimed[0].ReqBody)
+		}
+		// Burn-on-dispatch: DB row must now have NULL sealed_headers and req_body.
+		storedAfterClaim, _, _, err := st.ReadCallPage(ctx, call.ID, 0, 16)
+		if err != nil {
+			t.Fatalf("ReadCallPage after claim: %v", err)
+		}
+		if len(storedAfterClaim.SealedHeaders) != 0 || len(storedAfterClaim.ReqBody) != 0 || !storedAfterClaim.Dispatched {
+			t.Fatalf("burn-on-dispatch violated: sealed=%d body=%d dispatched=%v",
+				len(storedAfterClaim.SealedHeaders), len(storedAfterClaim.ReqBody), storedAfterClaim.Dispatched)
+		}
+		// Second claim returns nothing.
+		again, err := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 4, now)
 		if err != nil || len(again) != 0 {
 			t.Fatalf("second ClaimPendingCalls = %v, %v", again, err)
 		}
-		if err := st.WriteResponseHead(ctx, call.ID, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}}, now); err != nil {
-			t.Fatal(err)
+
+		callerLost, canceled, err := st.WriteResponseHead(ctx, call.ID, sess.LeaseRef(), kernel.LeaseRef{}, http.StatusOK, http.Header{"Content-Type": {"text/event-stream"}}, now)
+		if err != nil || callerLost || canceled {
+			t.Fatalf("WriteResponseHead = %v, %v, %v", callerLost, canceled, err)
 		}
-		if err := st.AppendChunk(ctx, call.ID, 1, []byte("part-1")); err != nil {
-			t.Fatal(err)
+		seq, callerLost, canceled, err := st.AppendChunks(ctx, call.ID, sess.LeaseRef(), kernel.LeaseRef{}, 0, [][]byte{[]byte("part-1"), []byte("part-2")}, now)
+		if err != nil || callerLost || canceled || seq != 2 {
+			t.Fatalf("AppendChunks = seq=%d lost=%v canceled=%v err=%v", seq, callerLost, canceled, err)
 		}
-		// Duplicate seq is idempotent.
-		if err := st.AppendChunk(ctx, call.ID, 1, []byte("part-1")); err != nil {
-			t.Fatal(err)
+		if err := st.FinishCall(ctx, call.ID, execID, sess.LeaseRef(), seq, [][]byte{[]byte("part-3")}, domain.OutcomeOK, "", "", now); err != nil {
+			t.Fatalf("FinishCall: %v", err)
 		}
-		if err := st.AppendChunk(ctx, call.ID, 2, []byte("part-2")); err != nil {
-			t.Fatal(err)
-		}
-		if err := st.FinishCall(ctx, call.ID, "exec-1", domain.CallDone, "", "", now); err != nil {
-			t.Fatal(err)
-		}
-		got, chunks, err := st.ReadCall(ctx, call.ID, 0)
+		got, chunks, holderLive, err := st.ReadCallPage(ctx, call.ID, 0, 16)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("ReadCallPage: %v", err)
 		}
-		if got.StatusCode != http.StatusOK || got.State != domain.CallDone || len(chunks) != 2 {
-			t.Fatalf("ReadCall = %+v, chunks=%d", got, len(chunks))
+		if got.StatusCode != http.StatusOK || got.State != domain.CallEnded || got.Outcome != domain.OutcomeOK || !holderLive || len(chunks) != 3 {
+			t.Fatalf("ReadCallPage = %+v chunks=%d holderLive=%v", got, len(chunks), holderLive)
 		}
-		if !bytes.Equal(chunks[0].Data, []byte("part-1")) || !bytes.Equal(chunks[1].Data, []byte("part-2")) {
+		if !bytes.Equal(chunks[0].Data, []byte("part-1")) || !bytes.Equal(chunks[1].Data, []byte("part-2")) || !bytes.Equal(chunks[2].Data, []byte("part-3")) {
 			t.Fatalf("chunks = %+v", chunks)
 		}
-		// Revoke removes lease.
-		revoked, err := st.RevokeLease(ctx, owner, "exec-1", "inst-1")
+
+		// Legacy 0001 tables coexist cleanly and are purged by PurgeExpired.
+		if err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			q := query.Of(tx)
+			if _, err := q.Exec(`INSERT INTO client_executor_leases (executor_id, owner_id, instance_id, holder_id, expires_at_ms, created_at_ms) VALUES ('old-1', 'owner-1', 'inst-old', 'h', ?, ?)`,
+				now.Add(-time.Minute).UnixMilli(), now.Add(-2*time.Minute).UnixMilli()); err != nil {
+				return err
+			}
+			if _, err := q.Exec(`INSERT INTO client_executor_calls (call_id, executor_id, owner_id, method, url, allowed_base_url, sealed_headers, body, timeout_ms, state, status_code, resp_headers_json, err_code, err_message, created_at_ms, updated_at_ms) VALUES ('old-c1', 'old-1', 'owner-1', 'POST', 'https://a', 'https://a', ?, ?, 1000, 'done', 200, '{}', '', '', ?, ?)`,
+				[]byte("x"), []byte("y"), now.Add(-time.Hour).UnixMilli(), now.Add(-time.Hour).UnixMilli()); err != nil {
+				return err
+			}
+			_, err := q.Exec(`INSERT INTO client_executor_chunks (call_id, seq, data) VALUES ('old-c1', 1, ?)`, []byte("z"))
+			return err
+		}); err != nil {
+			t.Fatalf("seed legacy 0001 rows: %v", err)
+		}
+
+		// Enqueue an active call on exec2 that must NOT be deleted by PurgeExpired while open.
+		openCall := domain.StoredCall{
+			ID:         "44444444-5555-4666-8777-888888888888",
+			ExecutorID: exec2,
+			Owner:      owner,
+			Epoch:      sess2.Epoch,
+			Method:     http.MethodGet,
+			URL:        "https://api.example.com/v1/models",
+			BoundURL:   "https://api.example.com/v1",
+			Deadline:   now.Add(2 * time.Hour),
+			State:      domain.CallQueued,
+			CreatedAt:  now,
+		}
+		if err := st.EnqueueCall(ctx, openCall, sess2.LeaseRef(), now); err != nil {
+			t.Fatalf("EnqueueCall open: %v", err)
+		}
+
+		// Revoke exec1 removes session and releases lease.
+		revoked, err := st.RevokeSession(ctx, owner, execID, "inst-1", now)
 		if err != nil || !revoked {
-			t.Fatalf("RevokeLease = %v, %v", revoked, err)
+			t.Fatalf("RevokeSession = %v, %v", revoked, err)
 		}
-		active, err = st.ActiveLeases(ctx, owner, now)
-		if err != nil || len(active) != 0 {
-			t.Fatalf("ActiveLeases after revoke = %v, %v", active, err)
+
+		// PurgeExpired at now+20m deletes terminal call.ID + its body rows + legacy 0001 rows,
+		// while exec2's session expires and settles openCall to Ended (not deleted yet since ended_at_ms == now+20m > cutoff).
+		purgeAt := now.Add(20 * time.Minute)
+		if err := st.PurgeExpired(ctx, purgeAt, purgeAt.Add(-domain.CallRetention)); err != nil {
+			t.Fatalf("PurgeExpired: %v", err)
 		}
-		// PurgeExpired removes aged calls and expired leases.
-		if err := st.PurgeExpired(ctx, now.Add(time.Hour), now.Add(time.Minute)); err != nil {
-			t.Fatal(err)
+		if _, _, _, err := st.ReadCallPage(ctx, call.ID, 0, 16); !errors.Is(err, domain.ErrInvalidRequest) {
+			t.Fatalf("purged terminal call still readable: %v", err)
+		}
+		if n := countSQL(t, db, `SELECT count(*) FROM clientexec_bodies WHERE key = ?`, string(call.ID)); n != 0 {
+			t.Fatalf("purged call left %d body rows", n)
+		}
+		if n := countSQL(t, db, `SELECT count(*) FROM clientexec_bodies_heads WHERE key = ?`, string(call.ID)); n != 0 {
+			t.Fatalf("purged call left %d body head rows", n)
+		}
+		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_leases`); n != 0 {
+			t.Fatalf("legacy leases remaining = %d", n)
+		}
+		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_calls`); n != 0 {
+			t.Fatalf("legacy calls remaining = %d", n)
+		}
+		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_chunks`); n != 0 {
+			t.Fatalf("legacy chunks remaining = %d", n)
+		}
+		// Expired exec2's open call was settled to Ended (not deleted prematurely).
+		settledOpen, _, _, err := st.ReadCallPage(ctx, openCall.ID, 0, 16)
+		if err != nil || settledOpen.State != domain.CallEnded || settledOpen.Outcome != domain.OutcomeAbandoned || settledOpen.Dispatched {
+			t.Fatalf("settled open call = %+v, err=%v", settledOpen, err)
+		}
+		// Expired exec2 lease key was forgotten.
+		infos, err := readLeases(ctx, db, domain.LeaseKey(exec2))
+		if err != nil || len(infos) != 0 {
+			t.Fatalf("expired exec2 lease not forgotten: %+v, err=%v", infos, err)
 		}
 	})
 }
 
-func TestConcurrentClaimRace(t *testing.T) {
+func TestRenewSessionDeadHolderSettlesCallsAndReturnsFalse(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientexecsql.Migrations()}, func(t *testing.T, db store.DB) {
+		st := clientexecsql.New(db)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		owner := kernel.OwnerID("owner-dead")
+		execID := domain.ExecutorID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+		_, done := db.Process().Hold(ctx, domain.LeaseKey(execID))
+		defer done()
+
+		sess, err := st.AttachSession(ctx, owner, execID, "inst-dead", now, now.Add(domain.LeaseTTL), 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queuedID := domain.CallID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1")
+		dispID := domain.CallID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2")
+		for _, id := range []domain.CallID{queuedID, dispID} {
+			if err := st.EnqueueCall(ctx, domain.StoredCall{
+				ID: id, ExecutorID: execID, Owner: owner, Epoch: sess.Epoch,
+				Method: http.MethodPost, URL: "https://api.example.com/v1", BoundURL: "https://api.example.com/v1",
+				Deadline: now.Add(time.Minute), State: domain.CallQueued, CreatedAt: now,
+			}, sess.LeaseRef(), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Claim only dispID (by claiming 1 after updating created_at_ms or claiming both? Claim 1 claims earliest).
+		// Enqueue created both with same created_at_ms; claim 1 and inspect which one was claimed.
+		claimed, err := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 1, now)
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("ClaimPendingCalls = %v, %v", claimed, err)
+		}
+		claimedID := claimed[0].ID
+		unclaimedID := queuedID
+		if claimedID == queuedID {
+			unclaimedID = dispID
+		}
+
+		// Simulate crashed holder process by pointing store_leases.holder to an expired process row.
+		if err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			ghost := "dead-holder-proc"
+			if _, err := query.Of(tx).Exec(`INSERT INTO store_processes (holder, expires_at) VALUES (?, ?)`, ghost, time.Now().Add(-time.Hour)); err != nil {
+				return err
+			}
+			_, err := query.Of(tx).Exec(`UPDATE store_leases SET holder = ? WHERE key = ?`, ghost, domain.LeaseKey(execID))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// RenewSession must return false (404), delete dead session, and settle both calls accurately.
+		ok, err := st.RenewSession(ctx, owner, execID, "inst-dead", now, now.Add(2*domain.LeaseTTL))
+		if err != nil || ok {
+			t.Fatalf("RenewSession on dead holder = %v, %v; want false, nil", ok, err)
+		}
+		if n := countSQL(t, db, `SELECT count(*) FROM clientexec_sessions WHERE executor_id = ?`, string(execID)); n != 0 {
+			t.Fatalf("dead session still exists (%d rows)", n)
+		}
+		cClaimed, _, _, err := st.ReadCallPage(ctx, claimedID, 0, 8)
+		if err != nil || cClaimed.State != domain.CallEnded || cClaimed.Outcome != domain.OutcomeExecutorLost || !cClaimed.Dispatched {
+			t.Fatalf("claimed call after dead renew = %+v, err=%v", cClaimed, err)
+		}
+		cQueued, _, _, err := st.ReadCallPage(ctx, unclaimedID, 0, 8)
+		if err != nil || cQueued.State != domain.CallEnded || cQueued.Outcome != domain.OutcomeAbandoned || cQueued.Dispatched {
+			t.Fatalf("queued call after dead renew = %+v, err=%v", cQueued, err)
+		}
+	})
+}
+
+func TestConcurrentClaimVsCancelRace(t *testing.T) {
 	matrix.Run(t, []store.Migrations{clientexecsql.Migrations()}, func(t *testing.T, db store.DB) {
 		st := clientexecsql.New(db)
 		ctx := t.Context()
 		now := time.Now().UTC()
 		owner := kernel.OwnerID("owner-race")
-		call := domain.StoredCall{
-			ID:             "22222222-3333-4444-8555-666666666666",
-			ExecutorID:     "exec-race",
-			Owner:          owner,
-			Method:         http.MethodPost,
-			URL:            "https://api.example.com/v1/chat",
-			AllowedBaseURL: "https://api.example.com/v1",
-			SealedHeaders:  domain.SealedHeaders("cipher"),
-			Body:           []byte("{}"),
-			TimeoutMs:      5000,
-			State:          domain.CallPending,
-			CreatedAt:      now,
-			UpdatedAt:      now,
-		}
-		if err := st.EnqueueCall(ctx, call); err != nil {
+		execID := domain.ExecutorID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+		_, done := db.Process().Hold(ctx, domain.LeaseKey(execID))
+		defer done()
+		sess, err := st.AttachSession(ctx, owner, execID, "inst-race", now, now.Add(domain.LeaseTTL), 16)
+		if err != nil {
 			t.Fatal(err)
 		}
-		const workers = 8
-		var (
-			wg      sync.WaitGroup
-			claimed atomic.Int64
-		)
-		start := make(chan struct{})
-		for range workers {
-			wg.Add(1)
+
+		for range 12 {
+			rawID, err := domain.NewUUID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			callID := domain.CallID(rawID)
+			if err := st.EnqueueCall(ctx, domain.StoredCall{
+				ID: callID, ExecutorID: execID, Owner: owner, Epoch: sess.Epoch,
+				Method: http.MethodPost, URL: "https://api.example.com/v1/chat", BoundURL: "https://api.example.com/v1",
+				SealedHeaders: domain.SealedHeaders("cipher"), ReqBody: []byte("{}"),
+				Deadline: now.Add(time.Minute), State: domain.CallQueued, CreatedAt: now,
+			}, sess.LeaseRef(), now); err != nil {
+				t.Fatal(err)
+			}
+
+			var (
+				wg        sync.WaitGroup
+				claimed   int
+				cancelRes struct {
+					beforeDispatch bool
+					dispatched     bool
+					err            error
+				}
+			)
+			start := make(chan struct{})
+			wg.Add(2)
 			go func() {
 				defer wg.Done()
 				<-start
-				cs, err := st.ClaimPendingCalls(ctx, "exec-race", 4, now)
+				cs, err := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 4, now)
 				if err == nil {
-					claimed.Add(int64(len(cs)))
+					claimed = len(cs)
 				}
 			}()
-		}
-		close(start)
-		wg.Wait()
-		if claimed.Load() != 1 {
-			t.Fatalf("claimed = %d, want exactly 1", claimed.Load())
+			go func() {
+				defer wg.Done()
+				<-start
+				res, err := st.ConfirmCancel(ctx, callID, now)
+				cancelRes.beforeDispatch = res.CanceledBeforeDispatch
+				cancelRes.dispatched = res.Dispatched
+				cancelRes.err = err
+			}()
+			close(start)
+			wg.Wait()
+			if cancelRes.err != nil {
+				t.Fatalf("ConfirmCancel err: %v", cancelRes.err)
+			}
+			if claimed == 1 && cancelRes.beforeDispatch {
+				t.Fatalf("both Claim and CanceledBeforeDispatch succeeded for %s", callID)
+			}
+			if claimed == 0 && !cancelRes.beforeDispatch {
+				t.Fatalf("neither Claim nor CanceledBeforeDispatch won for %s (dispatched=%v)", callID, cancelRes.dispatched)
+			}
 		}
 	})
+}
+
+func TestConcurrentEnqueueVsDetachAndRevokePG(t *testing.T) {
+	dsn := matrix.PGDatabase(t)
+	open := matrix.OpenWith(store.EnginePG, nil)
+	db, err := open(t.Context(), dsn, []store.Migrations{clientexecsql.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() }) // closing test DB
+
+	st := clientexecsql.New(db)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	owner := kernel.OwnerID("owner-pg-race")
+
+	for _, mode := range []string{"detach", "revoke"} {
+		t.Run(mode, func(t *testing.T) {
+			for iter := range 15 {
+				rawExec, err := domain.NewUUID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				execID := domain.ExecutorID(rawExec)
+				_, done := db.Process().Hold(ctx, domain.LeaseKey(execID))
+				sess, err := st.AttachSession(ctx, owner, execID, domain.InstanceID("inst-"+mode), now, now.Add(domain.LeaseTTL), 32)
+				if err != nil {
+					done()
+					t.Fatalf("iter %d AttachSession: %v", iter, err)
+				}
+
+				const callers = 6
+				callIDs := make([]domain.CallID, callers)
+				for i := range callers {
+					cid, err := domain.NewUUID()
+					if err != nil {
+						t.Fatal(err)
+					}
+					callIDs[i] = domain.CallID(cid)
+				}
+
+				var (
+					wg          sync.WaitGroup
+					enqueuedCnt atomic.Int64
+					rejectedCnt atomic.Int64
+				)
+				start := make(chan struct{})
+				for i := range callers {
+					wg.Add(1)
+					go func(cid domain.CallID) {
+						defer wg.Done()
+						<-start
+						eerr := st.EnqueueCall(ctx, domain.StoredCall{
+							ID: cid, ExecutorID: execID, Owner: owner, Epoch: sess.Epoch,
+							Method: http.MethodPost, URL: "https://api.example.com/v1/chat", BoundURL: "https://api.example.com/v1",
+							SealedHeaders: domain.SealedHeaders("cipher"), ReqBody: []byte("{}"),
+							Deadline: now.Add(time.Minute), State: domain.CallQueued, CreatedAt: now,
+						}, sess.LeaseRef(), now)
+						if eerr == nil {
+							enqueuedCnt.Add(1)
+						} else if errors.Is(eerr, domain.ErrNoExecutor) {
+							rejectedCnt.Add(1)
+						} else {
+							t.Errorf("iter %d EnqueueCall unexpected err: %v", iter, eerr)
+						}
+					}(callIDs[i])
+				}
+
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					if mode == "detach" {
+						if derr := st.DetachSession(ctx, owner, execID, sess.LeaseRef(), now); derr != nil {
+							t.Errorf("iter %d DetachSession: %v", iter, derr)
+						}
+					} else {
+						if _, rerr := st.RevokeSession(ctx, owner, execID, domain.InstanceID("inst-"+mode), now); rerr != nil {
+							t.Errorf("iter %d RevokeSession: %v", iter, rerr)
+						}
+					}
+				}()
+
+				close(start)
+				wg.Wait()
+				done()
+
+				// Invariant: ZERO orphaned Queued/open calls remain for execID!
+				if n := countSQL(t, db, `SELECT count(*) FROM clientexec_calls WHERE executor_id = ? AND state <> ?`, string(execID), int64(domain.CallEnded)); n != 0 {
+					t.Fatalf("iter %d (%s): %d orphaned open calls remain! (enqueued=%d rejected=%d)", iter, mode, n, enqueuedCnt.Load(), rejectedCnt.Load())
+				}
+				// Every call that did commit must be settled OutcomeAbandoned with dispatched=0.
+				if n := countSQL(t, db, `SELECT count(*) FROM clientexec_calls WHERE executor_id = ? AND (outcome <> ? OR dispatched <> 0)`,
+					string(execID), int64(domain.OutcomeAbandoned)); n != 0 {
+					t.Fatalf("iter %d (%s): %d calls not settled as OutcomeAbandoned(dispatched=0)", iter, mode, n)
+				}
+			}
+		})
+	}
+}
+
+func countSQL(t *testing.T, db store.DB, sqlText string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := db.Read(t.Context(), func(_ context.Context, snap store.Snapshot) error {
+		return query.Of(snap).QueryRow(sqlText, args...).Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func readLeases(ctx context.Context, db store.DB, keys ...string) ([]store.LeaseInfo, error) {
+	var out []store.LeaseInfo
+	err := db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		var rerr error
+		out, rerr = db.Leases().Get(snap, keys...)
+		return rerr
+	})
+	return out, err
 }

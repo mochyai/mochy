@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/kernel/netdeadline"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
 const (
@@ -102,24 +102,16 @@ func newHandler(cfg Config) *handler {
 	return h
 }
 
-// checkOrigin verifies the browser's Sec-Fetch-Site and Origin headers against
-// the configured AllowedOrigins allowlist.
+// checkOrigin strictly enforces browser origin checks (fail-closed): when
+// Origin is present it must match allowed via ValidateOrigin; otherwise only
+// Sec-Fetch-Site: same-origin is accepted.
 func checkOrigin(r *http.Request, allowed []string) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	fetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
 	if origin != "" {
 		return domain.ValidateOrigin(origin, allowed)
 	}
-	switch fetchSite {
-	case "same-origin":
-		return true
-	case "cross-site", "same-site":
-		return false
-	default:
-		// Non-browser clients without Origin/Sec-Fetch-Site headers are permitted
-		// only when no explicit browser origin restriction is violated.
-		return len(allowed) == 0
-	}
+	fetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	return fetchSite == "same-origin"
 }
 
 type leaseBody struct {
@@ -153,12 +145,15 @@ func (h *handler) renewLease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.RenewLease(r.Context(), p.Owner, execID, instanceID); err != nil {
-		if errors.Is(err, domain.ErrExecutorNotFound) {
+		switch {
+		case errors.Is(err, domain.ErrRateLimited):
+			httpkit.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+		case errors.Is(err, domain.ErrExecutorNotFound):
 			httpkit.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "executor_not_found"})
-			return
+		default:
+			h.log.WarnContext(r.Context(), "clientexec: renew lease", "executor_id", execID, "err", err)
+			httpkit.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		}
-		h.log.WarnContext(r.Context(), "clientexec: renew lease", "executor_id", execID, "err", err)
-		httpkit.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -199,24 +194,39 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 		httpkit.WriteJSON(w, http.StatusForbidden, map[string]string{"error": "origin_not_allowed"})
 		return
 	}
+	if err := h.svc.CanConnect(p.Owner); err != nil {
+		switch {
+		case errors.Is(err, domain.ErrRateLimited):
+			httpkit.WriteJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+		case errors.Is(err, domain.ErrDraining):
+			httpkit.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "draining"})
+		default:
+			httpkit.WriteJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		}
+		return
+	}
 	rawConn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
-	conn := &wsConn{raw: rawConn, log: h.log}
+	conn := newWSConn(rawConn, h.log)
 	wsCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	lease, err := h.svc.Attach(wsCtx, p.Owner, instanceID, conn)
+	sess, err := h.svc.Attach(r.Context(), p.Owner, instanceID, conn)
 	if err != nil {
-		_ = rawConn.Close() // closing rejected upgrade socket
+		closeCode := websocket.CloseInternalServerErr
+		if errors.Is(err, domain.ErrRateLimited) || errors.Is(err, domain.ErrTooManySessions) || errors.Is(err, domain.ErrDraining) {
+			closeCode = websocket.CloseTryAgainLater
+		}
+		conn.closeWithCode(closeCode, err.Error())
 		return
 	}
 	defer func() {
 		cancel()
-		cleanCtx, cleanCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		cleanCtx, cleanCancel := relayapp.DetachedContext(r.Context(), h.clock, 5*time.Second)
 		defer cleanCancel()
-		h.svc.Detach(cleanCtx, p.Owner, lease.ExecutorID)
+		h.svc.Detach(cleanCtx, p.Owner, sess.ExecutorID)
 		conn.Close()
 	}()
 
@@ -230,21 +240,22 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 
 	if err := conn.writeJSON(readyMessage{
 		Type:                  "ready",
-		ExecutorID:            string(lease.ExecutorID),
-		ClientInstanceID:      string(lease.InstanceID),
+		ExecutorID:            string(sess.ExecutorID),
+		ClientInstanceID:      string(sess.InstanceID),
 		LeaseExpiresInSeconds: int(domain.LeaseTTL / time.Second),
 		MaxConcurrency:        h.svc.MaxConcurrency(),
 		MaxChunkBytes:         domain.MaxChunkBytes,
 	}); err != nil {
 		return
 	}
+	conn.markReady()
 
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		defer h.recoverPanic(wsCtx, "pump-remote")
-		h.svc.PumpRemote(wsCtx, p.Owner, lease.ExecutorID)
+		defer h.recoverPanic(wsCtx, "hold-loop")
+		h.svc.PumpRemote(wsCtx, p.Owner, sess.ExecutorID)
 	}()
 	go func() {
 		defer wg.Done()
@@ -252,7 +263,7 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 		h.pingLoop(wsCtx, conn)
 	}()
 
-	h.readLoop(wsCtx, rawConn, lease.ExecutorID)
+	h.readLoop(wsCtx, rawConn, sess.ExecutorID)
 	cancel()
 	conn.Close()
 	wg.Wait()
@@ -341,114 +352,4 @@ func (h *handler) handleBinary(execID domain.ExecutorID, data []byte) {
 	copy(idBytes[:], data[1:binaryPrefixLen])
 	callID := domain.CallID(domain.FormatUUID(idBytes))
 	h.svc.OnResponseChunk(execID, callID, data[binaryPrefixLen:])
-}
-
-type readyMessage struct {
-	Type                  string `json:"type"`
-	ExecutorID            string `json:"executor_id"`
-	ClientInstanceID      string `json:"client_instance_id"`
-	LeaseExpiresInSeconds int    `json:"lease_expires_in_seconds"`
-	MaxConcurrency        int    `json:"max_concurrency"`
-	MaxChunkBytes         int    `json:"max_chunk_bytes"`
-}
-
-type executeHTTPMessage struct {
-	Type           string              `json:"type"`
-	RequestID      string              `json:"request_id"`
-	Method         string              `json:"method"`
-	URL            string              `json:"url"`
-	AllowedBaseURL string              `json:"allowed_base_url"`
-	Headers        map[string][]string `json:"headers"`
-	TimeoutMs      int64               `json:"timeout_ms"`
-}
-
-type wsConn struct {
-	raw       *websocket.Conn
-	log       *slog.Logger
-	writeMu   sync.Mutex
-	closeOnce sync.Once
-}
-
-var _ app.LocalConn = (*wsConn)(nil)
-
-func (c *wsConn) writeJSON(v any) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if err := netdeadline.SetWriteTimeout(c.raw, writeTimeout); err != nil {
-		return err
-	}
-	return c.raw.WriteJSON(v)
-}
-
-func (c *wsConn) writeBinary(frame []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if err := netdeadline.SetWriteTimeout(c.raw, writeTimeout); err != nil {
-		return err
-	}
-	return c.raw.WriteMessage(websocket.BinaryMessage, frame)
-}
-
-func (c *wsConn) SendCall(ctx context.Context, callID domain.CallID, spec domain.CallSpec) error {
-	idBytes, ok := domain.ParseUUID(string(callID))
-	if !ok {
-		return fmt.Errorf("%w: invalid call id", domain.ErrInvalidRequest)
-	}
-	method := strings.ToUpper(spec.Method)
-	headers := make(map[string][]string, len(spec.Header))
-	for k, vals := range spec.Header {
-		headers[k] = append([]string(nil), vals...)
-	}
-	if err := c.writeJSON(executeHTTPMessage{
-		Type:           "execute_http",
-		RequestID:      string(callID),
-		Method:         method,
-		URL:            spec.URL,
-		AllowedBaseURL: spec.AllowedBaseURL,
-		Headers:        headers,
-		TimeoutMs:      spec.Timeout.Milliseconds(),
-	}); err != nil {
-		return err
-	}
-	if method == http.MethodGet || method == http.MethodHead {
-		return nil
-	}
-	for off := 0; off < len(spec.Body); off += domain.MaxChunkBytes {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		end := min(off+domain.MaxChunkBytes, len(spec.Body))
-		frame := make([]byte, binaryPrefixLen+(end-off))
-		frame[0] = requestBodyKind
-		copy(frame[1:binaryPrefixLen], idBytes[:])
-		copy(frame[binaryPrefixLen:], spec.Body[off:end])
-		if err := c.writeBinary(frame); err != nil {
-			return err
-		}
-	}
-	return c.writeJSON(map[string]string{
-		"type":       "request_body_end",
-		"request_id": string(callID),
-	})
-}
-
-func (c *wsConn) CancelCall(callID domain.CallID) {
-	if err := c.writeJSON(map[string]string{
-		"type":       "cancel",
-		"request_id": string(callID),
-	}); err != nil {
-		c.log.Debug("clientexec: send cancel failed", "call_id", callID, "err", err)
-	}
-}
-
-func (c *wsConn) Close() {
-	c.closeOnce.Do(func() {
-		if err := netdeadline.WriteControlTimeout(c.raw, websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), 2*time.Second); err != nil {
-			c.log.Debug("clientexec: close control frame failed", "err", err)
-		}
-		if err := c.raw.Close(); err != nil {
-			c.log.Debug("clientexec: close socket failed", "err", err)
-		}
-	})
 }
