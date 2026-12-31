@@ -180,7 +180,7 @@ describe('content security policy and self-hosted assets', () => {
   it('authorizes every inline script in web/index.html by exact SHA-256 hash in web/Caddyfile', () => {
     const html = readFileSync(resolve(webRoot, 'index.html'), 'utf8')
     const expectedHashes: string[] = []
-    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)) {
       if (/\bsrc\s*=/.test(match[1] ?? '')) continue
       const digest = createHash('sha256')
         .update(match[2] ?? '', 'utf8')

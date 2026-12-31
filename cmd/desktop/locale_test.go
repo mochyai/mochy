@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -187,7 +188,12 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.handleRawMessage(win, string(msg), &application.OriginInfo{Origin: "http://127.0.0.1:23456", IsMainFrame: true})
+	goodOrigin := &application.OriginInfo{
+		Origin:      "http://127.0.0.1:23456",
+		TopOrigin:   "http://127.0.0.1:23456",
+		IsMainFrame: true,
+	}
+	w.handleRawMessage(win, string(msg), goodOrigin)
 
 	loaded, err := loadOrInitShellState(c.stateDir, "")
 	if err != nil || loaded.Locale != "en" || w.currentLocale() != localeEn {
@@ -210,19 +216,32 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, badOrigin := range []*application.OriginInfo{
+	badOrigins := []*application.OriginInfo{
 		nil,
 		{Origin: "wails://localhost/_host/auth-1", IsMainFrame: true},
 		{Origin: "http://wails.localhost/_host/auth-1", TopOrigin: "http://wails.localhost/_host/auth-1", IsMainFrame: true},
-		{Origin: "https://idp.example.com", IsMainFrame: true},
-		{Origin: "http://127.0.0.1:23456", IsMainFrame: false},
-	} {
+		{Origin: "https://idp.example.com", TopOrigin: "https://idp.example.com", IsMainFrame: true},
+		{Origin: "https://inner.example.com", TopOrigin: "http://127.0.0.1:23456", IsMainFrame: false},
+	}
+	if runtime.GOOS == "darwin" {
+		badOrigins = append(badOrigins, &application.OriginInfo{
+			Origin:      "http://127.0.0.1:23456",
+			IsMainFrame: false,
+		})
+	}
+	if runtime.GOOS == "windows" {
+		badOrigins = append(badOrigins, &application.OriginInfo{
+			Origin:    "http://127.0.0.1:23456",
+			TopOrigin: "https://outer.example.com",
+		})
+	}
+	for _, badOrigin := range badOrigins {
 		w.handleRawMessage(win, string(revertMsg), badOrigin)
 	}
 	w.mu.Lock()
 	w.oneTime.id = "auth-pending"
 	w.mu.Unlock()
-	w.handleRawMessage(win, string(revertMsg), &application.OriginInfo{Origin: "http://127.0.0.1:23456", IsMainFrame: true})
+	w.handleRawMessage(win, string(revertMsg), goodOrigin)
 	w.mu.Lock()
 	w.oneTime = oneTimeHostPage{}
 	w.mu.Unlock()
@@ -232,9 +251,30 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 		t.Fatalf("non-app origin overwrote saved locale: state.Locale=%q current=%q", loaded.Locale, w.currentLocale())
 	}
 
+	// Verify per-OS main-frame origin checks directly on every platform.
+	const appOrigin = "http://127.0.0.1:23456"
+	if mainFrameMatchesOrigin("darwin", &application.OriginInfo{Origin: appOrigin, IsMainFrame: false}, appOrigin) {
+		t.Fatal("darwin should reject IsMainFrame=false")
+	}
+	if !mainFrameMatchesOrigin("darwin", goodOrigin, appOrigin) {
+		t.Fatal("darwin should accept main-frame app origin")
+	}
+	if mainFrameMatchesOrigin("windows", &application.OriginInfo{Origin: appOrigin, TopOrigin: "https://outer.example.com"}, appOrigin) {
+		t.Fatal("windows should reject mismatched TopOrigin")
+	}
+	if !mainFrameMatchesOrigin("windows", &application.OriginInfo{Origin: appOrigin, TopOrigin: appOrigin}, appOrigin) {
+		t.Fatal("windows should accept matching Origin and TopOrigin")
+	}
+	if mainFrameMatchesOrigin("linux", &application.OriginInfo{Origin: "https://idp.example.com"}, appOrigin) {
+		t.Fatal("linux should reject non-app Origin")
+	}
+	if !mainFrameMatchesOrigin("linux", &application.OriginInfo{Origin: appOrigin}, appOrigin) {
+		t.Fatal("linux should accept matching app Origin")
+	}
+
 	// Valid main-frame switch back to "system" clears persisted override in shell.json
 	// and resolves the active locale from the OS rather than the WebView guess.
-	w.handleRawMessage(win, string(revertMsg), &application.OriginInfo{Origin: "http://127.0.0.1:23456", IsMainFrame: true})
+	w.handleRawMessage(win, string(revertMsg), goodOrigin)
 	loaded, err = loadOrInitShellState(c.stateDir, "")
 	if err != nil || loaded.Locale != "" || w.currentLocale() != localeZhCN {
 		t.Fatalf("system reset failed: err=%v state.Locale=%q current=%q", err, loaded.Locale, w.currentLocale())

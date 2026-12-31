@@ -174,7 +174,7 @@ export function useChat() {
     try {
       await markConversationRead(id, true)
     } catch (error) {
-      console.warn(`Failed to mark conversation ${id} read:`, error)
+      console.warn('Failed to mark conversation read:', id, error)
     }
   }
 
@@ -362,7 +362,7 @@ export function useChat() {
       return 'loaded'
     } catch (error) {
       if (!isCurrent()) return 'discarded'
-      console.error(`Failed to load messages for session ${sessionId}:`, error)
+      console.error('Failed to load messages for session:', sessionId, error)
       if (isApiClientError(error) && error.kind === 'forbidden') {
         messages.value[conversationId] = [
           {
@@ -614,7 +614,7 @@ export function useChat() {
       try {
         id = await fetchBranchLeaf(requested)
       } catch (error) {
-        console.warn(`Failed to open conversation ${requested}:`, error)
+        console.warn('Failed to open conversation:', requested, error)
         return
       }
       // The user moved on, or a view opened over the entry, while it was being resolved.

@@ -444,8 +444,10 @@ test('chat live i18n: streaming markdown, real tool call, fork/edit, stop, upstr
     await composer.fill('Create a report file in my file space')
     await page.getByRole('button', { name: 'Send message' }).click()
     await expect(page).toHaveURL(/\/chat\/c\/[^/]+$/)
-    await expect(page.getByText('Live Summary')).toBeVisible({ timeout: 25_000 })
-    await expect(page.getByText('streaming Markdown')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Live Summary' })).toBeVisible({
+      timeout: 25_000,
+    })
+    await expect(page.locator('[data-message-id]', { hasText: 'streaming Markdown' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden()
     await audit(page, 'en', 'live step 10')
 
