@@ -239,6 +239,13 @@ func testAccountHintsAppLifecycle(t *testing.T, db store.DB) {
 	must(t, "drain", svc.Drain(ctx))
 	wantAccountHints(t, "Drain", heardAccountHints(t, db, ch), alice.Owner)
 
+	// A drained Service rejects further connects without emitting hints;
+	// continue remaining lifecycle checks on a fresh instance.
+	_, err = connect(priv)
+	wantErr(t, "connect during drain", err, app.ErrLeaseLost)
+	wantAccountHints(t, "Connect during Drain", heardAccountHints(t, db, ch))
+	svc = service(t, db, "proc-hint-2", app.PairingConfig{})
+
 	// RenameMachine: non-owner fails and emits nothing; owner succeeds and emits once.
 	wantErr(t, "rename non-owner", svc.RenameMachine(ctx, bob, mid, "Nope"), domain.ErrNotOwner)
 	wantAccountHints(t, "failed RenameMachine", heardAccountHints(t, db, ch))
