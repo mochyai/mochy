@@ -40,6 +40,7 @@ func startRevocations(t *testing.T, e env) {
 	if got := <-e.feed.topics; len(got) != 1 || got[0] != identity.RevokedHint {
 		t.Fatalf("subscribed to %v", got)
 	}
+	synctest.Wait()
 	t.Cleanup(func() { cancel(); <-stopped })
 }
 
