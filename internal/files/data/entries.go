@@ -364,7 +364,10 @@ func (s txStore) writeEntry(w app.EntryWrite) error {
 	if err != nil {
 		return err
 	}
-	return soft(query.ExpectOne(r))
+	if err := soft(query.ExpectOne(r)); err != nil {
+		return err
+	}
+	return s.emitSpaceChanged(w.Owner)
 }
 
 // MoveEntryRow moves an existing entry from src to dst in place, preserving
@@ -392,7 +395,10 @@ func (s txStore) MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expect
 	if err != nil {
 		return err
 	}
-	return soft(query.ExpectOne(r))
+	if err := soft(query.ExpectOne(r)); err != nil {
+		return err
+	}
+	return s.emitSpaceChanged(owner)
 }
 
 func (s txStore) expectNoEntry(owner kernel.OwnerID, p domain.Path) error {
