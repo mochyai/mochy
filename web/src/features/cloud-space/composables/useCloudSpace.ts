@@ -62,25 +62,56 @@ function notifyCloudEntryDeleted(ev: CloudEntryDeletedEvent) {
   }
 }
 
+export interface LoadFilesOptions {
+  silent?: boolean
+}
+
 export function useCloudSpace() {
   const store = useCloudSpaceStore()
 
-  const loadFiles = async (query?: string) => {
+  const loadFiles = async (query?: string, options?: LoadFilesOptions) => {
+    const silent = Boolean(options?.silent)
     const gen = store.nextFilesGeneration()
     const offset = (store.page - 1) * store.pageSize
     const path = store.currentPath || undefined
-    store.setLoading(true)
-    store.setLoadError('')
+    if (!silent) {
+      store.setLoading(true)
+      store.setLoadError('')
+    }
     try {
-      const res = await fetchCloudFiles(query, store.pageSize, offset, path)
+      let res = await fetchCloudFiles(query, store.pageSize, offset, path)
       if (!store.isFilesGenerationCurrent(gen)) return
+      if (res.total === 0 && store.page > 1) {
+        store.page = 1
+      } else if (
+        store.pageSize > 0 &&
+        res.total > 0 &&
+        (store.page - 1) * store.pageSize >= res.total
+      ) {
+        const clampedPage = Math.max(1, Math.ceil(res.total / store.pageSize))
+        if (clampedPage !== store.page) {
+          store.page = clampedPage
+          res = await fetchCloudFiles(
+            query,
+            store.pageSize,
+            (clampedPage - 1) * store.pageSize,
+            path
+          )
+          if (!store.isFilesGenerationCurrent(gen)) return
+        }
+      }
       store.setFiles(res.files)
       store.setTotal(res.total)
+      if (silent) {
+        store.setLoadError('')
+      }
     } catch (error) {
       if (!store.isFilesGenerationCurrent(gen)) return
-      store.setFiles([])
-      store.setTotal(0)
-      store.setLoadError(normalizeApiError(error, '目录加载失败').message)
+      if (!silent) {
+        store.setFiles([])
+        store.setTotal(0)
+        store.setLoadError(normalizeApiError(error, '目录加载失败').message)
+      }
     } finally {
       if (store.isFilesGenerationCurrent(gen)) {
         store.setLoading(false)
@@ -88,7 +119,7 @@ export function useCloudSpace() {
     }
   }
 
-  const reload = () => loadFiles(store.searchQuery || undefined)
+  const reload = (options?: LoadFilesOptions) => loadFiles(store.searchQuery || undefined, options)
 
   const upload = async (file: File) => {
     const base = store.currentPath

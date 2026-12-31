@@ -3,6 +3,7 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { CloudFile, CloudFileListResponse, fetchCloudFiles } from '@/features/cloud-space'
 import { notifyAccountReset } from '@/shared/lib/accountReset'
+import { notifySpaceChanged } from '@/shared/lib/spaceEvents'
 import {
   bumpFileSpaceTree,
   fileSpaceShowHidden,
@@ -735,6 +736,115 @@ describe('useComposerSpaceBrowser', () => {
     await browser.loadMore()
     expect(browser.fileEntries.value).toHaveLength(300)
     expect(browser.hasMore.value).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('handles space-changed by clearing cache when closed and coalescing active silent refresh when open', async () => {
+    vi.useFakeTimers()
+    const rootV1 = [makeEntry({ name: 'Documents', path: 'Documents', is_dir: true })]
+    const docsV1 = [makeEntry({ name: 'a.txt', path: 'Documents/a.txt', version: 1 })]
+    const docsV2 = [
+      makeEntry({ name: 'a.txt', path: 'Documents/a.txt', version: 1 }),
+      makeEntry({ name: 'b.txt', path: 'Documents/b.txt', version: 1 }),
+    ]
+    const rootV2 = [
+      makeEntry({ name: 'Documents', path: 'Documents', is_dir: true }),
+      makeEntry({ name: 'Projects', path: 'Projects', is_dir: true }),
+    ]
+
+    fetchCloudFilesMock
+      .mockResolvedValueOnce(makeListResponse(rootV1))
+      .mockResolvedValueOnce(makeListResponse(docsV1))
+
+    const { wrapper, open, browser } = mountBrowser({ open: true })
+    await flushPromises()
+    browser.enterFolder('Documents')
+    await flushPromises()
+    expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['a.txt'])
+
+    // While open, a burst of space-changed events coalesces into one silent refresh of Documents
+    // and evicts cached directories.
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse(docsV2))
+    notifySpaceChanged()
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(299)
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(3)
+    expect(fetchCloudFilesMock).toHaveBeenLastCalledWith(undefined, 100, 0, 'Documents')
+    expect(browser.isLoading.value).toBe(false)
+    expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['a.txt', 'b.txt'])
+
+    // Transient error during silent space-changed refresh keeps existing list and errorMessage empty.
+    fetchCloudFilesMock.mockRejectedValueOnce(new Error('transient'))
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(browser.errorMessage.value).toBe('')
+    expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['a.txt', 'b.txt'])
+
+    // Navigating back to root sees no stale cached root (evicted when Documents refreshed).
+    let resolveRoot!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolveRoot = resolve
+        })
+    )
+    browser.enterFolder('')
+    expect(browser.folderEntries.value.map((e) => e.name)).toEqual([])
+    resolveRoot(makeListResponse(rootV2))
+    await flushPromises()
+    expect(browser.folderEntries.value.map((e) => e.name)).toEqual(['Documents', 'Projects'])
+
+    // While closed, space-changed clears cache with 0 network requests.
+    open.value = false
+    await nextTick()
+    const callsWhileClosed = fetchCloudFilesMock.mock.calls.length
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(callsWhileClosed)
+
+    // Unmount disposes the subscription so future events do not trigger requests.
+    open.value = true
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse(rootV2))
+    await flushPromises()
+    const callsBeforeUnmount = fetchCloudFilesMock.mock.calls.length
+    wrapper.unmount()
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(callsBeforeUnmount)
+  })
+
+  it('drops stale in-flight primeComposerSpaceRoot results when space-changed arrives mid-flight', async () => {
+    let resolveStalePrefetch!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolveStalePrefetch = resolve
+        })
+    )
+    const { primeComposerSpaceRoot } = await import('./useComposerSpaceBrowser')
+    primeComposerSpaceRoot()
+
+    const { wrapper, open, browser } = mountBrowser({ open: false })
+    notifySpaceChanged()
+    resolveStalePrefetch(makeListResponse([makeEntry({ name: 'stale.txt', path: 'stale.txt' })]))
+    await flushPromises()
+
+    // Opening the browser must fetch fresh root rather than showing stale prefetched entries.
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([makeEntry({ name: 'fresh.txt', path: 'fresh.txt' })])
+    )
+    open.value = true
+    await nextTick()
+    expect(browser.fileEntries.value).toEqual([])
+    await flushPromises()
+    expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['fresh.txt'])
     wrapper.unmount()
   })
 })

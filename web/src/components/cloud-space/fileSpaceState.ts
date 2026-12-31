@@ -45,11 +45,17 @@ export const resolveUploadFolderTitle = (
 /** Shared hidden-files toggle (Finder Cmd+Shift+. mental model) across master tree & detail view. */
 export const fileSpaceShowHidden = ref(false)
 
-/** Bumped on folder create/delete so FileSpaceMasterTree refreshes its cached directory children. */
+/** Bumped on local mutations so FileSpaceMasterTree, composer picker, and path cache refresh. */
 export const fileSpaceTreeRevision = ref(0)
 
-export const bumpFileSpaceTree = () => {
+/** Bumped only when an external caller mutates File Space without already reloading the detail view. */
+export const fileSpaceDetailRevision = ref(0)
+
+export const bumpFileSpaceTree = (options?: { detailSynced?: boolean }) => {
   fileSpaceTreeRevision.value += 1
+  if (!options?.detailSynced) {
+    fileSpaceDetailRevision.value += 1
+  }
 }
 
 export const toggleFileSpaceHidden = () => {

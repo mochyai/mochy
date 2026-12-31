@@ -18,6 +18,7 @@ import { streamSse } from '@/shared/api/sse'
 import { ACTIVITY_PAGE_LIMIT } from '@/features/chat/stores/activityWindow'
 
 export type ActivitySnapshot = Record<string, TreeActivity>
+export type ActivityTopic = PreferenceTopic | 'agent.presets' | 'machines' | 'space'
 export interface ActivityPage {
   activities: ActivitySnapshot
   nextCursor?: string
@@ -99,8 +100,13 @@ interface NativeSearchJSON {
 
 const BUILTIN_AGENT_PREFIX = 'builtin:'
 
-const isPreferenceTopic = (value: unknown): value is PreferenceTopic =>
-  value === 'memory' || value === 'model' || value === '*'
+const isActivityTopic = (value: unknown): value is ActivityTopic =>
+  value === 'memory' ||
+  value === 'model' ||
+  value === 'agent.presets' ||
+  value === 'machines' ||
+  value === 'space' ||
+  value === '*'
 
 const mapResponder = (responder: NativeResponderJSON): Responder => {
   const agentId =
@@ -277,8 +283,7 @@ export async function streamActivity(
   signal: AbortSignal,
   apply: (update: ActivityUpdate) => void,
   alive?: () => void,
-  onPrefChanged?: (topic: PreferenceTopic) => void,
-  onPresetsChanged?: () => void,
+  onTopicChanged?: (topic: ActivityTopic) => void,
   params?: ActivityStreamParams
 ) {
   const body: { limit: number; known?: Record<string, number> } = {
@@ -316,13 +321,8 @@ export async function streamActivity(
           apply({ activities: mapNativeTrees(payload.trees) })
         } else if (message.event === 'pref-changed') {
           const payload = JSON.parse(message.data) as { topic?: unknown }
-          if (payload.topic === 'agent.presets') {
-            onPresetsChanged?.()
-          } else if (isPreferenceTopic(payload.topic)) {
-            onPrefChanged?.(payload.topic)
-            if (payload.topic === '*') {
-              onPresetsChanged?.()
-            }
+          if (isActivityTopic(payload.topic)) {
+            onTopicChanged?.(payload.topic)
           }
         }
       },

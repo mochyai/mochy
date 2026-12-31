@@ -4,6 +4,7 @@ import type { CloudFile } from '@/features/cloud-space'
 import {
   HOME_FOLDER_ORDER,
   bumpFileSpaceTree,
+  fileSpaceDetailRevision,
   fileSpaceShowHidden,
   fileSpaceTreeRevision,
   formatSpaceUri,
@@ -34,13 +35,16 @@ describe('fileSpaceState', () => {
   afterEach(() => {
     fileSpaceShowHidden.value = false
     fileSpaceTreeRevision.value = 0
+    fileSpaceDetailRevision.value = 0
   })
 
-  it('bumps tree revision and toggles hidden visibility state', () => {
+  it('bumps tree and detail revisions appropriately and toggles hidden visibility state', () => {
     expect(fileSpaceTreeRevision.value).toBe(0)
+    expect(fileSpaceDetailRevision.value).toBe(0)
     bumpFileSpaceTree()
-    bumpFileSpaceTree()
+    bumpFileSpaceTree({ detailSynced: true })
     expect(fileSpaceTreeRevision.value).toBe(2)
+    expect(fileSpaceDetailRevision.value).toBe(1)
 
     expect(fileSpaceShowHidden.value).toBe(false)
     toggleFileSpaceHidden()

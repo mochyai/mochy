@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onScopeDispose, ref, watch } from 'vue'
 import {
   cloudEntryKey,
   cloudFileContentUrl,
@@ -14,6 +14,7 @@ import {
 import { chatImageType, inferAttachmentMime } from '@/features/chat/utils/chatImages'
 import { normalizeApiError } from '@/shared/api/errors'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
 import { buildPickedAttachment, type SpacePickedAttachment } from './useComposerAttachments'
 
@@ -31,11 +32,17 @@ interface DirCacheEntry {
 
 const dirCache = new Map<string, DirCacheEntry>()
 let rootPrefetchPromise: Promise<void> | null = null
+let rootPrefetchVersion = 0
 let cacheEpoch = 0
 
-function clearDirCache() {
+function invalidateDirCache() {
   dirCache.clear()
   rootPrefetchPromise = null
+  rootPrefetchVersion += 1
+}
+
+function clearDirCache() {
+  invalidateDirCache()
   cacheEpoch += 1
 }
 
@@ -62,10 +69,10 @@ function entriesSignature(files: CloudFile[]): string {
 
 export function primeComposerSpaceRoot(): void {
   if (dirCache.has('') || rootPrefetchPromise) return
-  const epoch = cacheEpoch
+  const version = rootPrefetchVersion
   rootPrefetchPromise = fetchCloudFiles(undefined, PAGE_SIZE, 0, '')
     .then((res) => {
-      if (epoch !== cacheEpoch) return
+      if (version !== rootPrefetchVersion) return
       const rawFiles = res.files ?? []
       const nextFiles = rawFiles.filter((entry) => !isAgentsEntry(entry))
       const nextTotal =
@@ -80,7 +87,7 @@ export function primeComposerSpaceRoot(): void {
       // Silent prefetch; opening the popover runs the normal load path and surfaces errors.
     })
     .finally(() => {
-      if (epoch === cacheEpoch) rootPrefetchPromise = null
+      if (version === rootPrefetchVersion) rootPrefetchPromise = null
     })
 }
 
@@ -169,15 +176,22 @@ export function useComposerSpaceBrowser(options: {
 
   let isRefreshing = false
 
-  const runLoad = async (targetPath: string, targetQuery: string, forceSpinner: boolean) => {
+  const runLoad = async (
+    targetPath: string,
+    targetQuery: string,
+    forceSpinner: boolean,
+    silent = false
+  ) => {
     const seq = ++requestSeq
     const epoch = cacheEpoch
     isRefreshing = true
     isLoadingMore.value = false
-    errorMessage.value = ''
+    if (!silent) {
+      errorMessage.value = ''
+    }
     // Only show a loading placeholder when nothing is committed yet (or on explicit reload),
     // keeping the current list height steady until the next view resolves.
-    if (forceSpinner || !hasCommitted.value) {
+    if (!silent && (forceSpinner || !hasCommitted.value)) {
       isLoading.value = true
     }
 
@@ -218,12 +232,14 @@ export function useComposerSpaceBrowser(options: {
       isRefreshing = false
     } catch (error) {
       if (seq !== requestSeq || epoch !== cacheEpoch) return
-      committedPath.value = targetPath
-      committedQuery.value = targetQuery
       isLoading.value = false
       isLoadingMore.value = false
       isRefreshing = false
-      errorMessage.value = normalizeApiError(error, '加载文件空间失败').message
+      if (!silent || !hasCommitted.value) {
+        committedPath.value = targetPath
+        committedQuery.value = targetQuery
+        errorMessage.value = normalizeApiError(error, '加载文件空间失败').message
+      }
     }
   }
 
@@ -321,6 +337,23 @@ export function useComposerSpaceBrowser(options: {
     if (options.open()) {
       loadDirectory(currentPath.value, searchQuery.value.trim(), false)
     }
+  })
+
+  const spaceRefresh = createCoalescedSpaceRefresh(async () => {
+    if (!options.open()) return
+    await runLoad(currentPath.value, searchQuery.value.trim(), false, true)
+  })
+
+  const unsubscribeSpaceChanged = onSpaceChanged(() => {
+    invalidateDirCache()
+    if (options.open()) {
+      spaceRefresh.trigger()
+    }
+  })
+
+  onScopeDispose(() => {
+    unsubscribeSpaceChanged()
+    spaceRefresh.dispose()
   })
 
   watch(

@@ -290,4 +290,120 @@ describe('useCloudSpace', () => {
       unsubscribe()
     }
   })
+
+  it('reloads silently without flipping isLoading or clearing existing state on transient failure', async () => {
+    setActivePinia(createPinia())
+    const { store, reload } = useCloudSpace()
+    const existing = [
+      {
+        id: 'e-1',
+        file_id: 'f-1',
+        name: 'keep.txt',
+        path: 'Documents/keep.txt',
+        is_dir: false,
+        size: 12,
+        content_type: 'text/plain',
+        created_at: '',
+      },
+    ]
+    store.currentPath = 'Documents'
+    store.searchQuery = 'keep'
+    store.page = 2
+    store.setFiles(existing)
+    store.setTotal(25)
+    store.setLoadError('existing error')
+
+    let resolveFetch!: (value: unknown) => void
+    const get = vi.spyOn(chatApiClient, 'get').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        }) as never
+    )
+
+    const pending = reload({ silent: true })
+    expect(store.isLoading).toBe(false)
+    expect(store.loadError).toBe('existing error')
+    expect(store.currentPath).toBe('Documents')
+    expect(store.searchQuery).toBe('keep')
+    expect(store.page).toBe(2)
+
+    resolveFetch({
+      data: { files: existing, total: 25, limit: 20, offset: 20, current_path: 'Documents' },
+    })
+    await pending
+    expect(store.isLoading).toBe(false)
+    expect(store.loadError).toBe('')
+    expect(store.files).toEqual(existing)
+
+    // Transient failure during silent reload keeps files, total, and loadError intact.
+    get.mockRejectedValueOnce(new Error('offline'))
+    await reload({ silent: true })
+    expect(store.isLoading).toBe(false)
+    expect(store.files).toEqual(existing)
+    expect(store.total).toBe(25)
+    expect(store.loadError).toBe('')
+  })
+
+  it('clamps out-of-bounds page during silent reload and fetches the clamped page', async () => {
+    setActivePinia(createPinia())
+    const { store, reload } = useCloudSpace()
+    store.currentPath = 'Documents'
+    store.pageSize = 20
+    store.page = 3
+
+    const clampedFile = {
+      id: 'e-page2',
+      file_id: 'f-page2',
+      name: 'page2.txt',
+      path: 'Documents/page2.txt',
+      is_dir: false,
+      size: 10,
+      content_type: 'text/plain',
+      created_at: '',
+    }
+
+    const get = vi
+      .spyOn(chatApiClient, 'get')
+      .mockResolvedValueOnce({
+        data: { files: [], total: 25, limit: 20, offset: 40, current_path: 'Documents' },
+      } as never)
+      .mockResolvedValueOnce({
+        data: {
+          files: [clampedFile],
+          total: 25,
+          limit: 20,
+          offset: 20,
+          current_path: 'Documents',
+        },
+      } as never)
+
+    await reload({ silent: true })
+
+    expect(store.page).toBe(2)
+    expect(store.files).toEqual([clampedFile])
+    expect(store.total).toBe(25)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get.mock.calls[0]?.[1]).toMatchObject({ params: { limit: 20, offset: 40 } })
+    expect(get.mock.calls[1]?.[1]).toMatchObject({ params: { limit: 20, offset: 20 } })
+  })
+
+  it('resets page to 1 without a second fetch when a directory becomes empty during reload', async () => {
+    setActivePinia(createPinia())
+    const { store, reload } = useCloudSpace()
+    store.currentPath = 'Documents'
+    store.pageSize = 20
+    store.page = 3
+
+    const get = vi.spyOn(chatApiClient, 'get').mockResolvedValueOnce({
+      data: { files: [], total: 0, limit: 20, offset: 40, current_path: 'Documents' },
+    } as never)
+
+    await reload({ silent: true })
+
+    expect(store.page).toBe(1)
+    expect(store.files).toEqual([])
+    expect(store.total).toBe(0)
+    expect(get).toHaveBeenCalledTimes(1)
+  })
 })

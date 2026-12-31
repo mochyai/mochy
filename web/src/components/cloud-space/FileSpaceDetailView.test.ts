@@ -4,6 +4,8 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nativeTransport, setTransport } from '@/shared/api/transport'
 import { invalidateCloudPreviewUrl, useInspectorPreviewStore } from '@/features/file-preview'
+import { notifySpaceChanged } from '@/shared/lib/spaceEvents'
+import { bumpFileSpaceTree, fileSpaceDetailRevision, fileSpaceTreeRevision } from './fileSpaceState'
 import FileSpaceDetailView from './FileSpaceDetailView.vue'
 
 const reply = (
@@ -63,6 +65,9 @@ let wrapper: ReturnType<typeof mount<typeof FileSpaceDetailView>> | undefined
 afterEach(async () => {
   wrapper?.unmount()
   wrapper = undefined
+  vi.useRealTimers()
+  fileSpaceTreeRevision.value = 0
+  fileSpaceDetailRevision.value = 0
   invalidateCloudPreviewUrl()
   setTransport()
   await flushPromises()
@@ -266,5 +271,104 @@ describe('FileSpaceDetailView unsaved edit protection', () => {
     await vi.waitFor(() => expect(w.vm.previewOpen).toBe(false))
     expect(inspectorStore.currentFile).toBeNull()
     expect(w.find('[data-testid="preview-discard-dialog"]').exists()).toBe(false)
+  })
+
+  it('silently refreshes on fileSpaceTreeRevision bumps and space-changed events without disrupting an open unsaved edit', async () => {
+    let listRequests = 0
+    let entries = [entryAlpha, entryBeta]
+    const entryGamma = {
+      ...entryBeta,
+      id: 'entry-gamma',
+      file_id: 'f_gamma',
+      name: 'gamma.txt',
+      path: 'gamma.txt',
+    }
+
+    setTransport({
+      ...nativeTransport,
+      adapter: async (config) => {
+        if (config.url === '/api/cloud-space/files') {
+          listRequests += 1
+          return reply(config, {
+            files: entries,
+            total: entries.length,
+            limit: 100,
+            offset: 0,
+            current_path: '',
+          })
+        }
+        if (config.url === '/api/cloud-space/files/f_alpha/download-url') {
+          return reply(config, {
+            url: '/api/cloud-space/files/f_alpha/content',
+            expires_in: 300,
+            mode: 'proxy',
+            size: 7,
+            content_type: 'text/plain',
+            file_id: 'f_alpha',
+            entry_token: 'tok-alpha',
+            version: 1,
+          })
+        }
+        if (config.url === '/api/cloud-space/files/f_alpha/content') {
+          return reply(config, new TextEncoder().encode('alpha 1').buffer, 206, {
+            'content-range': 'bytes 0-6/7',
+            'content-type': 'text/plain',
+            'x-entry-token': 'tok-alpha',
+            'x-file-id': 'f_alpha',
+          })
+        }
+        if (config.url === '/api/cloud-space/entries/f_alpha/references') {
+          return reply(config, { references: [] })
+        }
+        throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+      },
+    })
+
+    const w = await mountDetailView()
+    const inspectorStore = useInspectorPreviewStore()
+    expect(listRequests).toBe(1)
+
+    // Open alpha.txt and start editing with unsaved changes.
+    await w.get('[aria-label="预览文件 alpha.txt"]').trigger('click')
+    await vi.waitFor(() => expect(inspectorStore.text).toBe('alpha 1'))
+    await w.get('[data-testid="inspector-start-edit"]').trigger('click')
+    await w.get('[data-testid="file-preview-editor"]').setValue('still editing')
+
+    // External sidebar tree bump triggers a silent reload while keeping editor state intact;
+    // detailSynced bumps do not re-trigger the detail view.
+    bumpFileSpaceTree({ detailSynced: true })
+    await flushPromises()
+    expect(listRequests).toBe(1)
+
+    entries = [entryAlpha, entryBeta, entryGamma]
+    bumpFileSpaceTree()
+    await flushPromises()
+    expect(listRequests).toBe(2)
+    expect(w.text()).toContain('gamma.txt')
+    expect(w.vm.previewOpen).toBe(true)
+    expect(inspectorStore.isEditing).toBe(true)
+    expect(inspectorStore.draftText).toBe('still editing')
+
+    // Server space-changed burst coalesces into one silent reload and preserves inspector edit.
+    vi.useFakeTimers()
+    const entryDelta = {
+      ...entryBeta,
+      id: 'entry-delta',
+      file_id: 'f_delta',
+      name: 'delta.txt',
+      path: 'delta.txt',
+    }
+    entries = [entryAlpha, entryBeta, entryGamma, entryDelta]
+    notifySpaceChanged()
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(299)
+    expect(listRequests).toBe(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(listRequests).toBe(3)
+    expect(w.text()).toContain('delta.txt')
+    expect(w.vm.previewOpen).toBe(true)
+    expect(inspectorStore.isEditing).toBe(true)
+    expect(inspectorStore.draftText).toBe('still editing')
   })
 })

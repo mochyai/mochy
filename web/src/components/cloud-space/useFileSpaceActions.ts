@@ -56,7 +56,7 @@ export function useFileSpaceActions(options: {
     actionError.value = ''
     try {
       await createFolder(name)
-      bumpFileSpaceTree()
+      bumpFileSpaceTree({ detailSynced: true })
       newFolderOpen.value = false
     } catch (error) {
       actionError.value = normalizeApiError(error, '新建文件夹失败').message
@@ -115,7 +115,7 @@ export function useFileSpaceActions(options: {
           options.activeFileId.value = movedTarget.id
         }
       }
-      bumpFileSpaceTree()
+      bumpFileSpaceTree({ detailSynced: true })
       moveTarget.value = null
     } catch (error) {
       moveError.value = normalizeApiError(error, '移动失败').message
@@ -167,7 +167,7 @@ export function useFileSpaceActions(options: {
         impactDrifted.value = result.drifted || result.impact.total_refs > 0
         return
       }
-      bumpFileSpaceTree()
+      bumpFileSpaceTree({ detailSynced: true })
       for (const previewStore of [inspectorPreview, chatPreview]) {
         previewStore.syncDeletedCloudEntry({
           id: target.id,
