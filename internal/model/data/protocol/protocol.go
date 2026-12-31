@@ -107,14 +107,19 @@ func (Models) New(ctx context.Context, f domain.Format, cfg app.ModelConfig, rt 
 	), nil
 }
 
-// Slot is where the key goes. All registered formats take it in a header
-// and need no location-specific headers. An unregistered format gets the
-// zero slot; New already refuses it, so nothing is sent.
-func (Models) Slot(f domain.Format, _ egress.Location) (egress.AuthSlot, http.Header) {
+// Slot is where the key goes and any location-specific headers the wire
+// protocol requires. An unregistered format gets the zero slot; New already
+// refuses it, so nothing is sent.
+func (Models) Slot(f domain.Format, loc egress.Location) (egress.AuthSlot, http.Header) {
 	if !domain.Servable(f) {
 		return egress.AuthSlot{}, nil
 	}
-	return wireFormats[domain.TraitsOf(f).Wire].Slot, nil
+	wire := domain.TraitsOf(f).Wire
+	row := wireFormats[wire]
+	if loc == egress.LocationBrowser && wire == domain.WireAnthropic {
+		return row.Slot, http.Header{"Anthropic-Dangerous-Direct-Browser-Access": {"true"}}
+	}
+	return row.Slot, nil
 }
 
 func lookup(f domain.Format) (codec.Format, error) {

@@ -18,9 +18,10 @@ type Guard struct {
 	// allowed to loopback: a browser page must not reach the LAN
 	// unencrypted, while a computer reaching its own LAN model server is
 	// the point.
-	AnyHTTP         bool
-	MaxRequestBytes int64
-	MaxHeaderBytes  int
+	AnyHTTP          bool
+	BrowserForbidden bool
+	MaxRequestBytes  int64
+	MaxHeaderBytes   int
 }
 
 // ParseBound parses a channel's base URL, or the part of its full endpoint
@@ -70,6 +71,11 @@ func (g Guard) Check(r Request) error {
 		h = http.Header{}
 	}
 	r.Auth.Apply(h)
+	if g.BrowserForbidden {
+		if err := CheckBrowserHeader(h); err != nil {
+			return err
+		}
+	}
 	return CheckHeader(h, g.MaxHeaderBytes)
 }
 
@@ -125,6 +131,46 @@ func validMethod(m string) bool {
 		}
 	}
 	return true
+}
+
+// browserForbiddenHeaders lists exact WHATWG Fetch forbidden request header
+// names in lower-case; requests sent from a browser cannot set them and are
+// refused before hop-by-hop skipping.
+var browserForbiddenHeaders = map[string]bool{
+	"accept-charset":                 true,
+	"accept-encoding":                true,
+	"access-control-request-headers": true,
+	"access-control-request-method":  true,
+	"connection":                     true,
+	"content-length":                 true,
+	"cookie":                         true,
+	"cookie2":                        true,
+	"date":                           true,
+	"dnt":                            true,
+	"expect":                         true,
+	"host":                           true,
+	"keep-alive":                     true,
+	"origin":                         true,
+	"permissions-policy":             true,
+	"referer":                        true,
+	"set-cookie":                     true,
+	"te":                             true,
+	"trailer":                        true,
+	"transfer-encoding":              true,
+	"upgrade":                        true,
+	"via":                            true,
+}
+
+// CheckBrowserHeader refuses WHATWG Fetch forbidden request headers (exact
+// names and Proxy-/Sec- prefixes, matched case-insensitively).
+func CheckBrowserHeader(h http.Header) error {
+	for k := range h {
+		lower := strings.ToLower(k)
+		if browserForbiddenHeaders[lower] || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-") {
+			return Refuse(ReasonForbiddenHeader, textproto.CanonicalMIMEHeaderKey(k))
+		}
+	}
+	return nil
 }
 
 // hopHeaders belong to one connection, not to the request or response, so

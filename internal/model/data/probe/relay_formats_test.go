@@ -6,8 +6,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -254,4 +256,36 @@ func TestProbeRelayFormatsTrailingNativeSubPathAndKeyless(t *testing.T) {
 			t.Fatalf("double /gemini path probed: %v", rsGem.paths())
 		}
 	}
+}
+
+func TestProbeRelayFormatsAnthropicBrowserDirectAccessHeader(t *testing.T) {
+	t.Parallel()
+	checkLocation := func(t *testing.T, loc egress.Location, wantHeader string) {
+		t.Helper()
+		var gotDirect atomic.Value
+		rs := newRelayServer(t, func(method, path string, h http.Header, _ string) relayReply {
+			switch method + " " + path {
+			case "GET /v1/models":
+				return relayReply{status: 404, body: `{"error":"not found"}`}
+			case "POST /v1/messages":
+				gotDirect.Store(h.Get("Anthropic-Dangerous-Direct-Browser-Access"))
+				return relayReply{status: 400, body: `{"type":"error","error":{"type":"invalid_request_error","message":"model required"}}`}
+			}
+			return relayReply{}
+		})
+		c := customChannel(t, rs.URL+"/v1", "sk-relay", domain.BalanceAdapterNone)
+		c.DetectFormats = true
+		c.Target = egress.Target{Location: loc, Owner: "o"}
+		res := newReader(&sender{}).Probe(t.Context(), c)
+		if !slices.Equal(res.DetectedFormats, []domain.Format{domain.FormatAnthropic}) {
+			t.Fatalf("loc %s: DetectedFormats = %v, want [anthropic]", loc, res.DetectedFormats)
+		}
+		got, _ := gotDirect.Load().(string)
+		if got != wantHeader {
+			t.Fatalf("loc %s: Anthropic-Dangerous-Direct-Browser-Access = %q, want %q", loc, got, wantHeader)
+		}
+	}
+
+	checkLocation(t, egress.LocationBrowser, "true")
+	checkLocation(t, egress.LocationServer, "")
 }

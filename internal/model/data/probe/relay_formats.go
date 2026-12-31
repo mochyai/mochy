@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -93,12 +94,16 @@ func (r *Reader) probeRelayFormats(ctx context.Context, c app.ProbeChannel) ([]d
 		if hasTrailingSegment(base, "/anthropic") {
 			anthBase = base
 		}
+		hdr := map[string]string{"anthropic-version": "2023-06-01"}
+		if c.Target.Location == egress.LocationBrowser {
+			hdr["anthropic-dangerous-direct-browser-access"] = "true"
+		}
 		res := r.get(ctx, c, request{
 			method: http.MethodPost,
 			url:    join(anthBase, "/v1/messages"),
 			bound:  anthBase,
 			body:   emptyJSONBody,
-			header: map[string]string{"anthropic-version": "2023-06-01"},
+			header: hdr,
 			auth:   headerKey("x-api-key", c.Key),
 		})
 		if isValidationJSON(res) {
