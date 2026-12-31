@@ -118,6 +118,23 @@ func (s *state) ReadBody(_ context.Context, id domain.CallID, after kernel.Seq, 
 	return slices.Clone(b[:min(limit, len(b))]), nil
 }
 
+func (s *state) DeadCallers(_ context.Context, refs []kernel.LeaseRef) (map[kernel.LeaseRef]bool, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	dead := make(map[kernel.LeaseRef]bool)
+	for _, ref := range refs {
+		if ref == (kernel.LeaseRef{}) {
+			continue
+		}
+		l, ok := s.leases[ref.Key]
+		if !ok || l.gen != ref.Gen || !s.live(l) {
+			dead[ref] = true
+		}
+	}
+	return dead, nil
+}
+
 func (s *state) ListDue(_ context.Context, now time.Time) (app.DueSet, error) {
 	var d app.DueSet
 	for id, r := range s.calls {

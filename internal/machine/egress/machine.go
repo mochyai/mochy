@@ -88,6 +88,7 @@ func (s *MachineSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	c := machineapp.RelayCall{
 		Owner:        t.Owner,
 		Machine:      t.Machine,
+		RequestID:    r.ID,
 		Header:       h,
 		Deadline:     s.deadline(ctx),
 		Request:      machinedomain.RelayRequest{Method: r.Method, URL: r.URL, Body: r.Body},

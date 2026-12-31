@@ -2,74 +2,61 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
+type coalescerEntry struct {
+	co        *relayapp.Coalescer[pendingFrame]
+	seq1Empty bool
+}
+
 // Connections is the in-process table of daemon connections this process
-// holds, plus the in-memory waiters of Local call bodies.
+// holds, plus the in-memory waiters of Local call bodies and per-call log
+// coalescers.
 type Connections struct {
-	mu      sync.Mutex
-	held    map[kernel.MachineID]heldConn
-	waiters map[domain.CallID]*waiter
-}
+	table *relayapp.Table[kernel.MachineID, Conn]
 
-// heldConn is one connection with the Hold of its holder key and the
-// subscription to its machine topic: held ends when the process stops
-// itself or the entry leaves the table; done ends the Hold, the
-// subscription and held.
-type heldConn struct {
-	epoch domain.Epoch
-	conn  Conn
-	held  context.Context
-	wake  <-chan struct{}
-	done  func()
-}
-
-// newHeldConn also ends the Hold when the process stops itself, whether or
-// not KeepHolding runs, so the store's re-registration is not held up.
-func newHeldConn(epoch domain.Epoch, c Conn, held context.Context, wake <-chan struct{}, release func()) heldConn {
-	release = sync.OnceFunc(release)
-	context.AfterFunc(held, release)
-	held, cancel := context.WithCancelCause(held)
-	return heldConn{epoch: epoch, conn: c, held: held, wake: wake, done: func() {
-		cancel(ErrLeaseLost)
-		release()
-	}}
+	mu         sync.Mutex
+	waiters    map[domain.CallID]*waiter
+	coalescers map[coalescerKey]*coalescerEntry
 }
 
 func newConnections() *Connections {
-	return &Connections{held: map[kernel.MachineID]heldConn{}, waiters: map[domain.CallID]*waiter{}}
+	return &Connections{
+		table:      relayapp.NewTable[kernel.MachineID, Conn](),
+		waiters:    map[domain.CallID]*waiter{},
+		coalescers: map[coalescerKey]*coalescerEntry{},
+	}
 }
+
+// StartDrain marks this process's connection table as draining.
+func (t *Connections) StartDrain() { t.table.StartDrain() }
+
+// Draining reports whether StartDrain has been called.
+func (t *Connections) Draining() bool { return t.table.Draining() }
 
 // put records conn as the holder of epoch, Held by held and done and woken
 // by wake, and returns the connection it replaces, which the caller
 // closes. The replaced entry's Hold, or this one's when it lost, ends.
 func (t *Connections) put(id kernel.MachineID, epoch domain.Epoch, c Conn, held context.Context, wake <-chan struct{}, done func()) Conn {
-	t.mu.Lock()
-	old, had := t.held[id]
-	if had && old.epoch > epoch {
-		t.mu.Unlock()
-		done()
+	replaced, hasReplaced := t.table.Put(id, int64(epoch), c, held, wake, done)
+	if !hasReplaced {
+		return nil
+	}
+	if _, curEpoch, ok := t.table.Get(id); ok && curEpoch > int64(epoch) {
 		return c
 	}
-	t.held[id] = newHeldConn(epoch, c, held, wake, done)
-	var aborted []*waiter
-	if had {
-		aborted = t.collectEphemeralLocked(id, old.epoch)
-	}
-	t.mu.Unlock()
-	if had {
-		old.done()
-		for _, w := range aborted {
-			w.abort(domain.Lost())
-		}
-	}
-	if had && old.conn != c {
-		return old.conn
+	t.abortEphemeralBefore(id, epoch)
+	t.closeCoalescersBefore(id, epoch)
+	if replaced != c {
+		return replaced
 	}
 	return nil
 }
@@ -77,68 +64,142 @@ func (t *Connections) put(id kernel.MachineID, epoch domain.Epoch, c Conn, held 
 // heldCtx is the Hold ctx and the machine-topic wakeups of id's connection
 // at epoch.
 func (t *Connections) heldCtx(id kernel.MachineID, epoch domain.Epoch) (context.Context, <-chan struct{}, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	h, ok := t.held[id]
-	if !ok || h.epoch != epoch {
-		return nil, nil, false
-	}
-	return h.held, h.wake, true
+	return t.table.HeldCtx(id, int64(epoch))
 }
 
 // Get returns the connection held for id and its epoch.
 func (t *Connections) Get(id kernel.MachineID) (Conn, domain.Epoch, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	h, ok := t.held[id]
-	return h.conn, h.epoch, ok
+	c, e, ok := t.table.Get(id)
+	return c, domain.Epoch(e), ok
 }
 
 // drop removes the entry for id if it is still at epoch.
 func (t *Connections) drop(id kernel.MachineID, epoch domain.Epoch) (Conn, bool) {
-	t.mu.Lock()
-	h, ok := t.held[id]
-	if !ok || h.epoch != epoch {
-		t.mu.Unlock()
+	c, ok := t.table.Drop(id, int64(epoch))
+	if !ok {
 		return nil, false
 	}
-	delete(t.held, id)
-	aborted := t.collectEphemeralLocked(id, epoch)
+	t.abortEphemeral(id, epoch)
+	t.closeCoalescers(id, epoch)
+	return c, true
+}
+
+func (t *Connections) abortEphemeral(id kernel.MachineID, epoch domain.Epoch) {
+	t.mu.Lock()
+	var aborted []*waiter
+	for _, w := range t.waiters {
+		if w.ephemeral && w.machine == id && w.epoch == epoch {
+			aborted = append(aborted, w)
+		}
+	}
 	t.mu.Unlock()
-	h.done()
 	for _, w := range aborted {
 		w.abort(domain.Lost())
 	}
-	return h.conn, true
 }
 
-func (t *Connections) collectEphemeralLocked(id kernel.MachineID, epoch domain.Epoch) []*waiter {
-	var out []*waiter
+func (t *Connections) abortEphemeralBefore(id kernel.MachineID, epoch domain.Epoch) {
+	t.mu.Lock()
+	var aborted []*waiter
 	for _, w := range t.waiters {
-		if w.ephemeral && w.machine == id && w.epoch == epoch {
-			out = append(out, w)
+		if w.ephemeral && w.machine == id && w.epoch < epoch {
+			aborted = append(aborted, w)
 		}
 	}
-	return out
+	t.mu.Unlock()
+	for _, w := range aborted {
+		w.abort(domain.Lost())
+	}
+}
+
+func (t *Connections) setCoalescer(key coalescerKey, co *relayapp.Coalescer[pendingFrame], seq1Empty bool) {
+	t.mu.Lock()
+	t.coalescers[key] = &coalescerEntry{co: co, seq1Empty: seq1Empty}
+	t.mu.Unlock()
+}
+
+func (t *Connections) getOrCreateCoalescer(key coalescerKey, build func() *relayapp.Coalescer[pendingFrame]) (*relayapp.Coalescer[pendingFrame], bool, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.coalescers[key]; ok {
+		seq1Empty := e.seq1Empty
+		e.seq1Empty = false
+		return e.co, false, seq1Empty
+	}
+	co := build()
+	t.coalescers[key] = &coalescerEntry{co: co}
+	return co, true, false
+}
+
+func (t *Connections) takeCoalescer(key coalescerKey) (*relayapp.Coalescer[pendingFrame], bool) {
+	t.mu.Lock()
+	e, ok := t.coalescers[key]
+	if ok {
+		delete(t.coalescers, key)
+	}
+	t.mu.Unlock()
+	if !ok {
+		return nil, false
+	}
+	return e.co, true
+}
+
+func (t *Connections) deleteCoalescerIf(key coalescerKey, target *relayapp.Coalescer[pendingFrame]) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e, ok := t.coalescers[key]; ok && e.co == target {
+		delete(t.coalescers, key)
+		return true
+	}
+	return false
+}
+
+func (t *Connections) closeCoalescers(id kernel.MachineID, epoch domain.Epoch) {
+	t.mu.Lock()
+	var list []*relayapp.Coalescer[pendingFrame]
+	for k, e := range t.coalescers {
+		if k.machine == id && k.epoch == epoch {
+			list = append(list, e.co)
+			delete(t.coalescers, k)
+		}
+	}
+	t.mu.Unlock()
+	closeCoalescerList(id, list)
+}
+
+func (t *Connections) closeCoalescersBefore(id kernel.MachineID, epoch domain.Epoch) {
+	t.mu.Lock()
+	var list []*relayapp.Coalescer[pendingFrame]
+	for k, e := range t.coalescers {
+		if k.machine == id && k.epoch < epoch {
+			list = append(list, e.co)
+			delete(t.coalescers, k)
+		}
+	}
+	t.mu.Unlock()
+	closeCoalescerList(id, list)
+}
+
+func closeCoalescerList(id kernel.MachineID, list []*relayapp.Coalescer[pendingFrame]) {
+	for _, co := range list {
+		if err := co.Close(); err != nil && !errors.Is(err, ErrLeaseLost) {
+			slog.Warn("machine: flush body coalescer on connection end", "machine_id", id, "err", err)
+		}
+	}
 }
 
 // Held lists the machines held now with their epochs.
 func (t *Connections) Held() map[kernel.MachineID]domain.Epoch {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := make(map[kernel.MachineID]domain.Epoch, len(t.held))
-	for id, h := range t.held {
-		out[id] = h.epoch
+	raw := t.table.Held()
+	out := make(map[kernel.MachineID]domain.Epoch, len(raw))
+	for id, e := range raw {
+		out[id] = domain.Epoch(e)
 	}
 	return out
 }
 
 // Count returns the number of machines currently held by this process.
-func (t *Connections) Count() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.held)
-}
+func (t *Connections) Count() int { return t.table.Count() }
 
 func (t *Connections) addWaiter(id domain.CallID, w *waiter) bool {
 	t.mu.Lock()

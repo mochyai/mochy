@@ -64,7 +64,7 @@ func newService(t *testing.T, ctx context.Context, db store.DB) *app.Service {
 	t.Helper()
 	st := machinesql.New(db)
 	svc, err := app.New(app.Config{
-		Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{}, Holds: db.Process(), Clock: clock{},
+		Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealBox(t), Holds: db.Process(), Clock: clock{},
 		Supported: domain.Supported{Min: domain.ProtocolVersion{Major: 1}, Max: domain.ProtocolVersion{Major: 1, Minor: 9}},
 		Grace:     grace,
 	})

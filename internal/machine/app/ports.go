@@ -71,6 +71,9 @@ type Tx interface {
 	// renewed (D-r2-1).
 	AcquireLease(key string) (kernel.LeaseRef, error)
 	CheckLease(ref kernel.LeaseRef) error
+	// CheckCaller verifies ref is still held at its generation and its holder
+	// process is alive; a zero ref returns (true, nil).
+	CheckCaller(ref kernel.LeaseRef) (bool, error)
 	// ReleaseLease lets go of ref; a moved gen or a released key is
 	// ErrLeaseLost and changes nothing.
 	ReleaseLease(ref kernel.LeaseRef) error
@@ -105,6 +108,9 @@ type Reader interface {
 	// ReadBody returns chunks after the log seq in order; the cursor starts
 	// at 0 and resuming from it neither skips nor repeats.
 	ReadBody(ctx context.Context, id domain.CallID, after kernel.Seq, limit int) ([]domain.BodyChunk, error)
+	// DeadCallers returns the subset of refs whose lease is missing, whose
+	// generation moved, or whose holder process is no longer live.
+	DeadCallers(ctx context.Context, refs []kernel.LeaseRef) (map[kernel.LeaseRef]bool, error)
 	ListDue(ctx context.Context, now time.Time) (DueSet, error)
 }
 
@@ -158,13 +164,6 @@ const (
 	CloseProtocol
 	CloseUnavailable
 )
-
-// Sealer is AEAD with the CallID as associated data; failure to open is an
-// error, never a downgrade.
-type Sealer interface {
-	Seal(id domain.CallID, h http.Header) (domain.SealedHeaders, error)
-	Open(id domain.CallID, s domain.SealedHeaders) (http.Header, error)
-}
 
 // Wakeup topics.
 func MachineTopic(id kernel.MachineID) string { return "machine/" + string(id) }

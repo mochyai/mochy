@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -17,7 +18,7 @@ type Config struct {
 	Bind    Binder
 	Reader  Reader
 	Wakeups Wakeups
-	Sealer  Sealer
+	Sealer  *sealbox.Box
 	Holds   Holds
 	Clock   kernel.Clock
 	// Supported is the protocol range; the holder key's holder is the
@@ -57,10 +58,11 @@ func GraceOf(configured *time.Duration) time.Duration {
 // table holds the daemon connections this process owns.
 type Service struct {
 	tx      store.Transactor
+	db      store.DB
 	bind    Binder
 	read    Reader
 	wake    Wakeups
-	sealer  Sealer
+	sealer  *sealbox.Box
 	holds   Holds
 	clock   kernel.Clock
 	support domain.Supported
@@ -81,8 +83,12 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Grace == 0 {
 		cfg.Grace = DefaultGrace
 	}
+	var db store.DB
+	if d, ok := cfg.Tx.(store.DB); ok {
+		db = d
+	}
 	return &Service{
-		tx: cfg.Tx, bind: cfg.Bind, read: cfg.Reader, wake: cfg.Wakeups, sealer: cfg.Sealer, holds: cfg.Holds, clock: cfg.Clock,
+		tx: cfg.Tx, db: db, bind: cfg.Bind, read: cfg.Reader, wake: cfg.Wakeups, sealer: cfg.Sealer, holds: cfg.Holds, clock: cfg.Clock,
 		support: cfg.Supported, grace: cfg.Grace,
 		conns: newConnections(), pair: newPairing(cfg.Pairing, cfg.Clock),
 		startupUntil: cfg.Clock.Now().Add(cfg.StartupWait),

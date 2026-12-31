@@ -3,10 +3,10 @@
 package egress_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -14,6 +14,7 @@ import (
 	"github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/egress/egresstest"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
@@ -73,7 +74,11 @@ func TestMachineSenderContract(t *testing.T) {
 func machineService(t *testing.T, db store.DB) *machineapp.Service {
 	t.Helper()
 	st := machinesql.New(db)
-	svc, err := machineapp.New(machineapp.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{},
+	box, err := sealbox.New(bytes.Repeat([]byte{0x5a}, sealbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := machineapp.New(machineapp.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: box,
 		Holds: db.Process(), Clock: wallclock.Clock{},
 		Supported: machinedomain.SupportedThrough(machinedomain.ProtocolVersion(machineproto.Current))})
 	if err != nil {
@@ -107,18 +112,6 @@ func relayHost(t *testing.T, svc *machineapp.Service, owner kernel.OwnerID, caps
 		_ = link.Close(context.Background())
 	})
 	return id
-}
-
-// plainSealer stores headers as JSON: nothing here needs them secret.
-type plainSealer struct{}
-
-func (plainSealer) Seal(_ machinedomain.CallID, h http.Header) (machinedomain.SealedHeaders, error) {
-	return json.Marshal(h)
-}
-
-func (plainSealer) Open(_ machinedomain.CallID, s machinedomain.SealedHeaders) (http.Header, error) {
-	var h http.Header
-	return h, json.Unmarshal(s, &h)
 }
 
 func randHex() string {

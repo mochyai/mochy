@@ -1,6 +1,7 @@
 package ws_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
@@ -30,10 +32,14 @@ import (
 	"github.com/mochyai/mochy/internal/testkit"
 )
 
-type plainSealer struct{}
-
-func (plainSealer) Seal(domain.CallID, http.Header) (domain.SealedHeaders, error) { return nil, nil }
-func (plainSealer) Open(domain.CallID, domain.SealedHeaders) (http.Header, error) { return nil, nil }
+func testSealBox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	b, err := sealbox.New(bytes.Repeat([]byte{0x5a}, sealbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 // failing is a Transactor whose transactions fail while down is set, as a
 // database that went away.
@@ -79,7 +85,7 @@ func startServer(t *testing.T, wrapFirst func(net.Conn) net.Conn) *server {
 	s := &server{t: t, firstDone: make(chan struct{})}
 	st := machinesql.New(db)
 	v := domain.ProtocolVersion{Major: proto.Current.Major, Minor: proto.Current.Minor}
-	s.svc, err = app.New(app.Config{Tx: failing{db, &s.down}, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{},
+	s.svc, err = app.New(app.Config{Tx: failing{db, &s.down}, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealBox(t),
 		Holds: db.Process(), Clock: wallclock.Clock{}, Supported: domain.Supported{Min: v, Max: v}})
 	if err != nil {
 		t.Fatal(err)
@@ -332,7 +338,7 @@ func TestConnectRateLimitReturnsJSONEnvelope(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	st := machinesql.New(db)
 	v := domain.ProtocolVersion{Major: proto.Current.Major, Minor: proto.Current.Minor}
-	svc, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{},
+	svc, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealBox(t),
 		Holds: db.Process(), Clock: wallclock.Clock{}, Supported: domain.Supported{Min: v, Max: v}})
 	if err != nil {
 		t.Fatal(err)

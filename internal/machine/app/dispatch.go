@@ -42,6 +42,17 @@ func (s *Service) dispatchOne(ctx context.Context, conn Conn, id kernel.MachineI
 		if c.State() != domain.CallQueuedState {
 			return nil
 		}
+		if caller, ok := c.Caller(); ok {
+			alive, err := tx.CheckCaller(caller)
+			if err != nil {
+				return err
+			}
+			if !alive {
+				c.AbortCallerLost(s.clock.Now())
+				tx.Emit(CallTopic(cid))
+				return tx.SaveCall(c, ver)
+			}
+		}
 		// The lease check passed: this process holds the connection.
 		hv := domain.HolderView{Machine: id, State: domain.StateConnected, Epoch: epoch}
 		now := s.clock.Now()
@@ -54,7 +65,7 @@ func (s *Service) dispatchOne(ctx context.Context, conn Conn, id kernel.MachineI
 		}
 		var headers http.Header
 		if len(sealed) > 0 {
-			if headers, err = s.sealer.Open(cid, sealed); err != nil {
+			if headers, err = s.sealer.Open(string(cid), []byte(sealed)); err != nil {
 				return err
 			}
 		}
@@ -123,7 +134,91 @@ func (s *Service) OnMachineHint(ctx context.Context, id kernel.MachineID, epoch 
 		}
 		return nil
 	}
-	return errors.Join(s.DispatchQueued(ctx, id), s.resendCancels(ctx, id))
+	return errors.Join(s.DispatchQueued(ctx, id), s.resendCancels(ctx, id), s.abortDeadCallers(ctx, id))
+}
+
+type watchedCall struct {
+	id     domain.CallID
+	caller kernel.LeaseRef
+}
+
+// abortDeadCallers sweeps open Dispatched calls on id that carry a Caller
+// lease, batch-checking caller liveness in one read snapshot. Calls whose
+// requester lease moved or whose requesting process crashed are aborted and
+// cancelled on the daemon even during silent periods before frames arrive.
+func (s *Service) abortDeadCallers(ctx context.Context, id kernel.MachineID) error {
+	c, _, ok := s.conns.Get(id)
+	if !ok {
+		return nil
+	}
+	calls, err := s.read.ListCalls(ctx, CallFilter{Machine: id, States: []domain.CallState{domain.CallDispatchedState}})
+	if err != nil {
+		return err
+	}
+	var (
+		watched []watchedCall
+		refs    []kernel.LeaseRef
+	)
+	for _, call := range calls {
+		if ref, ok := call.Caller(); ok {
+			watched = append(watched, watchedCall{id: call.ID(), caller: ref})
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	dead, err := s.read.DeadCallers(ctx, refs)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, w := range watched {
+		if !dead[w.caller] {
+			continue
+		}
+		var aborted bool
+		err := s.doJudging(ctx, func(tx Tx) error {
+			aborted = false
+			cur, ver, err := tx.GetCall(ctx, w.id)
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if cur.State() != domain.CallDispatchedState {
+				return nil
+			}
+			caller, ok := cur.Caller()
+			if !ok {
+				return nil
+			}
+			alive, err := tx.CheckCaller(caller)
+			if err != nil {
+				return err
+			}
+			if alive {
+				return nil
+			}
+			if _, ok := cur.AbortCallerLost(s.clock.Now()); !ok {
+				return nil
+			}
+			aborted = true
+			tx.Emit(CallTopic(cur.ID()))
+			return tx.SaveCall(cur, ver)
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if aborted {
+			if err := c.SendCancel(ctx, w.id); err != nil && !errors.Is(err, ErrConnClosed) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // CancelCall cancels a call. A Queued call ends at once; a Dispatched one

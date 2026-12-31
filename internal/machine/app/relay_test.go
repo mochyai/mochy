@@ -502,11 +502,13 @@ func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world) {
 	}
 	next, stop := iterPull(r)
 	defer stop()
+	advanceCoalesceWindow(t, w.clock)
 	if chunk, err := next(); err != nil || chunk != "first" {
 		t.Fatalf("first chunk %q %v", chunk, err)
 	}
 	w.fenceCaller()
 	close(more)
+	advanceCoalesceWindow(t, w.clock)
 	_, err = next()
 	var re *domain.RelayError
 	if !errors.As(err, &re) || !re.CallerLost || !re.Path {
