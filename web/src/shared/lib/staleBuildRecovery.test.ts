@@ -533,4 +533,75 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
       2
     )
   })
+
+  it('读取 serviceWorker 或 caches 同步抛 SecurityError 时仍能完成强制刷新并释放恢复锁', async () => {
+    useAllFakeTimers()
+
+    const forceReplace = vi.fn()
+    const winWithThrowingCaches: { __forceRefresh?: () => void } = {}
+    Object.defineProperty(winWithThrowingCaches, 'caches', {
+      get() {
+        throw new Error('SecurityError')
+      },
+    })
+    const navWithThrowingSw = {}
+    Object.defineProperty(navWithThrowingSw, 'serviceWorker', {
+      get() {
+        throw new Error('SecurityError')
+      },
+    })
+    let fetchCalls = 0
+    const fetchMock = vi.fn(() => {
+      fetchCalls++
+      return fetchCalls === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true })
+    })
+    const recoverReplace = vi.fn()
+
+    new Function(
+      'window',
+      'location',
+      'navigator',
+      'sessionStorage',
+      'addEventListener',
+      'fetch',
+      source
+    )(
+      winWithThrowingCaches,
+      { pathname: '/chat/settings', search: '', hash: '', replace: forceReplace, reload: vi.fn() },
+      navWithThrowingSw,
+      sessionStorage,
+      () => {},
+      fetchMock
+    )
+    expect(() => winWithThrowingCaches.__forceRefresh!()).not.toThrow()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(forceReplace).toHaveBeenCalledWith('/chat/settings?__reload=1000000')
+
+    const recoverWin: { __recoverStaleBuild?: () => boolean } = {}
+    new Function(
+      'window',
+      'location',
+      'navigator',
+      'sessionStorage',
+      'addEventListener',
+      'fetch',
+      source
+    )(
+      recoverWin,
+      { pathname: '/chat', search: '', hash: '', replace: recoverReplace, reload: vi.fn() },
+      navWithThrowingSw,
+      sessionStorage,
+      () => {},
+      fetchMock
+    )
+    expect(recoverWin.__recoverStaleBuild!()).toBe(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(recoverReplace).not.toHaveBeenCalled()
+
+    // Lock must have been released after the SecurityError on probe timeout.
+    expect(recoverWin.__recoverStaleBuild!()).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(recoverReplace).toHaveBeenCalledWith('/chat?__reload=1003000')
+  })
 })

@@ -139,52 +139,44 @@
           }
           location.reload()
         }
+        function runAll(items, fn) {
+          return Promise.all(
+            items.map(function (item) {
+              return Promise.resolve()
+                .then(function () {
+                  return fn(item)
+                })
+                .catch(function () {})
+            })
+          )
+        }
+        function safeTask(fn) {
+          return Promise.resolve()
+            .then(fn)
+            .catch(function () {})
+        }
         function teardownSwAndCaches(done) {
-          var tasks = []
-          var sw = navigator && navigator.serviceWorker
-          if (sw && typeof sw.getRegistrations === 'function') {
-            tasks.push(
-              Promise.resolve()
-                .then(function () {
-                  return sw.getRegistrations()
+          var tasks = [
+            safeTask(function () {
+              var sw = navigator && navigator.serviceWorker
+              if (!sw || typeof sw.getRegistrations !== 'function') return
+              return sw.getRegistrations().then(function (regs) {
+                return runAll(regs, function (r) {
+                  return r.unregister()
                 })
-                .then(function (regs) {
-                  return Promise.all(
-                    regs.map(function (r) {
-                      return Promise.resolve()
-                        .then(function () {
-                          return r.unregister()
-                        })
-                        .catch(function () {})
-                    })
-                  )
+              })
+            }),
+            safeTask(function () {
+              var cacheStore =
+                (window && window.caches) || (typeof caches !== 'undefined' ? caches : null)
+              if (!cacheStore || typeof cacheStore.keys !== 'function') return
+              return cacheStore.keys().then(function (keys) {
+                return runAll(keys, function (k) {
+                  return cacheStore.delete(k)
                 })
-                .catch(function () {})
-            )
-          }
-          var cacheStore =
-            (window && window.caches) || (typeof caches !== 'undefined' ? caches : null)
-          if (cacheStore && typeof cacheStore.keys === 'function') {
-            tasks.push(
-              Promise.resolve()
-                .then(function () {
-                  return cacheStore.keys()
-                })
-                .then(function (keys) {
-                  return Promise.all(
-                    keys.map(function (k) {
-                      return Promise.resolve()
-                        .then(function () {
-                          return cacheStore.delete(k)
-                        })
-                        .catch(function () {})
-                    })
-                  )
-                })
-                .catch(function () {})
-            )
-          }
-          if (!tasks.length) return done()
+              })
+            }),
+          ]
           var finished = false
           var finish = function () {
             if (finished) return
@@ -215,13 +207,14 @@
           }
           var timer = setTimeout(function () {
             if (settled) return
-            var sw = navigator && navigator.serviceWorker
-            if (
-              (navigator && navigator.onLine === false) ||
-              !sw ||
-              !sw.controller ||
-              typeof sw.getRegistrations !== 'function'
-            ) {
+            var sw
+            try {
+              if (navigator && navigator.onLine === false) return finish(false)
+              sw = navigator && navigator.serviceWorker
+            } catch (e) {
+              return finish(false)
+            }
+            if (!sw || !sw.controller || typeof sw.getRegistrations !== 'function') {
               return finish(false)
             }
             swTimer = setTimeout(function () {
@@ -240,17 +233,21 @@
                 }
               )
           }, PROBE_TIMEOUT_MS)
-          fetch('/index.html?stale-probe=' + Date.now(), {
-            method: 'HEAD',
-            cache: 'no-store',
-          }).then(
-            function (res) {
-              finish(!!res.ok)
-            },
-            function () {
-              finish(false)
-            }
-          )
+          try {
+            fetch('/index.html?stale-probe=' + Date.now(), {
+              method: 'HEAD',
+              cache: 'no-store',
+            }).then(
+              function (res) {
+                finish(!!res.ok)
+              },
+              function () {
+                finish(false)
+              }
+            )
+          } catch (e) {
+            finish(false)
+          }
         }
         function recover() {
           if (recovering) return true
