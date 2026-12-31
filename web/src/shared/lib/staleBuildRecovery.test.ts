@@ -176,6 +176,11 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
     }
   }
   const settle = () => new Promise((r) => setTimeout(r, 0))
+  const useAllFakeTimers = () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(1_000_000)
+  }
 
   beforeEach(() => {
     sessionStorage.clear()
@@ -383,8 +388,7 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
   })
 
   it('__forceRefresh 正常注销 SW、清缓存并带 __reload 刷新；SW/缓存都卡死时 1.5s 兜底刷新', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000_000)
+    useAllFakeTimers()
 
     const del = vi.fn(() => Promise.resolve(true))
     const replace = vi.fn()
@@ -416,8 +420,7 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
   })
 
   it('第二级清理时 SW 卡死不阻塞：并行清缓存并在 1.5s 后强制刷新', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000_000)
+    useAllFakeTimers()
 
     const first = boot()
     first.recover()
@@ -431,6 +434,7 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
       caches: { keys: () => Promise.resolve(['workbox-precache']), delete: del },
     })
     second.recover()
+    await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(1499)
     expect(del).toHaveBeenCalledWith('workbox-precache')
     expect(replace).not.toHaveBeenCalled()
@@ -440,8 +444,7 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
   })
 
   it('黑洞弱网（HEAD 探测超时 3s，但本地 SW 正常返回）：不刷新、不消耗预算', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000_000)
+    useAllFakeTimers()
 
     const replace = vi.fn()
     const env = boot({
@@ -460,8 +463,7 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
   })
 
   it('慢探测在 3.0s–3.8s 间返回 200 OK 时不会被提前丢弃', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000_000)
+    useAllFakeTimers()
 
     let resolveFetch!: (res: { ok: boolean }) => void
     const replace = vi.fn()
@@ -487,8 +489,7 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
   })
 
   it('Safari SW 守护进程死锁（HEAD 超时 3s 且 getRegistrations 也卡住）：第 1 级带 __reload 刷新，第 2 级并行清缓存并限时刷新', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(1_000_000)
+    useAllFakeTimers()
 
     const replace1 = vi.fn()
     const first = boot({
