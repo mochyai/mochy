@@ -74,6 +74,7 @@ func (m *remoteExecManager) beginPairing(
 	m.mu.Lock()
 	m.pairCancel = cancel
 	m.pairDone = done
+	m.pairServer = server
 	m.pendingPair = nil
 	m.mu.Unlock()
 
@@ -90,6 +91,7 @@ func (m *remoteExecManager) beginPairing(
 				if m.pairDone == done {
 					m.pairCancel = nil
 					m.pairDone = nil
+					m.pairServer = ""
 					m.pendingPair = nil
 				}
 				m.mu.Unlock()

@@ -47,6 +47,7 @@ type frameAction struct {
 	Action     string `json:"action"`
 	Mode       string `json:"mode,omitempty"`
 	Dark       bool   `json:"dark,omitempty"`
+	ThemePref  string `json:"themePref,omitempty"`
 	LocalePref string `json:"localePref,omitempty"`
 }
 
@@ -247,7 +248,7 @@ func (w *windows) frameSnapshotFor(win application.Window, maximised, fullscreen
 	webURL := w.webURL
 	base := w.base
 	onCard := w.card.matchesWindow(win)
-	oneTime := w.oneTime.id != ""
+	oneTime := w.oneTime.html != ""
 	hasMenu := w.hasMenu
 	canOpen := base != ""
 	if mode == modeWeb {
@@ -405,6 +406,16 @@ func (w *windows) handleFrameAction(win application.Window, act frameAction, ori
 		if win != nil {
 			dark := act.Dark
 			w.post(func() { win.SetBackgroundColour(windowBackgroundColor(dark)) })
+		}
+		if act.ThemePref == "light" || act.ThemePref == "dark" || act.ThemePref == "system" {
+			expectedOrigin := w.activeAppOriginForWindow(win)
+			if expectedOrigin != "" && mainFrameMatchesOrigin(runtime.GOOS, originInfo, expectedOrigin) {
+				if w.ctrl != nil {
+					w.ctrl.syncWebTheme(act.ThemePref)
+				} else {
+					w.setThemePref(act.ThemePref)
+				}
+			}
 		}
 	case "sync-locale":
 		expectedOrigin := w.activeAppOriginForWindow(win)

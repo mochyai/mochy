@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -33,9 +34,19 @@ const (
 type shellState struct {
 	Mode             shellMode       `json:"mode"`
 	Locale           string          `json:"locale,omitempty"`
+	Theme            string          `json:"theme,omitempty"`
 	WebURL           string          `json:"web_url,omitempty"`
 	ExecutorEnabled  bool            `json:"executor_enabled"`
 	AutoPairPrompted map[string]bool `json:"auto_pair_prompted,omitempty"`
+}
+
+func normalizeStoredTheme(raw string) string {
+	switch raw {
+	case "light", "dark":
+		return raw
+	default:
+		return ""
+	}
 }
 
 func (s *shellState) ensureMaps() {
@@ -77,6 +88,7 @@ func loadOrInitShellState(stateDir, initialWebURL string) (*shellState, error) {
 		} else {
 			st.Locale = ""
 		}
+		st.Theme = normalizeStoredTheme(st.Theme)
 		if st.WebURL != "" {
 			if norm, err := wsclient.NormalizeServer(st.WebURL); err == nil {
 				st.WebURL = norm
@@ -134,17 +146,25 @@ func saveShellState(stateDir string, st *shellState) error {
 // server URL when no URL is configured yet.
 func bootstrapShell(stateDir string, cfg config, getenv func(string) string) (*shellState, string, string, error) {
 	defURL := resolvedDefaultWebURL()
+	cliDir := resolveSharedCLIDir(stateDir, getenv)
 	initialURL := cfg.WebURL
 	if initialURL == "" {
 		initialURL = defURL
+	}
+	var cliServer string
+	if initialURL == "" && cliDir != "" {
+		cliServer = readInitialCLIServer(cliDir)
+		initialURL = cliServer
 	}
 	st, err := loadOrInitShellState(stateDir, initialURL)
 	if err != nil {
 		return nil, "", "", err
 	}
-	cliDir := resolveSharedCLIDir(stateDir, getenv)
-	if cliDir != "" {
-		syncInitialCLIDir(stateDir, cliDir, cfg.WebURL, defURL, st)
+	if cliServer != "" && st.WebURL == "" {
+		st.WebURL = cliServer
+		if serr := saveShellState(stateDir, st); serr != nil {
+			slog.Warn("desktop: save initial web url from cli dir", "err", serr)
+		}
 	}
 	return st, cliDir, defURL, nil
 }

@@ -22,6 +22,7 @@ const (
 	bridgeMsgHardReload    = "mochy:hard-reload"
 	bridgeMsgAuthLogin     = "mochy:auth-login"
 	bridgeMsgPairConfirmed = "mochy:pair-confirmed"
+	bridgeMsgSessionReady  = "mochy:session-ready"
 )
 
 // desktopPostHelperJS posts a JSON message across Wails' WebKit/WebView2 raw
@@ -306,17 +307,17 @@ func resolveNotifPermScript(reqID string, acc hostui.Access) (string, error) {
 }
 
 // handleWebBridgeMessage validates origin and frame requirements for ModeWeb
-// host bridge messages and delegates through hostui.NewScreen(ui) or
-// onPairConfirmed.
+// host bridge messages and delegates through hostui.NewScreen(ui),
+// onPairConfirmed, or onSessionReady.
 func handleWebBridgeMessage(ctx context.Context, mode shellMode, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onPairConfirmed func(pairID string)) bool {
-	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, webURL, ui, win, message, originInfo, onPairConfirmed)
+	onPairConfirmed func(pairID string), onSessionReady func(webURL string)) bool {
+	return handleWebBridgeMessageForOS(ctx, runtime.GOOS, mode, webURL, ui, win, message, originInfo, onPairConfirmed, onSessionReady)
 }
 
 func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMode, webURL string,
 	ui hostui.UI, win application.Window, message string, originInfo *application.OriginInfo,
-	onPairConfirmed func(pairID string)) bool {
+	onPairConfirmed func(pairID string), onSessionReady func(webURL string)) bool {
 	if mode != modeWeb || webURL == "" {
 		return false
 	}
@@ -333,6 +334,12 @@ func handleWebBridgeMessageForOS(ctx context.Context, goos string, mode shellMod
 			return false
 		}
 		onPairConfirmed(msg.ID)
+		return true
+	case bridgeMsgSessionReady:
+		if onSessionReady == nil {
+			return false
+		}
+		go onSessionReady(webURL)
 		return true
 	case bridgeMsgHardReload:
 		if win != nil {

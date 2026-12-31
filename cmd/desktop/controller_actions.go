@@ -4,10 +4,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
@@ -73,6 +76,7 @@ func (c *controller) requestSwitchMode(target shellMode) {
 		cp.SwitchModeMany,
 		cp.SwitchModeUnknown,
 		func() {
+			c.cancelProbe()
 			c.opMu.Lock()
 			defer c.opMu.Unlock()
 			if c.ctx.Err() != nil {
@@ -98,6 +102,7 @@ func (c *controller) requestSwitchMode(target shellMode) {
 }
 
 func (c *controller) openEditServerCard() {
+	c.cancelProbe()
 	c.opMu.Lock()
 	defer c.opMu.Unlock()
 	c.mu.Lock()
@@ -107,9 +112,14 @@ func (c *controller) openEditServerCard() {
 		curURL = c.state.WebURL
 	}
 	wasAuth := c.curCard.active && c.curCard.mode == cardModeAuth
+	single := c.curCard.active && c.curCard.single
+	var targetWin application.Window
+	if single {
+		targetWin = c.authWin
+	}
 	if wasAuth {
-		c.preEditCard = nil
-		c.authWin = nil
+		prev := cardSnapshot{active: true, mode: cardModeSignIn, single: true}
+		c.preEditCard = &prev
 	} else if !c.curCard.active || c.curCard.mode != cardModeEdit {
 		prev := c.curCard
 		c.preEditCard = &prev
@@ -118,7 +128,7 @@ func (c *controller) openEditServerCard() {
 	if wasAuth {
 		c.auth.cancel()
 	}
-	c.showCardOverlayLocked(mode, cardModeEdit, curURL, "", false, nil)
+	c.showCardOverlayLocked(mode, cardModeEdit, curURL, "", single, targetWin)
 }
 
 func (c *controller) retryCurrentWebURL() {
@@ -134,12 +144,16 @@ func (c *controller) handleCardAction(act cardAction) {
 		c.requestSwitchMode(modeLocal)
 	case "cancel":
 		c.cancelCard()
-	case "reopen-auth":
-		c.reopenBrowserAuth()
+	case "start-auth", "reopen-auth":
+		c.startBrowserAuth()
 	case "in-window-auth":
 		c.switchToInWindowAuth()
+	case "cancel-auth":
+		c.cancelBrowserAuth()
 	case "edit-server":
 		c.openEditServerCard()
+	case "set-locale":
+		c.setCardLocale(act.Locale, act.Draft)
 	case "restore_default":
 		if c.defaultWebURL != "" {
 			c.applyWebURLChange(c.defaultWebURL)
@@ -149,14 +163,89 @@ func (c *controller) handleCardAction(act cardAction) {
 		if err != nil {
 			c.opMu.Lock()
 			c.mu.Lock()
-			mode, cm := c.activeMode, c.curCard.mode
+			mode, cm, single := c.activeMode, c.curCard.mode, c.curCard.single
+			var targetWin application.Window
+			if single {
+				targetWin = c.authWin
+			}
 			c.mu.Unlock()
-			c.showCardOverlayLocked(mode, cm, act.URL, err.Error(), false, nil)
+			c.showCardOverlayLocked(mode, cm, act.URL, err.Error(), single, targetWin)
 			c.opMu.Unlock()
+			return
+		}
+		c.mu.Lock()
+		singleRetry := c.activeMode == modeWeb && c.curCard.active && c.curCard.single && c.curCard.mode == cardModeError && norm == c.activeWebURL
+		targetWin := c.authWin
+		c.mu.Unlock()
+		if singleRetry {
+			c.retrySingleWindowWeb(targetWin, norm)
 			return
 		}
 		c.applyWebURLChange(norm)
 	}
+}
+
+func (c *controller) retrySingleWindowWeb(targetWin application.Window, webURL string) {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if c.ctx.Err() != nil {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(c.ctx, serverProbeTimeout)
+	c.setProbeCancel(cancel)
+	err := c.probeFn(probeCtx, webURL)
+	c.setProbeCancel(nil)
+	canceled := errors.Is(probeCtx.Err(), context.Canceled)
+	cancel()
+	if canceled {
+		return
+	}
+	c.mu.Lock()
+	stillTarget := c.activeMode == modeWeb && c.activeWebURL == webURL && c.curCard.active && c.curCard.single && c.curCard.mode == cardModeError
+	if stillTarget && err == nil {
+		c.curCard = cardSnapshot{}
+		c.preEditCard = nil
+		c.authWin = nil
+	}
+	c.mu.Unlock()
+	if !stillTarget {
+		return
+	}
+	if err != nil {
+		c.showCardOverlayLocked(modeWeb, cardModeError, webURL, err.Error(), true, targetWin)
+		return
+	}
+	title := windowTitleForLocale(c.w.currentLocale(), modeWeb, webURL, c.defaultWebURL, false, "")
+	c.w.openAuthResultURL(targetWin, webURL, title, c.remoteRuns(), nil)
+	c.syncMenus()
+}
+
+func (c *controller) setCardLocale(raw string, draftOverride *string) {
+	if _, ok := parseStoredLocale(raw); !ok {
+		return
+	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	c.syncWebLocale(raw)
+	c.mu.Lock()
+	mode := c.activeMode
+	webURL := c.activeWebURL
+	card := c.curCard
+	targetWin := c.authWin
+	c.mu.Unlock()
+	if !card.active {
+		return
+	}
+	draft := card.draftURL
+	if draftOverride != nil {
+		draft = *draftOverride
+	} else if draft == "" {
+		draft = webURL
+	}
+	if !card.single {
+		targetWin = nil
+	}
+	c.showCardOverlayLocked(mode, card.mode, draft, card.errMsg, card.single, targetWin)
 }
 
 func (c *controller) cancelCard() {
@@ -166,19 +255,64 @@ func (c *controller) cancelCard() {
 	mode := c.activeMode
 	webURL := c.activeWebURL
 	prev := c.preEditCard
+	targetWin := c.authWin
+	c.mu.Unlock()
+	loc := c.w.currentLocale()
+	if mode == modeLocal {
+		title := windowTitleForLocale(loc, modeLocal, "", "", false, "")
+		var dispatch func()
+		c.mu.Lock()
+		c.preEditCard = nil
+		c.authWin = nil
+		if c.w.localServing() {
+			c.curCard = cardSnapshot{}
+			dispatch = c.w.prepareRestoreLocalView(title)
+		} else {
+			launchNonce := newCardNonce()
+			launchHTML, err := renderConnectCard(connectCardData{
+				Mode:       cardModeLaunch,
+				Locale:     loc,
+				Theme:      c.w.currentThemePref(),
+				DefaultURL: c.defaultWebURL,
+				Nonce:      launchNonce,
+			})
+			if err != nil {
+				c.mu.Unlock()
+				slog.Error("desktop: render local launch page", "err", err)
+				return
+			}
+			c.curCard = cardSnapshot{active: true, mode: cardModeLaunch, nonce: launchNonce}
+			dispatch = c.w.prepareCardOverlay(cardModeLaunch, launchHTML, launchNonce, title, false, nil)
+		}
+		c.mu.Unlock()
+		dispatch()
+		c.syncMenus()
+		return
+	}
+	c.mu.Lock()
 	c.preEditCard = nil
 	c.curCard = cardSnapshot{}
 	c.authWin = nil
 	c.mu.Unlock()
-	loc := c.w.currentLocale()
-	if mode == modeLocal {
-		c.w.restoreLocalView(windowTitleForLocale(loc, modeLocal, "", "", false, ""))
-		c.syncMenus()
-		return
-	}
-	if prev != nil && prev.active && (prev.mode == cardModeError || prev.mode == cardModeSetup) {
-		c.showWebCardLocked(webURL, prev.mode, prev.errMsg, c.remoteRuns())
-		return
+	if prev != nil && prev.active {
+		switch prev.mode {
+		case cardModeSignIn, cardModeError:
+			if prev.single {
+				c.mu.Lock()
+				c.authWin = targetWin
+				c.mu.Unlock()
+				c.showCardOverlayLocked(modeWeb, prev.mode, webURL, prev.errMsg, true, targetWin)
+				return
+			}
+			c.showWebCardLocked(webURL, prev.mode, prev.errMsg, c.remoteRuns())
+			return
+		case cardModeSetup:
+			c.showWebCardLocked(webURL, prev.mode, prev.errMsg, c.remoteRuns())
+			return
+		case cardModeLaunch:
+			c.enterWebLocked(webURL, true)
+			return
+		}
 	}
 	if webURL == "" {
 		c.showWebCardLocked("", cardModeSetup, "", c.remoteRuns())
@@ -198,6 +332,7 @@ func (c *controller) applyWebURLChange(norm string) {
 		cp.ChangeSrvMany,
 		cp.ChangeSrvUnknown,
 		func() {
+			c.cancelProbe()
 			c.opMu.Lock()
 			defer c.opMu.Unlock()
 			if c.ctx.Err() != nil {

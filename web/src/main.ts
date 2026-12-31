@@ -70,6 +70,10 @@ app.mount('#app')
 // 在 mount 之后初始化，直接更新应用容器的可视高度
 initVisualViewportFix()
 void router.isReady().then(() => {
+  if (router.currentRoute.value.matched.length > 0) {
+    document.getElementById('first-paint-boot-splash')?.remove()
+    document.getElementById('first-paint-boot')?.remove()
+  }
   startPreferencesSync()
   // The chat store reads drafts once, so wait until the account owner is bound
   // (never while sitting unauthenticated on the in-app /login page).

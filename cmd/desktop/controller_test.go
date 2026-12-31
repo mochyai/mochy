@@ -242,9 +242,9 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 		return nil
 	}
 
-	// 1. Entering ModeWeb unpaired for first time triggers silent auto-pair while
-	// keeping pageURL() pinned to the validated server origin, and does NOT
-	// mark AutoPairPrompted before confirmation completes.
+	// 1. Entering ModeWeb unpaired keeps pageURL() pinned to the validated server
+	// origin and injects the session-ready probe instead of calling startPair
+	// before an authenticated session is confirmed.
 	c.enterMode(modeWeb, srvURL, true)
 	if got := w.pageURL(); got != srvURL {
 		t.Fatalf("pageURL() = %q, want %q", got, srvURL)
@@ -252,6 +252,10 @@ func TestControllerRuntimeModeSwitchingAndAutoPair(t *testing.T) {
 	if st.AutoPairPrompted[srvURL] {
 		t.Fatal("AutoPairPrompted must not be marked before pairing completes")
 	}
+	if scripts := w.navigationScripts(nil); len(scripts) != 2 || !strings.Contains(scripts[1], "mochy:session-ready") {
+		t.Fatalf("pre-session navigationScripts = %v, want webBridge + session-ready probe", len(scripts))
+	}
+	c.handleSessionReady(srvURL)
 	testkit.Eventually(t, "auto-confirm script available in navigationScripts", testkit.Patience, func() bool {
 		scripts := w.navigationScripts(nil)
 		return len(scripts) == 2 && strings.Contains(scripts[1], "/api/machines/pair/confirm")
@@ -457,6 +461,7 @@ func TestControllerConcurrentPairFinalizeAndShutdownNoDeadlock(t *testing.T) {
 	}
 
 	c.enterMode(modeWeb, srvURL, true)
+	c.handleSessionReady(srvURL)
 	<-finalizeEntered
 
 	// Hold opMu via shutdown while finalize finishes and invokes handlePaired;
@@ -776,13 +781,21 @@ func TestControllerCLIAdoptionAndSync(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		st := &shellState{Mode: modeWeb, ExecutorEnabled: true}
-		c, _ := newTestController(t, st, "")
-		c.cliDir = cliDir
-		syncInitialCLIDir(c.stateDir, cliDir, "", "", st)
+		stateDir := t.TempDir()
+		st, gotCLI, _, err := bootstrapShell(stateDir, testConfig(stateDir), func(k string) string {
+			if k == "MOCHY_HOME" {
+				return cliDir
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if st.WebURL != srvURL {
 			t.Fatalf("adopted WebURL = %q, want %q", st.WebURL, srvURL)
 		}
+		c, _ := newTestController(t, st, "")
+		c.cliDir = gotCLI
 		if !hasServerPairing(c.stateDir, cliDir, srvURL) {
 			t.Fatal("expected hasServerPairing to see CLI pairing directly from cliDir")
 		}
@@ -1093,6 +1106,19 @@ func TestControllerZeroClickAutoConfirmNudgeWakesPollImmediately(t *testing.T) {
 	if got := w.pageURL(); got != srv.URL {
 		t.Fatalf("pageURL() = %q, want %q", got, srv.URL)
 	}
+	readyMsg, err := json.Marshal(bridgeMessage{Type: bridgeMsgSessionReady})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, srv.URL, nil, nil, string(readyMsg), &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, nil, c.handleSessionReady) {
+		t.Fatal("cross-origin mochy:session-ready must be rejected")
+	}
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, srv.URL, nil, nil, string(readyMsg), &application.OriginInfo{Origin: srv.URL, IsMainFrame: false}, nil, c.handleSessionReady) {
+		t.Fatal("subframe mochy:session-ready must be rejected")
+	}
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, srv.URL, nil, nil, string(readyMsg), &application.OriginInfo{Origin: srv.URL, IsMainFrame: true}, nil, c.handleSessionReady) {
+		t.Fatal("same-origin main-frame mochy:session-ready was rejected")
+	}
 	testkit.Eventually(t, "auto-confirm script with token ready", testkit.Patience, func() bool {
 		scripts := w.navigationScripts(nil)
 		return len(scripts) == 2 && strings.Contains(scripts[1], `"token":"tok-fast"`)
@@ -1109,7 +1135,7 @@ func TestControllerZeroClickAutoConfirmNudgeWakesPollImmediately(t *testing.T) {
 	ok := handleWebBridgeMessageForOS(
 		t.Context(), "darwin", modeWeb, srv.URL, nil, nil, string(msg),
 		&application.OriginInfo{Origin: srv.URL, IsMainFrame: true},
-		c.handlePairConfirmed,
+		c.handlePairConfirmed, nil,
 	)
 	if !ok {
 		t.Fatal("mochy:pair-confirmed bridge message was not accepted")
@@ -1146,6 +1172,7 @@ func TestControllerPreLoginQuitDoesNotMarkPromptedAndRevokePreventsAutoRePair(t 
 	}
 
 	c.enterMode(modeWeb, srvURL, true)
+	c.handleSessionReady(srvURL)
 	c.shutdown()
 
 	reloaded, err := loadOrInitShellState(c.stateDir, srvURL)
@@ -1176,6 +1203,7 @@ func TestControllerPreLoginQuitDoesNotMarkPromptedAndRevokePreventsAutoRePair(t 
 		return nil, errors.New("unexpected")
 	}
 	c2.enterMode(modeWeb, srvURL, true)
+	c2.handleSessionReady(srvURL)
 	c2.shutdown()
 }
 
@@ -1383,4 +1411,67 @@ func TestControllerBidirectionalYieldIdleBusyTakeoverAndAutoReturn(t *testing.T)
 		}
 		c.shutdown()
 	})
+}
+
+func TestLaunchWindowCloseSuppressionAndCardLocaleDraftPreservation(t *testing.T) {
+	t.Parallel()
+	const srvURL = "https://mochy.example.com"
+	st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
+	c, w := newTestController(t, st, srvURL)
+
+	probeStarted := make(chan struct{})
+	releaseProbe := make(chan struct{})
+	c.probeFn = func(ctx context.Context, _ string) error {
+		close(probeStarted)
+		select {
+		case <-releaseProbe:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	enterDone := make(chan struct{})
+	go func() {
+		defer close(enterDone)
+		c.enterMode(modeWeb, srvURL, true)
+	}()
+
+	<-probeStarted
+	win := &fakeAppWindow{id: 50}
+	w.handleWindowClosing(win, true, 1, func() {}, func() {})
+	w.mu.Lock()
+	dismissed := w.launchDismissed
+	w.mu.Unlock()
+	if !dismissed {
+		t.Fatal("closing the only launch window during probe must mark launchDismissed")
+	}
+	close(releaseProbe)
+	<-enterDone
+	w.mu.Lock()
+	stillDismissed := w.launchDismissed
+	w.mu.Unlock()
+	if stillDismissed {
+		t.Fatal("enterWebLocked must consume launchDismissed after probe completes")
+	}
+
+	// Switching card language while editing preserves typed draft (including empty string).
+	c.openEditServerCard()
+	typed := "https://custom.example.org"
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "set-locale", Locale: "en", Draft: &typed})
+	w.mu.Lock()
+	htmlAfterTyped := w.card.html
+	w.mu.Unlock()
+	if !strings.Contains(htmlAfterTyped, `value="https://custom.example.org"`) {
+		t.Fatalf("set-locale did not preserve typed draft URL: %s", htmlAfterTyped)
+	}
+	empty := ""
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "set-locale", Locale: "zh-CN", Draft: &empty})
+	w.mu.Lock()
+	htmlAfterEmpty := w.card.html
+	w.mu.Unlock()
+	if !strings.Contains(htmlAfterEmpty, `value=""`) {
+		t.Fatalf("set-locale did not preserve cleared empty draft URL: %s", htmlAfterEmpty)
+	}
+	c.shutdown()
 }

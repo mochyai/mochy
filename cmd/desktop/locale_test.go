@@ -117,7 +117,7 @@ func TestDesktopEnglishCopyAndTemplates(t *testing.T) {
 	if !strings.Contains(cbHTML, `<html lang="en">`) || !strings.Contains(cbHTML, "Signed in to Mochy") {
 		t.Fatalf("en authCallbackHTML unexpected: %s", cbHTML)
 	}
-	formHTML, err := renderAuthCompleteFormForLocale(localeEn, "https://mochy.example.com/api/auth/desktop/complete", "h1", "v1")
+	formHTML, err := renderAuthCompleteFormForLocale(localeEn, "", "https://mochy.example.com/api/auth/desktop/complete", "h1", "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,17 +239,43 @@ func TestDesktopLiveLocaleSyncPersistsAndRejectsNonAppOrigins(t *testing.T) {
 		w.handleRawMessage(win, string(revertMsg), badOrigin)
 	}
 	w.mu.Lock()
-	w.oneTime.id = "auth-pending"
+	w.oneTime = oneTimeHostPage{id: "auth-pending", html: "<form></form>"}
 	w.mu.Unlock()
 	w.handleRawMessage(win, string(revertMsg), goodOrigin)
-	w.mu.Lock()
-	w.oneTime = oneTimeHostPage{}
-	w.mu.Unlock()
 
 	loaded, err = loadOrInitShellState(c.stateDir, "")
 	if err != nil || loaded.Locale != "en" || w.currentLocale() != localeEn {
-		t.Fatalf("non-app origin overwrote saved locale: state.Locale=%q current=%q", loaded.Locale, w.currentLocale())
+		t.Fatalf("non-app origin or unconsumed oneTime overwrote saved locale: state.Locale=%q current=%q", loaded.Locale, w.currentLocale())
 	}
+
+	// Once the one-time POST page has been consumed (html wiped while id stays
+	// for WebView2 crash recovery), ExpectedOrigin and sync-locale/sync-bg must
+	// work normally on the app origin.
+	w.mu.Lock()
+	w.oneTime.html = ""
+	w.mu.Unlock()
+	postAuthSnap := w.frameSnapshotFor(win, false, false)
+	if postAuthSnap.ExpectedOrigin != "http://127.0.0.1:23456" {
+		t.Fatalf("consumed oneTime must not block ExpectedOrigin: got %+v", postAuthSnap)
+	}
+	themeMsg, err := json.Marshal(frameAction{
+		Type:      frameActionMessageType,
+		Token:     tok,
+		Action:    "sync-bg",
+		Dark:      true,
+		ThemePref: "dark",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.handleRawMessage(win, string(themeMsg), goodOrigin)
+	loaded, err = loadOrInitShellState(c.stateDir, "")
+	if err != nil || loaded.Theme != "dark" || w.currentThemePref() != "dark" || !w.effectiveDark() {
+		t.Fatalf("sync-bg themePref did not persist: err=%v theme=%q pref=%q dark=%v", err, loaded.Theme, w.currentThemePref(), w.effectiveDark())
+	}
+	w.mu.Lock()
+	w.oneTime = oneTimeHostPage{}
+	w.mu.Unlock()
 
 	// Verify per-OS main-frame origin checks directly on every platform.
 	const appOrigin = "http://127.0.0.1:23456"

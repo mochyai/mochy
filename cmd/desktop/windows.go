@@ -57,6 +57,7 @@ type windows struct {
 	mu                sync.Mutex
 	locale            desktopLocale
 	localePref        string
+	themePref         string
 	mode              shellMode // "" behaves as modeLocal for backward compatibility
 	base              string    // ModeLocal loopback origin
 	ticket            func() string
@@ -65,6 +66,7 @@ type windows struct {
 	webURL            string // ModeWeb validated normalized server origin (or "")
 	card              cardRenderState
 	oneTime           oneTimeHostPage
+	launchDismissed   bool
 	windowTitle       string
 	pendingHardReload bool
 	framed            bool
@@ -189,10 +191,41 @@ func (w *windows) setLocale(loc desktopLocale, pref string) {
 	w.mu.Unlock()
 }
 
+func (w *windows) setThemePref(pref string) {
+	w.mu.Lock()
+	w.themePref = normalizeStoredTheme(pref)
+	w.mu.Unlock()
+}
+
+func (w *windows) currentThemePref() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.themePref
+}
+
+func (w *windows) effectiveDark() bool {
+	switch w.currentThemePref() {
+	case "dark":
+		return true
+	case "light":
+		return false
+	default:
+		return w.app != nil && w.app.Env != nil && w.app.Env.IsDarkMode()
+	}
+}
+
+func (w *windows) takeLaunchDismissed() bool {
+	w.mu.Lock()
+	dismissed := w.launchDismissed
+	w.launchDismissed = false
+	w.mu.Unlock()
+	return dismissed
+}
+
 func (w *windows) activeAppOriginForWindow(win application.Window) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.card.matchesWindow(win) || w.oneTime.id != "" {
+	if w.card.matchesWindow(win) || w.oneTime.html != "" {
 		return ""
 	}
 	if w.mode == modeWeb {
@@ -220,29 +253,25 @@ func (w *windows) updateWindowTitle(title string) {
 
 // serving sets ModeLocal's loopback endpoint and opens the first window.
 func (w *windows) serving(base string, ticket func() string, runs func(context.Context) (int, error)) {
-	w.mu.Lock()
-	w.mode = modeLocal
-	w.base, w.ticket, w.runs = base, ticket, runs
-	w.clearHostPagesLocked()
-	w.pendingHardReload = false
-	loc := localeEn
-	if w.locale == localeZhCN {
-		loc = localeZhCN
-	}
-	w.windowTitle = windowTitleForLocale(loc, modeLocal, "", "", false, "")
-	w.mu.Unlock()
-	w.post(w.firstWindow)
-	w.startKeepAwake()
+	w.prepareLocalReady(base, ticket, runs, false)()
 }
 
 func (w *windows) firstWindow() {
+	w.firstWindowWithEnsure(true)
+}
+
+func (w *windows) firstWindowWithEnsure(ensureWindow bool) {
 	w.mu.Lock()
+	ok := w.mode == modeLocal && !w.card.active && w.base != ""
 	title := w.windowTitle
 	w.mu.Unlock()
+	if !ok {
+		return
+	}
 	w.applyOnMain(windowContentSpec{
 		title:        title,
 		pageURL:      w.pageURL,
-		ensureWindow: true,
+		ensureWindow: ensureWindow,
 	})
 }
 
@@ -386,7 +415,12 @@ func (w *windows) newWindow() application.Window {
 	card := w.card
 	title := w.windowTitle
 	w.mu.Unlock()
-	if card.active && (!card.single || card.target == nil) {
+	if card.active {
+		if card.single && card.target != nil {
+			card.target.Show()
+			card.target.Focus()
+			return card.target
+		}
 		if card.url == "" {
 			return nil
 		}
@@ -409,7 +443,7 @@ func (w *windows) newWindow() application.Window {
 
 func (w *windows) createWindow(title, u string) application.Window {
 	frameToken := newCardNonce()
-	dark := w.app != nil && w.app.Env != nil && w.app.Env.IsDarkMode()
+	dark := w.effectiveDark()
 	opts := w.buildWindowOptions(runtime.GOOS, dark, title, u)
 	win := w.app.Window.NewWithOptions(opts)
 	w.registerFrameToken(win, frameToken)
@@ -442,6 +476,9 @@ func (w *windows) handleWindowClosing(win application.Window, first bool, openCo
 	w.mu.Lock()
 	inWeb := w.mode == modeWeb
 	save := w.saveFrame
+	if openCount <= 1 && w.card.active && w.card.mode == cardModeLaunch {
+		w.launchDismissed = true
+	}
 	if inWeb && w.card.active && w.card.single && win != nil && w.card.target == win {
 		if openCount > 1 {
 			cancelAuthNonce = w.card.nonce

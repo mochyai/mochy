@@ -200,6 +200,9 @@ export const usePreferenceStore = defineStore('preference', () => {
     theme.value = nextTheme
     saveTheme(nextTheme)
     applyTheme()
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('mochy:set-theme', { detail: { theme: nextTheme } }))
+    }
   }
 
   const setAccentPreset = (id: AccentPresetId): void => {
