@@ -97,7 +97,7 @@ func backToBackCycles(t *testing.T, db store.DB, cycles int) {
 	// them all, in batches.
 	clock := logicalclock.New(time.Now().Add(3 * domain.CallRetention))
 	st := machinesql.New(db)
-	sweeper, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{}, Holds: db.Process(),
+	sweeper, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealBox(t), Holds: db.Process(),
 		Clock: clock, Supported: domain.Supported{Min: domain.ProtocolVersion{Major: 1}, Max: domain.ProtocolVersion{Major: 1, Minor: 9}}})
 	if err != nil {
 		t.Fatal(err)

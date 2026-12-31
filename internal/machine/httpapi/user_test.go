@@ -227,7 +227,7 @@ func TestUserListSortsByCreatedAtAndFallsBackToHostname(t *testing.T) {
 	clk := logicalclock.New(time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC))
 	v := domain.ProtocolVersion{Major: 1}
 	svc, err := app.New(app.Config{
-		Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{}, Holds: db.Process(),
+		Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealBox(t), Holds: db.Process(),
 		Clock: clk, Supported: domain.Supported{Min: v, Max: v},
 	})
 	if err != nil {

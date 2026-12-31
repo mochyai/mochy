@@ -1,5 +1,7 @@
 ## 上下文 egress（出网）
 
+> 2026-12-30 对照：浏览器执行器实现在独立上下文 `internal/clientexec` 中，经 `clientexec/egress.NewBrowserSender` 接入 `egress.ByLocation`；跨副本会话租约、调用围栏、响应体日志聚批、调用方存活守卫与排空让出统一建在 L1 `relay/app` 上（增量迁移 `0002_clientexec_relay.sql`），浏览器禁设请求头校验收口在 `egress/domain.Guard{BrowserForbidden: true}`。详见 `docs/decisions.md`。
+
 > M59 第 3 步（arch-round2 3.2，11-06 定，代码由 r3-handle 落地，r3-move 只落了一部分，未落的见 D-r3-16）对本节的统一改写，正文里旧写法以这里为准：本上下文的 `Atomic` 删掉，独立命令在用例里持有 `store.DB` 直接 `InTx`；data 层导出 `Bind(tx)` 和 `ReadBind(snapshot)`，经 `store/query` 跑 SQL，app 只持有和往下传不透明句柄（D-r3-2、D-r3-3）；追加不带围栏参数，围栏在开事务时用 `Fenced` 声明（D-r3-4）；对下层的读写直接 import 下层的 app 和 domain，用下层的类型，原来“由使用方声明、host 适配”的端口和翻译删掉，只留真有多个实现的和登记点（D-r3-1、D-r3-8）；worker 包导出完整的工作项登记，host 只收集（D-r3-10）；调参常数放在本上下文的 domain（D-r3-12）。
 
 egress 只管一件事：一个模型 HTTP 请求从哪里发出去，现在能不能发。

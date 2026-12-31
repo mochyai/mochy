@@ -507,6 +507,7 @@ func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world) {
 	}
 	w.fenceCaller()
 	close(more)
+	advanceCoalesceWindow(t, w.clock)
 	_, err = next()
 	var re *domain.RelayError
 	if !errors.As(err, &re) || !re.CallerLost || !re.Path {

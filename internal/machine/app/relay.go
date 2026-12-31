@@ -13,6 +13,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -30,6 +31,7 @@ import (
 type RelayCall struct {
 	Owner        kernel.OwnerID
 	Machine      kernel.MachineID
+	RequestID    kernel.RequestID
 	Caller       kernel.LeaseRef
 	Request      domain.RelayRequest
 	Header       http.Header
@@ -58,6 +60,15 @@ func (s *Service) Relay(ctx context.Context, c RelayCall) (*Relayed, error) {
 	if err != nil {
 		return nil, err
 	}
+	releaseCaller := func() {}
+	if c.Caller == (kernel.LeaseRef{}) && c.RequestID != "" {
+		ref, rel, herr := relayapp.HoldPrivateCaller(ctx, s.db, s.clock, c.RequestID)
+		if herr != nil {
+			return nil, herr
+		}
+		c.Caller = ref
+		releaseCaller = rel
+	}
 	callID := kernel.NewID[domain.CallID]("hr")
 	rctx, stop := context.WithCancel(ctx)
 	chunks := make(chan relayChunk)
@@ -67,12 +78,19 @@ func (s *Service) Relay(ctx context.Context, c RelayCall) (*Relayed, error) {
 	head, err := relayHead(rctx, chunks, c.Wrote)
 	if err != nil {
 		stop()
+		releaseCaller()
 		return nil, s.attributeRelayTimeout(ctx, callID, false, c.TimeoutCause, err)
+	}
+	stopAfter := context.AfterFunc(rctx, releaseCaller)
+	releaseAll := func() {
+		stop()
+		stopAfter()
+		releaseCaller()
 	}
 	return &Relayed{
 		Status:      head.Status,
 		Header:      head.Header,
-		Body:        s.relayBody(ctx, rctx, stop, callID, c.TimeoutCause, chunks),
+		Body:        s.relayBody(ctx, rctx, releaseAll, callID, c.TimeoutCause, chunks),
 		RelayTiming: head.RelayTiming,
 	}, nil
 }
@@ -103,7 +121,7 @@ func (s *Service) attributeRelayTimeout(ctx context.Context, callID domain.CallI
 	if err != *tc && !errors.Is(err, ctx.Err()) {
 		return err
 	}
-	dctx, done := s.cancelContext(ctx, cancelTimeout)
+	dctx, done := relayapp.DetachedContext(ctx, s.clock, cancelTimeout)
 	defer done()
 	var (
 		call *domain.Call
@@ -238,10 +256,10 @@ func (s *Service) confirmQueuedCancel(ctx context.Context, id domain.CallID) (qu
 }
 
 func (s *Service) sendCancelDetached(ctx context.Context, machine kernel.MachineID, id domain.CallID) {
-	c, done := s.cancelContext(ctx, cancelTimeout)
+	c, done := relayapp.DetachedContext(ctx, s.clock, cancelTimeout)
 	defer done()
 	if err := s.sendCancel(c, machine, id); err != nil {
-		slog.WarnContext(ctx, "machine: send cancel after queued race", "call_id", id, "err", err)
+		slog.WarnContext(c, "machine: send cancel after queued race", "call_id", id, "err", err)
 	}
 }
 

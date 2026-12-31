@@ -89,6 +89,11 @@ func (l *loops) Drain(ctx context.Context, grace time.Duration) int {
 	if err := l.stack.Machine.Service.Drain(ctx); err != nil {
 		slog.WarnContext(ctx, "wire: hand machine connections over", "err", err)
 	}
+	if l.stack.ClientExec != nil {
+		if err := l.stack.ClientExec.Drain(ctx); err != nil {
+			slog.WarnContext(ctx, "wire: drain client executor connections", "err", err)
+		}
+	}
 	if l.stack.PreviewHandler != nil {
 		l.stack.PreviewHandler.Close()
 	}

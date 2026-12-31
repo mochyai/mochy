@@ -1,15 +1,16 @@
 package sql_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
-	"net/http"
 	"sync"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
@@ -19,17 +20,21 @@ import (
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
-type plainSealer struct{}
-
-func (plainSealer) Seal(domain.CallID, http.Header) (domain.SealedHeaders, error) { return nil, nil }
-func (plainSealer) Open(domain.CallID, domain.SealedHeaders) (http.Header, error) { return nil, nil }
+func testSealBox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	b, err := sealbox.New(bytes.Repeat([]byte{0x5a}, sealbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 // service is one server process over db.
 func service(t *testing.T, db store.DB, name string, cfg app.PairingConfig) *app.Service {
 	t.Helper()
 	st := machinesql.New(db)
 	v := domain.ProtocolVersion{Major: 1}
-	s, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainSealer{}, Holds: db.Process(),
+	s, err := app.New(app.Config{Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testSealBox(t), Holds: db.Process(),
 		Clock: wallclock.Clock{}, Supported: domain.Supported{Min: v, Max: v}, Pairing: cfg})
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,8 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
+	"github.com/mochyai/mochy/internal/store"
 )
 
 // nonceTTL bounds how long a daemon may take to answer its challenge.
@@ -41,6 +43,12 @@ func (s *Service) Connect(ctx context.Context, c Conn, t domain.Transport, n dom
 	if v != hello.Version {
 		return 0, fmt.Errorf("%w: hello %d.%d not in range", domain.ErrProtocolUnsupported, hello.Version.Major, hello.Version.Minor)
 	}
+	if s.conns.table.Draining() {
+		if cerr := c.Close(CloseReconnect); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+			slog.WarnContext(ctx, "machine: close connection during drain", "machine_id", hello.Machine, "err", cerr)
+		}
+		return 0, ErrLeaseLost
+	}
 	bg := context.WithoutCancel(ctx)
 	wake, unsubscribe := s.wake.Subscribe(bg, MachineTopic(hello.Machine))
 	held, release := s.holds.Hold(bg, domain.LeaseKey(hello.Machine))
@@ -50,8 +58,28 @@ func (s *Service) Connect(ctx context.Context, c Conn, t domain.Transport, n dom
 		done()
 		return 0, err
 	}
-	if old := s.conns.put(hello.Machine, epoch, c, held, wake, done); old != nil {
-		_ = old.Close(CloseSuperseded)
+	installed, evicted, draining := s.conns.putIfOpen(hello.Machine, epoch, c, held, wake, done)
+	if !installed {
+		if draining {
+			dctx, dcancel := relayapp.DetachedContext(ctx, s.clock, cancelTimeout)
+			defer dcancel()
+			if derr := s.Disconnect(dctx, hello.Machine, epoch); derr != nil {
+				slog.WarnContext(dctx, "machine: release lease on draining connect", "machine_id", hello.Machine, "err", derr)
+			}
+			if cerr := c.Close(CloseReconnect); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+				slog.WarnContext(ctx, "machine: close connection during drain", "machine_id", hello.Machine, "err", cerr)
+			}
+			return 0, ErrLeaseLost
+		}
+		if cerr := c.Close(CloseSuperseded); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+			slog.WarnContext(ctx, "machine: close superseded connection", "machine_id", hello.Machine, "err", cerr)
+		}
+		return epoch, nil
+	}
+	if evicted != nil {
+		if cerr := evicted.Close(CloseSuperseded); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+			slog.WarnContext(ctx, "machine: close evicted connection", "machine_id", hello.Machine, "err", cerr)
+		}
 	}
 	return epoch, nil
 }
@@ -146,57 +174,42 @@ func (s *Service) connect(ctx context.Context, t domain.Transport, n domain.Nonc
 }
 
 // KeepHolding serves the connection of epoch while it is held: there is no
-// renewal (D-r2-1), the holder key follows this process's liveness row.
+// renewal, the holder key follows this process's liveness row.
 // Each hint on the machine topic, and every hintResync besides since a
 // hint may be lost, runs OnMachineHint. When the process stops itself, or
 // the entry leaves the table (another holder superseded epoch, a
 // revocation, Disconnect), it drops and closes the connection and returns
 // ErrLeaseLost; when ctx ends, ctx.Err().
 func (s *Service) KeepHolding(ctx context.Context, id kernel.MachineID, epoch domain.Epoch) error {
-	held, wake, ok := s.conns.heldCtx(id, epoch)
-	if !ok {
+	lost, err := s.conns.table.RunHoldLoop(ctx, s.clock, id, int64(epoch), hintResync, func(tickCtx context.Context) error {
+		if herr := s.OnMachineHint(tickCtx, id, epoch); herr != nil && tickCtx.Err() == nil {
+			slog.WarnContext(tickCtx, "machine: machine hint", "machine_id", id, "err", herr)
+		}
+		return nil
+	})
+	if lost {
+		if c, ok := s.conns.drop(id, epoch); ok {
+			if cerr := c.Close(CloseReconnect); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+				slog.WarnContext(ctx, "machine: close dropped connection", "machine_id", id, "err", cerr)
+			}
+		}
+		if err != nil && err != store.ErrLeaseLost {
+			return fmt.Errorf("%w: %w", ErrLeaseLost, err)
+		}
 		return ErrLeaseLost
 	}
-	for {
-		t := s.clock.NewTimer(hintResync)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		case <-held.Done():
-			t.Stop()
-			return s.letGo(id, epoch, held)
-		case <-wake:
-		case <-t.C():
-		}
-		t.Stop()
-		if err := s.OnMachineHint(ctx, id, epoch); err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "machine: machine hint", "machine_id", id, "err", err)
-		}
-	}
+	return err
 }
 
 // hintResync bounds how long a lost hint delays a dispatch, a cancel or a
 // close.
 const hintResync = 30 * time.Second
 
-// letGo ends KeepHolding once held is done. Still in the table: this
-// process stopped itself, so the daemon goes to another one. Superseded
-// entries were closed by whoever replaced them.
-func (s *Service) letGo(id kernel.MachineID, epoch domain.Epoch, held context.Context) error {
-	if c, ok := s.conns.drop(id, epoch); ok {
-		_ = c.Close(CloseReconnect)
-	}
-	if cause := context.Cause(held); !errors.Is(cause, ErrLeaseLost) {
-		return fmt.Errorf("%w: %w", ErrLeaseLost, cause)
-	}
-	return ErrLeaseLost
-}
-
 // Disconnect lets go of the holder key of epoch when its connection ends
 // and records the moment, from which Grace runs. A disconnect of a
 // superseded or revoked epoch changes nothing.
 func (s *Service) Disconnect(ctx context.Context, id kernel.MachineID, epoch domain.Epoch) error {
+	s.conns.closeCoalescers(id, epoch)
 	err := s.do(ctx, func(tx Tx) error {
 		if err := tx.ReleaseLease(leaseRef(id, epoch)); err != nil {
 			return err
@@ -221,9 +234,10 @@ func (s *Service) ConnectedCount() int {
 }
 
 // Drain gives up every held connection at once: each key is let go, so the
-// connection enters Grace, and it is closed with the reconnect code, so its daemon moves to another process
-// (D-machine-app-12).
+// connection enters Grace, and it is closed with the reconnect code, so its
+// daemon moves to another process.
 func (s *Service) Drain(ctx context.Context) error {
+	s.conns.StartDrain()
 	var errs []error
 	for id, epoch := range s.conns.Held() {
 		c, _, ok := s.conns.Get(id)

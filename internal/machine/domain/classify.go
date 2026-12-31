@@ -64,3 +64,31 @@ func Classify(c *Call, head kernel.Seq, waiter bool, f Frame) Verdict {
 	}
 	return Verdict{Kind: VerdictAppend, Base: c.base}
 }
+
+// ClassifyBatch evaluates a contiguous batch of frames against call c starting
+// at log head, reusing Classify for every frame without mutating c. It stops
+// at the first VerdictDrop or VerdictGap (inclusive) and transitions any
+// trailing frames after an in-batch End to VerdictIgnoreAck.
+func ClassifyBatch(c *Call, head kernel.Seq, frames []Frame) []Verdict {
+	verdicts := make([]Verdict, 0, len(frames))
+	cur := *c
+	curHead := head
+	for _, f := range frames {
+		v := Classify(&cur, curHead, false, f)
+		verdicts = append(verdicts, v)
+		switch v.Kind {
+		case VerdictDrop, VerdictGap:
+			return verdicts
+		case VerdictAppend:
+			if curHead == 0 && !cur.baseSet {
+				cur.base = v.Base
+				cur.baseSet = true
+			}
+			curHead++
+			if f.End != nil {
+				cur.bodyEnded = true
+			}
+		}
+	}
+	return verdicts
+}

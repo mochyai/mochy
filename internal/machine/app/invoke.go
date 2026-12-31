@@ -11,6 +11,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
 // InvokeRequest is one call to a machine. CallID is chosen by the caller, so
@@ -54,12 +55,25 @@ func (s *Service) invoke(ctx context.Context, req InvokeRequest, wrote chan<- bo
 				return
 			}
 			if w != nil && w.ephemeral {
-				go s.cancelEphemeral(context.WithoutCancel(ctx), w, req.CallID)
+				go s.cancelEphemeral(ctx, w, req.CallID)
 				return
 			}
-			go s.cancelDetached(context.WithoutCancel(ctx), req.CallID)
+			go s.cancelDetached(ctx, req.CallID)
 		}()
-		st := &stream{s: s, id: req.CallID, wake: wake, yield: yield, until: req.Deadline, wrote: wrote, ephemeral: w != nil && w.ephemeral}
+		ephemeral := w != nil && w.ephemeral
+		resync := streamResync
+		if ephemeral {
+			resync = 0
+		}
+		st := &stream{
+			s:         s,
+			id:        req.CallID,
+			wake:      wake,
+			yield:     yield,
+			waiter:    relayapp.NewStreamWaiter(s.clock, req.Deadline, resync),
+			wrote:     wrote,
+			ephemeral: ephemeral,
+		}
 		defer st.stop()
 		if w != nil {
 			defer s.conns.removeWaiter(req.CallID, w)
@@ -105,42 +119,20 @@ const cancelTimeout = 5 * time.Second
 // cancelTimeout; it runs on its own goroutine, so a failure is logged, and
 // the machine settles the call (it reaches its deadline or its holder's end).
 func (s *Service) cancelDetached(ctx context.Context, id domain.CallID) {
-	c, done := s.cancelContext(ctx, cancelTimeout)
+	c, done := relayapp.DetachedContext(ctx, s.clock, cancelTimeout)
 	defer done()
 	if err := s.CancelCall(c, id); err != nil {
-		slog.WarnContext(ctx, "machine: cancel of an abandoned call", "call_id", id, "err", err)
-	}
-}
-
-// cancelContext detaches from an already-cancelled ctx and bounds the
-// follow-up cancel transaction with s.clock.
-func (s *Service) cancelContext(ctx context.Context, d time.Duration) (context.Context, func()) {
-	c, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	t := s.clock.NewTimer(d)
-	stop, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		select {
-		case <-stop:
-		case <-t.C():
-			cancel()
-		}
-	}()
-	return c, func() {
-		close(stop)
-		t.Stop()
-		<-done
-		cancel()
+		slog.WarnContext(c, "machine: cancel of an abandoned call", "call_id", id, "err", err)
 	}
 }
 
 // cancelEphemeral cancels an in-memory ephemeral call directly on its
 // connection without touching machine_calls.
 func (s *Service) cancelEphemeral(ctx context.Context, w *waiter, id domain.CallID) {
-	c, done := s.cancelContext(ctx, cancelTimeout)
+	c, done := relayapp.DetachedContext(ctx, s.clock, cancelTimeout)
 	defer done()
 	if err := w.conn.SendCancel(c, id); err != nil && !errors.Is(err, ErrConnClosed) {
-		slog.WarnContext(ctx, "machine: cancel of an abandoned ephemeral call", "call_id", id, "err", err)
+		slog.WarnContext(c, "machine: cancel of an abandoned ephemeral call", "call_id", id, "err", err)
 	}
 }
 
@@ -289,6 +281,15 @@ func (s *Service) startLocal(ctx context.Context, req InvokeRequest, m *domain.M
 		if err := tx.CheckLease(leaseRef(m.ID(), route.Epoch)); err != nil {
 			return err
 		}
+		if req.Caller != (kernel.LeaseRef{}) {
+			alive, err := tx.CheckCaller(req.Caller)
+			if err != nil {
+				return err
+			}
+			if !alive {
+				return domain.ErrCallerLost
+			}
+		}
 		c, _, err := domain.NewCall(req.CallID, m, route, req.Op, req.Caller, nil, req.Deadline)
 		if err != nil {
 			return err
@@ -321,12 +322,22 @@ func (s *Service) startLocal(ctx context.Context, req InvokeRequest, m *domain.M
 func (s *Service) startRemote(ctx context.Context, req InvokeRequest, m *domain.Machine, route domain.Route) error {
 	var sealed domain.SealedHeaders
 	if len(req.Headers) > 0 {
-		var err error
-		if sealed, err = s.sealer.Seal(req.CallID, req.Headers); err != nil {
+		raw, err := s.sealer.Seal(string(req.CallID), req.Headers)
+		if err != nil {
 			return err
 		}
+		sealed = domain.SealedHeaders(raw)
 	}
 	err := s.do(ctx, func(tx Tx) error {
+		if req.Caller != (kernel.LeaseRef{}) {
+			alive, err := tx.CheckCaller(req.Caller)
+			if err != nil {
+				return err
+			}
+			if !alive {
+				return domain.ErrCallerLost
+			}
+		}
 		c, _, err := domain.NewCall(req.CallID, m, route, req.Op, req.Caller, sealed, req.Deadline)
 		if err != nil {
 			return err

@@ -426,7 +426,11 @@ func clientExecutorOf(f *deployFile) *wire.ClientExecutor {
 		return nil
 	}
 	return &wire.ClientExecutor{
-		AllowedOrigins: append([]string(nil), f.ClientExecutor.AllowedOrigins...),
+		AllowedOrigins:         append([]string(nil), f.ClientExecutor.AllowedOrigins...),
+		ConnectsPerMinute:      f.ClientExecutor.ConnectsPerMinute,
+		LeasesPerMinute:        f.ClientExecutor.LeasesPerMinute,
+		RequestsPerMinute:      f.ClientExecutor.RequestsPerMinute,
+		TransferBytesPerMinute: f.ClientExecutor.TransferBytesPerMinute,
 	}
 }
 

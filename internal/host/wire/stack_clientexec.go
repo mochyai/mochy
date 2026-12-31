@@ -6,6 +6,7 @@ import (
 
 	clientapp "github.com/mochyai/mochy/internal/clientexec/app"
 	clientsql "github.com/mochyai/mochy/internal/clientexec/data/sql"
+	clientdomain "github.com/mochyai/mochy/internal/clientexec/domain"
 	clientegress "github.com/mochyai/mochy/internal/clientexec/egress"
 	clientworker "github.com/mochyai/mochy/internal/clientexec/worker"
 	"github.com/mochyai/mochy/internal/egress"
@@ -17,7 +18,11 @@ import (
 
 // ClientExecutor configures the browser direct-send executor when enabled.
 type ClientExecutor struct {
-	AllowedOrigins []string
+	AllowedOrigins         []string
+	ConnectsPerMinute      int
+	LeasesPerMinute        int
+	RequestsPerMinute      int
+	TransferBytesPerMinute int64
 }
 
 type clientExecStack struct {
@@ -35,21 +40,30 @@ func buildClientExec(db store.DB, keys Keys, clk kernel.Clock, cfg *ClientExecut
 		return nil, err
 	}
 	st := clientsql.New(db)
-	holder := ""
-	if db.Process() != nil {
-		holder = db.Process().Holder()
-	}
 	svc, err := clientapp.New(clientapp.Config{
+		DB:     db,
 		Store:  st,
 		Sealer: box,
 		Clock:  clk,
-		Holder: holder,
-		Log:    slog.Default(),
+		Limits: clientdomain.RateLimits{
+			ConnectsPerMinute:      cfg.ConnectsPerMinute,
+			LeasesPerMinute:        cfg.LeasesPerMinute,
+			RequestsPerMinute:      cfg.RequestsPerMinute,
+			TransferBytesPerMinute: cfg.TransferBytesPerMinute,
+		},
+		Log: slog.Default(),
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &clientExecStack{Store: st, Service: svc, cfg: cfg}, nil
+}
+
+func (c *clientExecStack) Drain(ctx context.Context) error {
+	if c == nil || c.Service == nil {
+		return nil
+	}
+	return c.Service.Drain(ctx)
 }
 
 func (c *clientExecStack) sender(clk kernel.Clock) egress.Sender {

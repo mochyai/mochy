@@ -6,6 +6,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
 const (
@@ -27,12 +28,8 @@ type stream struct {
 	yield func(domain.BodyChunk, error) bool
 	// last is the daemon seq of the last chunk yielded.
 	last kernel.Seq
-	// until is the caller's deadline; at it the stream settles the call.
-	until        time.Time
-	deadline     <-chan time.Time
-	timer        kernel.Timer
-	resync       kernel.Timer
-	resyncCh     <-chan time.Time
+	// waiter multiplexes ctx, wakeups, periodic resync, and call deadline.
+	waiter       *relayapp.StreamWaiter
 	wrote        chan<- bool
 	checkedProto bool
 	ephemeral    bool
@@ -136,20 +133,23 @@ func (st *stream) follow(ctx context.Context) bool {
 	}
 }
 
-// read reads the body page first and the call after it, so a non-empty page
-// is always seen with the base and end state committed with it. When the call
-// is ended it reads the page again: chunks may have landed between the two
-// reads, and once ended the log is final, so a short page then is the tail.
+// read reads the body page and the call inside one consistent snapshot, so
+// an ended call's final chunks are always visible in the same read and a
+// short page on an ended call is guaranteed to be the tail.
 func (st *stream) read(ctx context.Context, after kernel.Seq) ([]domain.BodyChunk, *domain.Call, error) {
-	chunks, err := st.s.read.ReadBody(ctx, st.id, after, bodyPage)
-	if err != nil {
-		return nil, nil, err
-	}
-	c, _, err := st.s.read.GetCall(ctx, st.id)
-	if err != nil || !c.Ended() || len(chunks) == bodyPage {
-		return chunks, c, err
-	}
-	chunks, err = st.s.read.ReadBody(ctx, st.id, after, bodyPage)
+	var (
+		chunks []domain.BodyChunk
+		c      *domain.Call
+	)
+	err := st.s.read.Snapshot(ctx, func(r Reader) error {
+		var err error
+		chunks, err = r.ReadBody(ctx, st.id, after, bodyPage)
+		if err != nil {
+			return err
+		}
+		c, _, err = r.GetCall(ctx, st.id)
+		return err
+	})
 	return chunks, c, err
 }
 
@@ -158,39 +158,19 @@ func (st *stream) read(ctx context.Context, after kernel.Seq) ([]domain.BodyChun
 // ephemeral call timed out); ok is false when the stream must stop (the error
 // was yielded).
 func (st *stream) wait(ctx context.Context, extra <-chan struct{}) (changed, ok bool) {
-	now := st.s.clock.Now()
-	left := st.until.Sub(now)
-	if st.timer == nil {
-		st.timer = st.s.clock.NewTimer(left)
-		st.deadline = st.timer.C()
-	}
-	if !st.ephemeral && st.deadline != nil && st.resync == nil && left > streamResync {
-		st.resync = st.s.clock.NewTimer(streamResync)
-		st.resyncCh = st.resync.C()
-	}
 	var wake <-chan struct{}
 	if !st.ephemeral {
 		wake = st.wake
 	}
-	select {
-	case <-ctx.Done():
+	switch st.waiter.Wait(ctx, wake, extra) {
+	case relayapp.WaitCtxDone:
 		st.yield(domain.BodyChunk{}, ctx.Err())
 		return false, false
-	case <-wake:
+	case relayapp.WaitWoken, relayapp.WaitResync:
 		return true, true
-	case <-extra:
+	case relayapp.WaitExtra:
 		return false, true
-	case <-st.resyncCh:
-		st.resync = nil
-		st.resyncCh = nil
-		return true, true
-	case <-st.deadline:
-		st.deadline = nil
-		if st.resync != nil {
-			st.resync.Stop()
-			st.resync = nil
-			st.resyncCh = nil
-		}
+	case relayapp.WaitDeadline:
 		if st.ephemeral {
 			return true, true
 		}
@@ -200,6 +180,7 @@ func (st *stream) wait(ctx context.Context, extra <-chan struct{}) (changed, ok 
 		}
 		return true, true
 	}
+	return false, false
 }
 
 // settle ends the call if its deadline passed, as Sweep would.
@@ -218,10 +199,7 @@ func (st *stream) settle(ctx context.Context) func(Tx) error {
 }
 
 func (st *stream) stop() {
-	if st.timer != nil {
-		st.timer.Stop()
-	}
-	if st.resync != nil {
-		st.resync.Stop()
+	if st.waiter != nil {
+		st.waiter.Stop()
 	}
 }

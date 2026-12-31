@@ -2,8 +2,6 @@ package app_test
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -183,21 +181,4 @@ func (c *conn) snapshot() (calls []sentCall, cancels []domain.CallID, acks []ack
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]sentCall(nil), c.calls...), append([]domain.CallID(nil), c.cancels...), append([]ack(nil), c.acks...), c.closed
-}
-
-// sealer tags the JSON headers with the CallID; Open checks the tag.
-type sealer struct{}
-
-func (sealer) Seal(id domain.CallID, h http.Header) (domain.SealedHeaders, error) {
-	b, err := json.Marshal(h)
-	return append([]byte(string(id)+"|"), b...), err
-}
-
-func (sealer) Open(id domain.CallID, s domain.SealedHeaders) (http.Header, error) {
-	p := []byte(string(id) + "|")
-	if len(s) < len(p) || string(s[:len(p)]) != string(p) {
-		return nil, errors.New("sealer: wrong call")
-	}
-	var h http.Header
-	return h, json.Unmarshal(s[len(p):], &h)
 }

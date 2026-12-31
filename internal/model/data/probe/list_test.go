@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
 
@@ -215,5 +216,39 @@ func TestPublicCatalogCacheIsolatedByOriginAndPath(t *testing.T) {
 	}
 	if len(gotA2.Models) != 1 || gotA2.Models[0].Name != "Alt Path" || gotA2.Models[0].ContextWindow != 300000 {
 		t.Fatalf("alt path models = %+v (cache leaked across catalog path)", gotA2.Models)
+	}
+}
+
+func TestProbeAnthropicListBrowserDirectAccessHeader(t *testing.T) {
+	t.Parallel()
+	const listBody = `{"data":[{"type":"model","id":"claude-sonnet-4-5","display_name":"Claude Sonnet 4.5"}]}`
+
+	uBrowser := newUpstream(t, map[string]reply{"/v1/models?limit=1000": {200, listBody}})
+	cBrowser := withFormats(t, channel(t, uBrowser, "", "sk-ant-test"), domain.FormatAnthropic)
+	cBrowser.Channel = testChannel(t, uBrowser.URL, []domain.Format{domain.FormatAnthropic}, domain.Endpoints{})
+	cBrowser.Target = egress.Target{Location: egress.LocationBrowser, Owner: "o"}
+	got := newReader(&sender{}).Probe(t.Context(), cBrowser)
+	if got.Auth != domain.AuthOK || ids(got.Models) != "claude-sonnet-4-5" {
+		t.Fatalf("browser list probe = %+v", got)
+	}
+	h, ok := uBrowser.got("/v1/models?limit=1000")
+	if !ok {
+		t.Fatal("missing request")
+	}
+	if h.Get("Anthropic-Dangerous-Direct-Browser-Access") != "true" {
+		t.Fatalf("browser list header = %q, want true", h.Get("Anthropic-Dangerous-Direct-Browser-Access"))
+	}
+
+	uServer := newUpstream(t, map[string]reply{"/v1/models?limit=1000": {200, listBody}})
+	cServer := withFormats(t, channel(t, uServer, "", "sk-ant-test"), domain.FormatAnthropic)
+	cServer.Channel = testChannel(t, uServer.URL, []domain.Format{domain.FormatAnthropic}, domain.Endpoints{})
+	cServer.Target = egress.Target{Location: egress.LocationServer, Owner: "o"}
+	newReader(&sender{}).Probe(t.Context(), cServer)
+	hServer, ok := uServer.got("/v1/models?limit=1000")
+	if !ok {
+		t.Fatal("missing server request")
+	}
+	if hServer.Get("Anthropic-Dangerous-Direct-Browser-Access") != "" {
+		t.Fatalf("server list should not send browser header, got %q", hServer.Get("Anthropic-Dangerous-Direct-Browser-Access"))
 	}
 }

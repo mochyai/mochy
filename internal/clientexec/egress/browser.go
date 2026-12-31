@@ -30,15 +30,16 @@ func NewBrowserSender(svc *clientapp.Service, clock kernel.Clock) *BrowserSender
 	return &BrowserSender{
 		svc: svc,
 		guard: domain.Guard{
-			AnyHTTP:         false,
-			MaxRequestBytes: clientdomain.MaxRequestBodyBytes,
-			MaxHeaderBytes:  clientdomain.MaxHeaderBytes,
+			AnyHTTP:          false,
+			BrowserForbidden: true,
+			MaxRequestBytes:  clientdomain.MaxRequestBodyBytes,
+			MaxHeaderBytes:   clientdomain.MaxHeaderBytes,
 		},
 		clock: clock,
 	}
 }
 
-// Ready checks committed durable lease state for t.Owner.
+// Ready checks committed durable session and lease state for t.Owner.
 func (s *BrowserSender) Ready(ctx context.Context, t egress.Target) egress.Readiness {
 	if err := domain.ValidateTarget(t); err != nil || t.Location != domain.LocationBrowser {
 		return domain.NotReady(domain.ReasonLocationInvalid, string(t.Location))
@@ -74,15 +75,10 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	if err := s.guard.Check(r); err != nil {
 		return nil, err
 	}
-	bound := r.Bound
-	if bound == "" {
-		bound = r.URL
-	}
-	if err := clientdomain.ValidateTarget(r.URL, bound); err != nil {
-		if errors.Is(err, clientdomain.ErrMixedContent) {
-			return nil, domain.Refuse(domain.ReasonMixedContent, r.URL)
-		}
-		return nil, domain.Refuse(domain.ReasonInvalidRequest, err.Error())
+
+	var caller kernel.LeaseRef
+	if t.Caller != nil {
+		caller = *t.Caller
 	}
 
 	h := domain.CleanHeader(r.Header)
@@ -100,31 +96,42 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	}
 
 	res, err := s.svc.Relay(ctx, t.Owner, clientdomain.CallSpec{
+		RequestID:      r.ID,
 		Method:         r.Method,
 		URL:            r.URL,
-		AllowedBaseURL: bound,
+		AllowedBaseURL: r.Bound,
 		Header:         h,
 		Body:           r.Body,
 		Timeout:        timeout,
+		Caller:         caller,
+		TimeoutCause:   obs.TimeoutCause(),
 	})
 	if err != nil {
-		return nil, browserFailure(ctx, err)
+		return nil, browserFailure(err)
 	}
 	obs.RecordHead(s.clock.Now())
 	return &egress.Response{
 		Status: res.Status,
 		Header: domain.CleanHeader(res.Header),
-		Body:   relayBody(ctx, res.Body),
+		Body:   relayBody(res.Body),
 	}, nil
 }
 
-func browserFailure(ctx context.Context, err error) error {
+func browserFailure(err error) error {
 	var re *clientdomain.RelayError
 	if errors.As(err, &re) {
 		switch {
-		case re.NoExecutor:
+		case re.CallerLost:
+			e := domain.Refuse(domain.ReasonCallerLost, "")
+			e.Err = errors.Join(e.Err, err)
+			return e
+		case re.NoExecutor && !re.Sent:
 			return domain.Refuse(domain.ReasonNoBrowserExecutor, re.Message)
-		case re.Busy:
+		case re.Busy && !re.Sent:
+			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
+		case re.RateLimited && !re.Sent:
+			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
+		case re.Timeout && !re.Sent:
 			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
 		case !re.Sent && re.ExecutorLost:
 			return domain.Refuse(domain.ReasonNoBrowserExecutor, re.Message)
@@ -134,23 +141,16 @@ func browserFailure(ctx context.Context, err error) error {
 			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Reason: domain.ReasonExecutorLost, Err: err}
 		case re.Timeout:
 			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Reason: domain.ReasonDispatchTimeout, Err: err}
-		case ctx.Err() != nil:
-			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
-		default:
-			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 		}
-	}
-	if ctx.Err() != nil {
-		return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 	}
 	return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 }
 
-func relayBody(ctx context.Context, body iter.Seq2[[]byte, error]) iter.Seq2[[]byte, error] {
+func relayBody(body iter.Seq2[[]byte, error]) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
 		for chunk, err := range body {
 			if err != nil {
-				yield(nil, browserFailure(ctx, err))
+				yield(nil, browserFailure(err))
 				return
 			}
 			if !yield(chunk, nil) {

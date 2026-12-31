@@ -3,7 +3,7 @@
 package main
 
 import (
-	"net/http"
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	machineapp "github.com/mochyai/mochy/internal/machine/app"
 	machinesql "github.com/mochyai/mochy/internal/machine/data/sql"
@@ -24,13 +25,13 @@ import (
 
 func procEnv() localExecEnv { return localExecEnv{env: os.Environ()} }
 
-type plainMachineSealer struct{}
-
-func (plainMachineSealer) Seal(machinedomain.CallID, http.Header) (machinedomain.SealedHeaders, error) {
-	return nil, nil
-}
-func (plainMachineSealer) Open(machinedomain.CallID, machinedomain.SealedHeaders) (http.Header, error) {
-	return nil, nil
+func testMachineSealbox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	box, err := sealbox.New(bytes.Repeat([]byte{0x42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
 }
 
 // openLocalWorld wires a local machine with env into an isolated SQLite store
@@ -45,7 +46,7 @@ func openLocalWorld(t *testing.T, env func() localExecEnv) execenv.World {
 	st := machinesql.New(db)
 	v := machinedomain.ProtocolVersion(proto.Current)
 	svc, err := machineapp.New(machineapp.Config{
-		Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: plainMachineSealer{},
+		Tx: db, Bind: st.Bind, Reader: st, Wakeups: st, Sealer: testMachineSealbox(t),
 		Holds: db.Process(), Clock: wallclock.Clock{},
 		Supported: machinedomain.Supported{Min: v, Max: v},
 	})

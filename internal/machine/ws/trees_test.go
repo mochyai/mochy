@@ -106,7 +106,7 @@ func startWSTreeEnv(t *testing.T, maxMsg int64, daemonVer proto.Version) *wsTree
 		Bind:      st.Bind,
 		Reader:    st,
 		Wakeups:   st,
-		Sealer:    plainSealer{},
+		Sealer:    testSealBox(t),
 		Holds:     db.Process(),
 		Clock:     wallclock.Clock{},
 		Supported: domain.SupportedThrough(domain.ProtocolVersion(proto.Current)),

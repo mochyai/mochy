@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 )
@@ -137,6 +138,10 @@ func (r reader) ReadBody(ctx context.Context, id domain.CallID, after kernel.Seq
 		return nil
 	})
 	return out, err
+}
+
+func (r reader) DeadCallers(ctx context.Context, refs []kernel.LeaseRef) (map[kernel.LeaseRef]bool, error) {
+	return relayapp.DeadCallers(ctx, r.db, refs)
 }
 
 // ListDue returns open calls past their deadline, machines with a holding

@@ -1,11 +1,13 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
 	"github.com/mochyai/mochy/internal/testkit"
@@ -47,7 +49,7 @@ func (w *world) process(name string) *app.Service { return w.service(name, nil) 
 // service has a connection of its own and name tells nothing.
 func (w *world) service(name string, change func(*app.Config)) *app.Service {
 	w.t.Helper()
-	cfg := app.Config{Sealer: sealer{}, Clock: w.clock, Supported: support, Grace: grace}
+	cfg := app.Config{Sealer: testSealBox(w.t), Clock: w.clock, Supported: support, Grace: grace}
 	if w.sql != nil {
 		w.sql.wire(&cfg)
 	} else {
@@ -73,6 +75,15 @@ func (w *world) service(name string, change func(*app.Config)) *app.Service {
 
 // holds is a Hold that never ends on its own: no process here stops itself.
 type holds struct{}
+
+func testSealBox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	b, err := sealbox.New(bytes.Repeat([]byte{0x5a}, sealbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 func (holds) Hold(ctx context.Context, _ string) (context.Context, func()) { return ctx, func() {} }
 

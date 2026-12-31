@@ -88,6 +88,7 @@ func (s *MachineSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	c := machineapp.RelayCall{
 		Owner:        t.Owner,
 		Machine:      t.Machine,
+		RequestID:    r.ID,
 		Header:       h,
 		Deadline:     s.deadline(ctx),
 		Request:      machinedomain.RelayRequest{Method: r.Method, URL: r.URL, Body: r.Body},
@@ -187,6 +188,8 @@ func machineFailure(ctx context.Context, err error) error {
 		}
 	}
 	switch {
+	case errors.Is(err, machinedomain.ErrCallerLost):
+		return wrap(domain.Refuse(domain.ReasonCallerLost, ""), err)
 	case errors.Is(err, machinedomain.ErrNotOwner), errors.Is(err, machinedomain.ErrMachineRevoked):
 		return domain.Refuse(domain.ReasonMachineRevoked, "")
 	case errors.Is(err, machinedomain.ErrMachineOffline):

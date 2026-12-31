@@ -3,15 +3,17 @@
 package execenv_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"iter"
-	"net/http"
+	"testing"
 	"time"
 
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
 )
@@ -27,11 +29,14 @@ type timer struct{ t *time.Timer }
 func (t timer) C() <-chan time.Time { return t.t.C }
 func (t timer) Stop() bool          { return t.t.Stop() }
 
-// plainSealer passes headers through; no op here carries any.
-type plainSealer struct{}
-
-func (plainSealer) Seal(domain.CallID, http.Header) (domain.SealedHeaders, error) { return nil, nil }
-func (plainSealer) Open(domain.CallID, domain.SealedHeaders) (http.Header, error) { return nil, nil }
+func testSealBox(t *testing.T) *sealbox.Box {
+	t.Helper()
+	b, err := sealbox.New(bytes.Repeat([]byte{0x5a}, sealbox.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
 
 // crashing forwards to the machine service, but a process.start call fails
 // after it completed: the caller died before seeing the result.

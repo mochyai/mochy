@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/mochyai/mochy/internal/clientexec/app"
@@ -15,6 +16,7 @@ import (
 	"github.com/mochyai/mochy/internal/clientexec/ws"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/logicalclock"
 	"github.com/mochyai/mochy/internal/kernel/sealbox"
 	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/store"
@@ -28,10 +30,10 @@ func TestWebSocketProtocolLeaseAndOriginCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 		svc, err := app.New(app.Config{
+			DB:     db,
 			Store:  clientsql.New(db),
 			Sealer: box,
 			Clock:  wallclock.Clock{},
-			Holder: "ws-test",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -51,7 +53,7 @@ func TestWebSocketProtocolLeaseAndOriginCheck(t *testing.T) {
 			mux.ServeHTTP(w, r.WithContext(ctx))
 		})
 		srv := httptest.NewServer(withAuth)
-		defer srv.Close()
+		t.Cleanup(srv.Close)
 
 		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/client-executors/ws?client_instance_id=inst-1"
 
@@ -61,12 +63,39 @@ func TestWebSocketProtocolLeaseAndOriginCheck(t *testing.T) {
 			t.Fatalf("disallowed origin dial = err %v, resp %v, want 403", err, resp)
 		}
 
+		// Fail-closed: missing Origin + missing Sec-Fetch-Site must be rejected (403).
+		_, resp, err = websocket.DefaultDialer.Dial(wsURL, http.Header{})
+		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("missing origin & fetch-site dial = err %v, resp %v, want 403", err, resp)
+		}
+
+		// Fail-closed: missing Origin + cross-site/same-site must be rejected (403).
+		for _, site := range []string{"cross-site", "same-site"} {
+			_, resp, err = websocket.DefaultDialer.Dial(wsURL, http.Header{"Sec-Fetch-Site": {site}})
+			if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("Sec-Fetch-Site=%s dial = err %v, resp %v, want 403", site, err, resp)
+			}
+		}
+
+		// Missing Origin + Sec-Fetch-Site: same-origin is permitted.
+		sameOriginConn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+		if err != nil {
+			t.Fatalf("same-origin dial: %v", err)
+		}
+		var soReady struct {
+			Type string `json:"type"`
+		}
+		if err := sameOriginConn.ReadJSON(&soReady); err != nil || soReady.Type != "ready" {
+			t.Fatalf("same-origin ready = %+v, err=%v", soReady, err)
+		}
+		_ = sameOriginConn.Close() // closing test websocket
+
 		// Allowed origin connects and receives ready handshake.
 		conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {"https://app.example.com"}})
 		if err != nil {
 			t.Fatalf("allowed origin dial: %v", err)
 		}
-		defer func() { _ = conn.Close() }() // closing test websocket
+		t.Cleanup(func() { _ = conn.Close() }) // closing test websocket
 
 		var ready struct {
 			Type             string `json:"type"`
@@ -97,7 +126,6 @@ func TestWebSocketProtocolLeaseAndOriginCheck(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			// 1. execute_http JSON
 			var execMsg struct {
 				Type           string              `json:"type"`
 				RequestID      string              `json:"request_id"`
@@ -114,20 +142,17 @@ func TestWebSocketProtocolLeaseAndOriginCheck(t *testing.T) {
 				t.Errorf("unexpected execMsg: %+v", execMsg)
 				return
 			}
-			// 2. Binary request body chunk [1, 16-byte UUID, payload]
 			mt, binFrame, err := conn.ReadMessage()
 			if err != nil || mt != websocket.BinaryMessage || len(binFrame) < 17 || binFrame[0] != 1 {
 				t.Errorf("read binary req body: mt=%d len=%d err=%v", mt, len(binFrame), err)
 				return
 			}
 			gotBody := string(binFrame[17:])
-			// 3. request_body_end JSON
 			var endMsg map[string]string
 			if err := conn.ReadJSON(&endMsg); err != nil || endMsg["type"] != "request_body_end" {
 				t.Errorf("read request_body_end: %v %v", endMsg, err)
 				return
 			}
-			// Reply: http_response_start -> binary chunk [2, 16-byte UUID, payload] -> http_response_end
 			if err := conn.WriteJSON(map[string]any{
 				"type":       "http_response_start",
 				"request_id": execMsg.RequestID,
@@ -198,9 +223,105 @@ func TestWebSocketProtocolLeaseAndOriginCheck(t *testing.T) {
 			t.Fatalf("HasActiveLease after revoke = %v, %v", has, err)
 		}
 
-		// Sanity check unused json import avoided via round-trip check.
 		if b, err := json.Marshal(ready); err != nil || len(b) == 0 {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestWebSocketFailClosedEmptyAllowedOriginsAndRateLimits429(t *testing.T) {
+	matrix.One(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+		box, err := sealbox.New(bytes.Repeat([]byte{0x23}, sealbox.KeySize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		clk := logicalclock.New(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+		svc, err := app.New(app.Config{
+			DB:     db,
+			Store:  clientsql.New(db),
+			Sealer: box,
+			Clock:  clk,
+			Limits: domain.RateLimits{
+				ConnectsPerMinute: 1,
+				LeasesPerMinute:   1,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Empty AllowedOrigins must still reject missing Origin + missing Sec-Fetch-Site AND any Origin!
+		cfg := ws.Config{
+			Service:        svc,
+			AllowedOrigins: nil,
+			Clock:          clk,
+		}
+		mux := http.NewServeMux()
+		ws.RegisterRest(mux, cfg)
+		ws.RegisterStream(mux, cfg)
+
+		owner := kernel.OwnerID("own_rate")
+		withAuth := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := identity.WithPrincipal(r.Context(), kernel.Principal{Owner: owner})
+			mux.ServeHTTP(w, r.WithContext(ctx))
+		})
+		srv := httptest.NewServer(withAuth)
+		t.Cleanup(srv.Close)
+
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/client-executors/ws?client_instance_id=inst-rate"
+
+		// Missing Origin & missing Sec-Fetch-Site with empty AllowedOrigins -> 403.
+		_, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{})
+		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("empty allowed + no headers = err %v, resp %v, want 403", err, resp)
+		}
+		// Any Origin with empty AllowedOrigins -> 403.
+		_, resp, err = websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": {"https://app.example.com"}})
+		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("empty allowed + origin = err %v, resp %v, want 403", err, resp)
+		}
+
+		// 1st connect via same-origin succeeds.
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+		if err != nil {
+			t.Fatalf("1st connect: %v", err)
+		}
+		t.Cleanup(func() { _ = conn.Close() }) // closing test websocket
+		var ready struct {
+			Type       string `json:"type"`
+			ExecutorID string `json:"executor_id"`
+		}
+		if err := conn.ReadJSON(&ready); err != nil || ready.Type != "ready" {
+			t.Fatalf("ready = %+v, err=%v", ready, err)
+		}
+
+		// 2nd connect within same minute returns 429 Too Many Requests.
+		_, resp, err = websocket.DefaultDialer.Dial(wsURL, http.Header{"Sec-Fetch-Site": {"same-origin"}})
+		if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("2nd connect = err %v, resp %v, want 429", err, resp)
+		}
+
+		// 1st lease renew -> 204, 2nd lease renew -> 429.
+		postLease := func() int {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/v1/client-executors/"+ready.ExecutorID+"/lease",
+				strings.NewReader(`{"client_instance_id":"inst-rate"}`))
+			r, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = r.Body.Close() // closing test response body
+			return r.StatusCode
+		}
+		if st := postLease(); st != http.StatusNoContent {
+			t.Fatalf("1st lease status = %d, want 204", st)
+		}
+		if st := postLease(); st != http.StatusTooManyRequests {
+			t.Fatalf("2nd lease status = %d, want 429", st)
+		}
+
+		// Advance clock past 1 minute -> lease renew allowed again (204).
+		clk.AdvanceTo(clk.Now().Add(time.Minute + time.Second))
+		if st := postLease(); st != http.StatusNoContent {
+			t.Fatalf("lease after 1m status = %d, want 204", st)
 		}
 	})
 }

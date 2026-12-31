@@ -131,6 +131,92 @@ func TestCheck_PlainHTTP(t *testing.T) {
 	}
 }
 
+func TestCheckBrowserHeaderAndGuardFlag(t *testing.T) {
+	t.Parallel()
+	base := "https://api.example.com/v1"
+	browserGuard := Guard{BrowserForbidden: true, MaxRequestBytes: 1 << 20, MaxHeaderBytes: 1 << 10}
+
+	forbidden := []string{
+		"Accept-Charset", "accept-charset",
+		"Accept-Encoding", "ACCEPT-ENCODING",
+		"Access-Control-Request-Headers",
+		"Access-Control-Request-Method",
+		"Connection", "connection",
+		"Content-Length", "content-length",
+		"Cookie", "cookie",
+		"Cookie2",
+		"Date",
+		"DNT", "dnt",
+		"Expect",
+		"Host", "HOST",
+		"Keep-Alive",
+		"Origin", "origin",
+		"Permissions-Policy",
+		"Referer",
+		"Set-Cookie",
+		"TE", "te",
+		"Trailer",
+		"Transfer-Encoding",
+		"Upgrade",
+		"Via",
+		"Proxy-Authorization", "proxy-custom",
+		"Sec-Fetch-Mode", "sec-ch-ua", "SEC-Custom",
+	}
+	for _, name := range forbidden {
+		h := http.Header{name: {"v"}}
+		var e *Error
+		if err := CheckBrowserHeader(h); !errors.As(err, &e) || e.Reason != ReasonForbiddenHeader || !blocked(err) {
+			t.Errorf("CheckBrowserHeader(%q) = %v, want blocked ReasonForbiddenHeader", name, err)
+		}
+		if err := check(t, browserGuard, base, http.MethodPost, base+"/chat", h); !errors.As(err, &e) || e.Reason != ReasonForbiddenHeader || !blocked(err) {
+			t.Errorf("browserGuard.Check(%q) = %v, want blocked ReasonForbiddenHeader", name, err)
+		}
+	}
+
+	// Auth applying a browser-forbidden header is also refused.
+	authForbidden := Request{
+		Method: http.MethodPost,
+		URL:    base + "/chat",
+		Bound:  base,
+		Auth:   Auth{Header: "Cookie", Value: kernel.NewSecret("sid=1")},
+	}
+	var e *Error
+	if err := browserGuard.Check(authForbidden); !errors.As(err, &e) || e.Reason != ReasonForbiddenHeader {
+		t.Errorf("browserGuard.Check(Cookie auth) = %v, want ReasonForbiddenHeader", err)
+	}
+
+	// Method-override headers targeting CONNECT/TRACE/TRACK are refused per WHATWG Fetch.
+	for _, hdr := range []http.Header{
+		{"X-HTTP-Method": {"CONNECT"}},
+		{"X-HTTP-Method-Override": {"trace"}},
+		{"x-method-override": {"POST, Track"}},
+	} {
+		var e *Error
+		if err := CheckBrowserHeader(hdr); !errors.As(err, &e) || e.Reason != ReasonForbiddenHeader || !blocked(err) {
+			t.Errorf("CheckBrowserHeader(%v) = %v, want blocked ReasonForbiddenHeader", hdr, err)
+		}
+		if err := check(t, browserGuard, base, http.MethodPost, base+"/chat", hdr); !errors.As(err, &e) || e.Reason != ReasonForbiddenHeader || !blocked(err) {
+			t.Errorf("browserGuard.Check(%v) = %v, want blocked ReasonForbiddenHeader", hdr, err)
+		}
+	}
+
+	// Explicitly allowed headers pass under BrowserForbidden.
+	allowed := http.Header{
+		"User-Agent":   {"mochy-test/1.0"},
+		"HTTP-Referer": {"https://app.example.com"},
+		"Anthropic-Dangerous-Direct-Browser-Access": {"true"},
+		"Content-Type":           {"application/json"},
+		"X-Api-Key":              {"k"},
+		"X-HTTP-Method-Override": {"PUT"},
+	}
+	if err := CheckBrowserHeader(allowed); err != nil {
+		t.Errorf("CheckBrowserHeader(allowed) = %v, want nil", err)
+	}
+	if err := check(t, browserGuard, base, http.MethodPost, base+"/chat", allowed); err != nil {
+		t.Errorf("browserGuard.Check(allowed) = %v, want nil", err)
+	}
+}
+
 // blocked: a refusal that proves nothing was sent.
 func blocked(err error) bool {
 	var e *Error

@@ -85,7 +85,7 @@ func startWSRelayEnv(t *testing.T, serverMax, daemonVer proto.Version) *wsRelayE
 		Bind:      st.Bind,
 		Reader:    st,
 		Wakeups:   st,
-		Sealer:    plainSealer{},
+		Sealer:    testSealBox(t),
 		Holds:     db.Process(),
 		Clock:     wallclock.Clock{},
 		Supported: domain.SupportedThrough(domain.ProtocolVersion(serverMax)),

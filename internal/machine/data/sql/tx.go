@@ -9,6 +9,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/app"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 )
@@ -230,6 +231,10 @@ func (t *tx) AcquireLease(key string) (kernel.LeaseRef, error) {
 
 func (t *tx) CheckLease(ref kernel.LeaseRef) error {
 	return mapErr(t.s.db.Leases().Check(t.tx, ref))
+}
+
+func (t *tx) CheckCaller(ref kernel.LeaseRef) (bool, error) {
+	return relayapp.CheckCallerTx(t.tx, t.s.db, ref)
 }
 
 func (t *tx) ReleaseLease(ref kernel.LeaseRef) error {

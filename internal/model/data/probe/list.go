@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"sort"
 
+	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/model/app"
 	"github.com/mochyai/mochy/internal/model/domain"
 )
@@ -27,7 +28,11 @@ func (r *Reader) models(ctx context.Context, c app.ProbeChannel, kind string) ([
 	switch kind {
 	case domain.ListAnthropic:
 		base := baseFor(c.Channel, domain.FormatAnthropic)
-		res = r.get(ctx, c, request{url: join(base, "/v1/models?limit=1000"), bound: base, header: map[string]string{"anthropic-version": "2023-06-01"},
+		hdr := map[string]string{"anthropic-version": "2023-06-01"}
+		if c.Target.Location == egress.LocationBrowser {
+			hdr["anthropic-dangerous-direct-browser-access"] = "true"
+		}
+		res = r.get(ctx, c, request{url: join(base, "/v1/models?limit=1000"), bound: base, header: hdr,
 			auth: headerKey("x-api-key", c.Key), keyed: keyed})
 		models = parsed(res, parseAnthropic)
 	case domain.ListGemini:

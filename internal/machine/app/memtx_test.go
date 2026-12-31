@@ -53,6 +53,11 @@ func (r lockedReader) ReadBody(ctx context.Context, id domain.CallID, after kern
 	defer done()
 	return st.ReadBody(ctx, id, after, limit)
 }
+func (r lockedReader) DeadCallers(ctx context.Context, refs []kernel.LeaseRef) (map[kernel.LeaseRef]bool, error) {
+	st, done := r.with()
+	defer done()
+	return st.DeadCallers(ctx, refs)
+}
 func (r lockedReader) ListDue(ctx context.Context, now time.Time) (app.DueSet, error) {
 	st, done := r.with()
 	defer done()
@@ -209,6 +214,14 @@ func (t *memTx) CheckLease(ref kernel.LeaseRef) error {
 		return app.ErrLeaseLost
 	}
 	return nil
+}
+
+func (t *memTx) CheckCaller(ref kernel.LeaseRef) (bool, error) {
+	if ref == (kernel.LeaseRef{}) {
+		return true, nil
+	}
+	l, ok := t.leases[ref.Key]
+	return ok && l.gen == ref.Gen && t.live(l), nil
 }
 
 func (t *memTx) ReleaseLease(ref kernel.LeaseRef) error {
