@@ -31,6 +31,7 @@ vi.mock('../api/machineApi', async (importOriginal) => ({
 import { createMachineMountHooks, useMachineStore } from './machineStore'
 import { DEMO_CONVERSATION_ID } from '@/shared/utils/conversationId'
 import { notifyAccountReset } from '@/shared/lib/accountReset'
+import { notifyMachinesChanged, onMachinesChanged } from '@/shared/lib/machineEvents'
 
 const machine = (overrides: Partial<UserMachine> = {}): UserMachine => ({
   id: 'm-1',
@@ -1020,6 +1021,121 @@ describe('useMachineStore', () => {
       await store.switchFocus('b-name', { kind: 'sandbox', world_id: 'w-2' })
       expect(store.branchEnvOf('b-name').focusWorldId).toBe('w-2')
       expect(store.branchEnvOf('b-name').focusName).toBe('Workspace B')
+    })
+  })
+
+  describe('live machine change notifications and concurrency', () => {
+    it('coalesces overlapping load() calls and runs a single follow-up fetch for latest state', async () => {
+      let resolveFirst!: (list: UserMachine[]) => void
+      let resolveSecond!: (list: UserMachine[]) => void
+      api.fetchMachines
+        .mockReturnValueOnce(new Promise<UserMachine[]>((r) => (resolveFirst = r)))
+        .mockReturnValueOnce(new Promise<UserMachine[]>((r) => (resolveSecond = r)))
+
+      const store = useMachineStore()
+      const first = store.load()
+      const second = store.load()
+      const third = store.load()
+      expect(api.fetchMachines).toHaveBeenCalledTimes(1)
+      expect(second).toBe(first)
+      expect(third).toBe(first)
+
+      resolveFirst([machine({ id: 'm-1', online: false })])
+      await vi.waitFor(() => expect(api.fetchMachines).toHaveBeenCalledTimes(2))
+      expect(store.machines[0]?.online).toBe(false)
+
+      resolveSecond([machine({ id: 'm-1', online: true })])
+      await first
+      expect(store.machines[0]?.online).toBe(true)
+      expect(store.loading).toBe(false)
+      expect(api.fetchMachines).toHaveBeenCalledTimes(2)
+    })
+
+    it('defers background loadDefault() while chooseDefault() is in flight so pushes never clobber optimistic choice', async () => {
+      api.fetchDefaultMachine.mockResolvedValueOnce({ machineId: 'm-1', hostId: '', sandbox: true })
+      const store = useMachineStore()
+      await store.loadDefault()
+
+      let resolvePut!: (id: string) => void
+      api.putDefaultMachine.mockReturnValueOnce(new Promise<string>((r) => (resolvePut = r)))
+      api.fetchDefaultMachine.mockResolvedValueOnce({ machineId: 'm-2', hostId: '', sandbox: true })
+
+      const save = store.chooseDefault('m-2')
+      expect(store.defaultMachineId).toBe('m-2')
+
+      // Background push arrives mid-PUT: must not fire GET or overwrite optimistic 'm-2'.
+      const deferredReload = store.loadDefault()
+      expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(1)
+      expect(store.defaultMachineId).toBe('m-2')
+
+      resolvePut('m-2')
+      await save
+      await deferredReload
+      expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(2)
+      expect(store.defaultMachineId).toBe('m-2')
+    })
+
+    it('reflects loaded host name and offline status in machineView(hostId)', async () => {
+      api.fetchDefaultMachine.mockResolvedValueOnce({ machineId: '', hostId: 'm-host' })
+      api.fetchHostMachine.mockResolvedValueOnce({
+        pairing: false,
+        host: machine({ id: 'm-host', name: 'Studio', hostname: 'studio', online: false }),
+      })
+      const store = useMachineStore()
+      await store.loadDefault()
+      expect(store.machineView('m-host')).toEqual({ name: '本机', online: true })
+
+      await store.loadHost()
+      expect(store.machineView('m-host')).toEqual({ name: 'Studio', online: false })
+    })
+
+    it('skips unloaded slices on resync and refreshes active slices on push and resync', async () => {
+      api.fetchMachines.mockResolvedValue([machine({ id: 'm-1', online: true })])
+      api.fetchDefaultMachine.mockResolvedValue({ machineId: 'm-1', hostId: 'm-host' })
+      api.fetchHostMachine.mockResolvedValue({
+        pairing: true,
+        host: machine({ id: 'm-host', name: 'Studio', online: true }),
+      })
+      const store = useMachineStore()
+
+      // Cold start resync does zero HTTP requests.
+      notifyMachinesChanged({ resync: true })
+      expect(api.fetchMachines).not.toHaveBeenCalled()
+      expect(api.fetchDefaultMachine).not.toHaveBeenCalled()
+      expect(api.fetchHostMachine).not.toHaveBeenCalled()
+
+      // Once loaded, resync calibrates only loaded slices.
+      await store.load()
+      api.fetchMachines.mockClear()
+      notifyMachinesChanged({ resync: true })
+      await vi.waitFor(() => expect(api.fetchMachines).toHaveBeenCalledTimes(1))
+      expect(api.fetchDefaultMachine).not.toHaveBeenCalled()
+      expect(api.fetchHostMachine).not.toHaveBeenCalled()
+
+      // Explicit push refreshes list, default, and loaded host.
+      await store.loadHost()
+      api.fetchMachines.mockClear()
+      api.fetchDefaultMachine.mockClear()
+      api.fetchHostMachine.mockClear()
+      notifyMachinesChanged({ resync: false })
+      await vi.waitFor(() => {
+        expect(api.fetchMachines).toHaveBeenCalledTimes(1)
+        expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(1)
+        expect(api.fetchHostMachine).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    it('bridges window mochy:machines-changed events to all onMachinesChanged subscribers', async () => {
+      api.fetchMachines.mockResolvedValue([machine()])
+      const externalListener = vi.fn()
+      const off = onMachinesChanged(externalListener)
+      const store = useMachineStore()
+
+      window.dispatchEvent(new Event('mochy:machines-changed'))
+      expect(externalListener).toHaveBeenCalledExactlyOnceWith({ resync: false })
+      await vi.waitFor(() => expect(api.fetchMachines).toHaveBeenCalledTimes(1))
+      expect(store.machines).toHaveLength(1)
+      off()
     })
   })
 })

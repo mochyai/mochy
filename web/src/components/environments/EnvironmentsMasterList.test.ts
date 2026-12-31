@@ -41,6 +41,7 @@ vi.mock('@/features/machines/api/machineApi', async (importOriginal) => ({
 
 import EnvironmentsMasterList from './EnvironmentsMasterList.vue'
 import { VIRTUAL_EMPTY_ID } from './envDisplay'
+import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 
 const makeEnv = (overrides: Partial<ContainerDetail> = {}): ContainerDetail => ({
   id: 'c-1',
@@ -233,5 +234,21 @@ describe('EnvironmentsMasterList', () => {
     expect(computers.text()).toContain('MacBook Pro')
     expect(computers.text()).toContain('默认')
     expect(wrapper.find('[data-testid="add-device-btn"]').exists()).toBe(true)
+  })
+
+  it('retains environment view while mounted so machine pushes refresh containers even after initial failure', async () => {
+    containerApi.fetchContainers
+      .mockRejectedValueOnce(new Error('temporary error'))
+      .mockResolvedValueOnce([
+        makeEnv({ id: 'm-1', world_id: undefined, kind: 'user_machine', name: 'MacBook Pro' }),
+      ])
+
+    wrapper = mount(EnvironmentsMasterList)
+    await flushPromises()
+    expect(containerApi.fetchContainers).toHaveBeenCalledTimes(1)
+
+    notifyMachinesChanged({ resync: false })
+    await flushPromises()
+    expect(containerApi.fetchContainers).toHaveBeenCalledTimes(2)
   })
 })

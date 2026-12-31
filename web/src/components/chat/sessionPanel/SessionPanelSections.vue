@@ -162,7 +162,7 @@ const mountedRows = computed<MountedEnvRow[]>(() => {
         : machineRecord
           ? `${machineRecord.online ? '在线' : '离线'} · ${machineRecord.os}/${machineRecord.arch}`
           : '个人电脑',
-      online: view?.online ?? true,
+      online: view?.online ?? false,
       focused: focusMachineId.value === id,
       removable: true,
     })
@@ -206,13 +206,14 @@ const addableRows = computed<AddableEnvRow[]>(() => {
   const mountedWorldSet = new Set(mountedWorlds.value.map((w) => w.world_id))
   const rows: AddableEnvRow[] = []
   if (machines.hostId && !mountedSet.has(machines.hostId)) {
+    const hostView = machines.machineView(machines.hostId)
     rows.push({
       key: `add:${machines.hostId}`,
       kind: 'machine',
       id: machines.hostId,
-      name: machines.machineView(machines.hostId)?.name ?? '本机',
+      name: hostView?.name ?? '本机',
       subtitle: '运行 Mochy 的这台电脑',
-      online: true,
+      online: hostView?.online ?? true,
     })
   }
   for (const m of machines.machines) {

@@ -1,7 +1,6 @@
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { isAuthEnabled } from '@/shared/api/base'
 import { normalizeApiError } from '@/shared/api/errors'
-import { onAccountReset } from '@/shared/lib/accountReset'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 import { useAuthStore } from '@/features/auth'
 import {
@@ -28,52 +27,25 @@ export interface ActiveFocusEnv {
   status: FocusEnvStatus
 }
 
-// Tracks whether read-only GET /api/environments has succeeded at least once for this account.
-const envContainersPrimed = ref(false)
-let envContainersLoadPromise: Promise<void> | null = null
-
-onAccountReset(() => {
-  envContainersPrimed.value = false
-  envContainersLoadPromise = null
-})
-
 export function isEnvContainersLoaded(
   containerStore: ReturnType<typeof useContainerInspectorStore>
 ): boolean {
-  return (
-    containerStore.containers.length > 0 || (envContainersPrimed.value && !containerStore.isLoading)
-  )
+  if (containerStore.isLoading) return false
+  return containerStore.containersPrimed || containerStore.containers.length > 0
 }
 
 /**
  * Triggers a deduped read-only `GET /api/environments` load when containers have not been
- * fetched yet (e.g. cold chat open). Never wakes sleeping sandboxes, and never marks the
- * cache primed if the request fails so online sandboxes are not misreported as sleeping.
+ * fetched yet (e.g. cold chat open). Single-flight deduplication and `containersPrimed`
+ * ownership live exclusively in `containerInspectorStore`.
  */
 export function ensureEnvContainersLoaded(
   containerStore: ReturnType<typeof useContainerInspectorStore>
 ): void {
-  if (
-    isEnvContainersLoaded(containerStore) ||
-    containerStore.isLoading ||
-    envContainersLoadPromise
-  ) {
+  if (isEnvContainersLoaded(containerStore) || containerStore.isLoading) {
     return
   }
-  let succeeded = false
-  const task = containerStore
-    .loadContainers()
-    .then(() => {
-      succeeded = !containerStore.globalError
-    })
-    .catch(() => {
-      succeeded = false
-    })
-    .finally(() => {
-      if (succeeded) envContainersPrimed.value = true
-      if (envContainersLoadPromise === task) envContainersLoadPromise = null
-    })
-  envContainersLoadPromise = task
+  void containerStore.loadContainers()
 }
 
 /**
@@ -157,10 +129,16 @@ export function resolveActiveFocusEnv(
     const env = containers.find((c) => c.id === machineId || c.world_id === machineId)
     const view = machineStore.machineView(machineId)
     let status: FocusEnvStatus
-    if (env) {
-      status = isRunningState(env.state) ? 'online' : 'offline'
-    } else if (view && !view.online) {
+    if (view && !view.online) {
       status = 'offline'
+    } else if (env) {
+      if (isRunningState(env.state)) {
+        status = 'online'
+      } else if (view?.online && containerStore.isLoading) {
+        status = 'loading'
+      } else {
+        status = 'offline'
+      }
     } else if (!containersLoaded) {
       status = unloadedStatus
     } else {
@@ -223,13 +201,23 @@ export function resolveActiveFocusEnv(
     const env = containers.find(
       (c) => c.id === machineStore.hostId || c.world_id === machineStore.hostId
     )
-    const status: FocusEnvStatus = env
-      ? isRunningState(env.state)
-        ? 'online'
-        : 'offline'
-      : containersLoaded
-        ? 'unavailable'
-        : unloadedStatus
+    const hostView = machineStore.machineView(machineStore.hostId)
+    let status: FocusEnvStatus
+    if (hostView && !hostView.online) {
+      status = 'offline'
+    } else if (env) {
+      if (isRunningState(env.state)) {
+        status = 'online'
+      } else if (containerStore.isLoading) {
+        status = 'loading'
+      } else {
+        status = 'offline'
+      }
+    } else if (!containersLoaded) {
+      status = unloadedStatus
+    } else {
+      status = 'unavailable'
+    }
     return {
       envId: env ? environmentTargetId(env) : machineStore.hostId,
       name: env ? environmentDisplayName(env) : '本机',

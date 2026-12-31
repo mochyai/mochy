@@ -22,6 +22,7 @@ import type {
   UserMachine,
 } from '../types'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { notifyMachinesChanged, onMachinesChanged } from '@/shared/lib/machineEvents'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import {
   createBranchEnvironmentState,
@@ -95,7 +96,14 @@ export const useMachineStore = defineStore('machines', () => {
   const sandboxLocked = ref(false)
   let defaultLoaded = false
   let defaultLoad: { promise: Promise<void>; afterDenial: boolean } | null = null
-  let defaultVersion = 0
+  let defaultReadVersion = 0
+  let defaultWriteVersion = 0
+  let defaultWritesInFlight = 0
+  let pendingDefaultReload: {
+    afterDenial: boolean
+    promise: Promise<void>
+    resolve: () => void
+  } | null = null
 
   const onlineMachines = computed(() => machines.value.filter((m) => m.online))
 
@@ -106,28 +114,58 @@ export const useMachineStore = defineStore('machines', () => {
   const machinesOff = () => capabilities.loaded && !capabilities.machinesEnabled
 
   let accountVersion = 0
-  const load = async () => {
-    const version = accountVersion
+  let loadInFlight: Promise<void> | null = null
+  let loadQueued = false
+
+  const runLoad = async (version: number): Promise<void> => {
+    loading.value = true
+    try {
+      do {
+        loadQueued = false
+        if (machinesOff()) {
+          if (version !== accountVersion) return
+          machines.value = []
+          error.value = ''
+          loaded.value = true
+          return
+        }
+        try {
+          const data = await fetchMachines()
+          if (version !== accountVersion) return
+          machines.value = data
+          error.value = ''
+        } catch (e) {
+          if (version !== accountVersion) return
+          error.value = actionErrorMessage(e, '设备列表加载失败')
+        } finally {
+          if (version === accountVersion) {
+            loaded.value = true
+          }
+        }
+      } while (loadQueued && version === accountVersion)
+    } finally {
+      if (version === accountVersion) {
+        loading.value = false
+        loadInFlight = null
+      }
+    }
+  }
+
+  const load = (): Promise<void> => {
     if (machinesOff()) {
       machines.value = []
       error.value = ''
       loaded.value = true
-      return
+      return Promise.resolve()
     }
-    loading.value = true
-    try {
-      const data = await fetchMachines()
-      if (version !== accountVersion) return
-      machines.value = data
-      error.value = ''
-    } catch (e) {
-      if (version === accountVersion) error.value = actionErrorMessage(e, '设备列表加载失败')
-    } finally {
-      if (version === accountVersion) {
-        loading.value = false
-        loaded.value = true
-      }
+    if (loadInFlight) {
+      loadQueued = true
+      return loadInFlight
     }
+    const version = accountVersion
+    const task = runLoad(version)
+    loadInFlight = task
+    return task
   }
 
   let hostVersion = 0
@@ -260,8 +298,24 @@ export const useMachineStore = defineStore('machines', () => {
 
   // --- the owner's default machine ---
 
-  const readDefault = (afterDenial: boolean) => {
-    const version = ++defaultVersion
+  const readDefault = (afterDenial: boolean): Promise<void> => {
+    // Defer background refreshes while a user write is in flight so a push never
+    // clobbers the optimistic selection before the PUT settles.
+    if (defaultWritesInFlight > 0) {
+      if (!pendingDefaultReload) {
+        let resolve!: () => void
+        const promise = new Promise<void>((r) => {
+          resolve = r
+        })
+        pendingDefaultReload = { afterDenial, promise, resolve }
+      } else if (afterDenial) {
+        pendingDefaultReload.afterDenial = true
+      }
+      return pendingDefaultReload.promise
+    }
+    const accVersion = accountVersion
+    const readVersion = ++defaultReadVersion
+    const writeVersion = defaultWriteVersion
     defaultLoaded = true
     const run = (async () => {
       try {
@@ -271,17 +325,32 @@ export const useMachineStore = defineStore('machines', () => {
           sandbox: hasSandbox,
           sandboxLocked: locked,
         } = await fetchDefaultMachine()
-        if (version !== defaultVersion) return
+        if (
+          accVersion !== accountVersion ||
+          readVersion !== defaultReadVersion ||
+          writeVersion !== defaultWriteVersion ||
+          defaultWritesInFlight > 0
+        ) {
+          return
+        }
         defaultMount.value = { selected: machineId, synced: machineId }
         hostId.value = host
         sandboxLocked.value = locked === true
         sandbox.value = hasSandbox
         defaultError.value = ''
       } catch (e) {
-        if (version === defaultVersion)
+        if (
+          accVersion === accountVersion &&
+          readVersion === defaultReadVersion &&
+          writeVersion === defaultWriteVersion &&
+          defaultWritesInFlight === 0
+        ) {
           defaultError.value = actionErrorMessage(e, '默认电脑读取失败')
+        }
       } finally {
-        if (version === defaultVersion) defaultLoad = null
+        if (accVersion === accountVersion && readVersion === defaultReadVersion) {
+          defaultLoad = null
+        }
       }
     })()
     defaultLoad = { promise: run, afterDenial }
@@ -293,12 +362,19 @@ export const useMachineStore = defineStore('machines', () => {
   // An earlier read may still report access. Only a read started after
   // the rejection can settle it, even when several tools fail together.
   const sandboxDenied = () => {
-    if (defaultLoad ? defaultLoad.afterDenial : sandboxLocked.value) return
+    if (defaultLoad) {
+      if (defaultLoad.afterDenial) return
+    } else if (pendingDefaultReload) {
+      if (pendingDefaultReload.afterDenial) return
+    } else if (sandboxLocked.value) {
+      return
+    }
     void readDefault(true)
   }
 
   const ensureDefaultLoaded = (refresh = false): Promise<void> | undefined => {
     if (defaultLoad) return defaultLoad.promise
+    if (pendingDefaultReload) return pendingDefaultReload.promise
     if (refresh || !defaultLoaded) return loadDefault()
     return undefined
   }
@@ -306,19 +382,33 @@ export const useMachineStore = defineStore('machines', () => {
   // Sets the owner's default machine ("" = none) now; on failure the choice
   // falls back to the last known default.
   const chooseDefault = async (machineId: string): Promise<void> => {
-    const version = ++defaultVersion
+    const accVersion = accountVersion
+    const writeVersion = ++defaultWriteVersion
+    defaultReadVersion++
     defaultLoaded = true
     defaultLoad = null
+    defaultWritesInFlight++
     defaultMount.value = { selected: machineId, synced: defaultMount.value.synced }
     defaultError.value = ''
     try {
       const current = await putDefaultMachine(machineId)
-      if (version === defaultVersion) defaultMount.value = { selected: current, synced: current }
+      if (accVersion === accountVersion && writeVersion === defaultWriteVersion) {
+        defaultMount.value = { selected: current, synced: current }
+      }
     } catch (e) {
-      if (version !== defaultVersion) return
+      if (accVersion !== accountVersion || writeVersion !== defaultWriteVersion) return
       const last = defaultMount.value.synced
       defaultMount.value = { selected: last, synced: last }
       defaultError.value = mountErrorMessage(e)
+    } finally {
+      if (accVersion === accountVersion) {
+        defaultWritesInFlight = Math.max(0, defaultWritesInFlight - 1)
+        if (defaultWritesInFlight === 0 && pendingDefaultReload) {
+          const deferred = pendingDefaultReload
+          pendingDefaultReload = null
+          void readDefault(deferred.afterDenial).finally(deferred.resolve)
+        }
+      }
     }
   }
 
@@ -340,7 +430,12 @@ export const useMachineStore = defineStore('machines', () => {
   // What a mount control shows for a machine id: a paired device, or this
   // server's own host.
   const machineView = (id: string): { name: string; online: boolean } | undefined => {
-    if (id && id === hostId.value) return { name: '本机', online: true }
+    if (id && id === hostId.value) {
+      return {
+        name: host.value?.name || host.value?.hostname || '本机',
+        online: host.value ? host.value.online : true,
+      }
+    }
     const m = machines.value.find((m) => m.id === id)
     return m && { name: m.name || m.hostname, online: m.online }
   }
@@ -363,13 +458,21 @@ export const useMachineStore = defineStore('machines', () => {
   // Only the server's own host is shared between accounts.
   const reset = () => {
     accountVersion++
+    loadInFlight = null
+    loadQueued = false
     machines.value = []
     loading.value = false
     loaded.value = false
     error.value = ''
     resetPair()
     branchEnv.reset()
-    defaultVersion++
+    defaultReadVersion++
+    defaultWriteVersion++
+    defaultWritesInFlight = 0
+    if (pendingDefaultReload) {
+      pendingDefaultReload.resolve()
+      pendingDefaultReload = null
+    }
     sandbox.value = null
     sandboxLocked.value = false
     defaultLoaded = false
@@ -379,14 +482,28 @@ export const useMachineStore = defineStore('machines', () => {
   }
   onScopeDispose(onAccountReset(reset), true)
 
-  if (typeof window !== 'undefined') {
-    const onMachinesChanged = () => {
+  onScopeDispose(
+    onMachinesChanged(({ resync }) => {
+      if (resync) {
+        if (loaded.value || loading.value) void load()
+        if (defaultLoaded || defaultLoad || pendingDefaultReload) void loadDefault()
+        if (pairing.value !== null || host.value !== null || hostLoad) void loadHost()
+        return
+      }
       void load()
-      void loadDefault()
+      if (!machinesOff() || defaultLoaded) void loadDefault()
+      if (pairing.value !== null || host.value !== null || hostLoad) void loadHost()
+    }),
+    true
+  )
+
+  if (typeof window !== 'undefined') {
+    const onWindowMachinesChanged = () => {
+      notifyMachinesChanged({ resync: false })
     }
-    window.addEventListener('mochy:machines-changed', onMachinesChanged)
+    window.addEventListener('mochy:machines-changed', onWindowMachinesChanged)
     onScopeDispose(() => {
-      window.removeEventListener('mochy:machines-changed', onMachinesChanged)
+      window.removeEventListener('mochy:machines-changed', onWindowMachinesChanged)
     }, true)
   }
 

@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createHttpStatusError } from '@/shared/api/errors'
 import { browserLoginPath, restoreLoginReturn, takeLoginPair } from '@/shared/lib/loginReturn'
+import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 import type { UserMachine } from '../types'
 
 const api = vi.hoisted(() => ({
@@ -480,5 +481,37 @@ describe('DevicesView', () => {
     expect(api.renameMachine).toHaveBeenCalledWith('m-1', 'Work')
     expect(wrapper.find('#rename-m-1').exists()).toBe(false)
     expect(wrapper.text()).toContain('Work')
+  })
+
+  it('finishes pairing immediately when a machine push updates the store during waiting', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    api.fetchMachines.mockResolvedValue([])
+    api.fetchPairPreview.mockResolvedValue(preview)
+    api.confirmPair.mockResolvedValue({ status: 'confirmed' })
+    const wrapper = await mountView()
+
+    await button(wrapper, '添加设备')?.trigger('click')
+    await wrapper.find('#pair-code').setValue('abcdefgh')
+    await button(wrapper, '下一步')?.trigger('submit')
+    await flushPromises()
+    await wrapper.find('#pair-name').setValue('Studio')
+    await button(wrapper, '确认添加')?.trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('请在电脑终端中确认配对')
+
+    // Push triggers store.load() right away; pairing completes without waiting for the 3s fallback poll.
+    api.fetchMachines.mockResolvedValue([machine({ id: 'm-push', name: 'Studio' })])
+    notifyMachinesChanged({ resync: false })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('请在电脑终端中确认配对')
+    expect(wrapper.find('[data-testid="pair-added"]').text()).toContain('已添加 Studio')
+
+    // Advancing past the 3s poll interval does not re-poll or duplicate completion.
+    const listCalls = api.fetchMachines.mock.calls.length
+    const defaultCalls = api.fetchDefaultMachine.mock.calls.length
+    await vi.advanceTimersByTimeAsync(6000)
+    await flushPromises()
+    expect(api.fetchMachines.mock.calls.length).toBe(listCalls)
+    expect(api.fetchDefaultMachine.mock.calls.length).toBe(defaultCalls)
   })
 })

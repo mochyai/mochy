@@ -33,6 +33,7 @@ vi.mock('@/shared/services/externalLinks', () => ({
 }))
 
 import { useContainerInspectorStore } from './containerInspectorStore'
+import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 
 const makeEnv = (overrides: Partial<ContainerDetail> = {}): ContainerDetail => ({
   id: 'c-12345678',
@@ -287,5 +288,53 @@ describe('useContainerInspectorStore', () => {
     resolveList([active])
     await listPromise
     expect(store.previewsByEnv['w-primary']).toEqual([])
+  })
+
+  it('tracks containersPrimed, coalesces mid-flight reloads, and refreshes on machine changes only when active or primed', async () => {
+    const store = useContainerInspectorStore()
+    expect(store.containersPrimed).toBe(false)
+
+    // Cold store: machine notifications do 0 HTTP calls.
+    notifyMachinesChanged({ resync: false })
+    notifyMachinesChanged({ resync: true })
+    expect(api.fetchContainers).not.toHaveBeenCalled()
+
+    // Failed load leaves containersPrimed false.
+    api.fetchContainers.mockRejectedValueOnce(new Error('down'))
+    await store.loadContainers()
+    expect(store.containersPrimed).toBe(false)
+    notifyMachinesChanged({ resync: false })
+    expect(api.fetchContainers).toHaveBeenCalledTimes(1)
+
+    // Retaining an environment view refreshes even when initial load failed.
+    const releaseView = store.retainEnvironmentView()
+    let resolveFirst!: (list: ContainerDetail[]) => void
+    let resolveSecond!: (list: ContainerDetail[]) => void
+    api.fetchContainers
+      .mockReturnValueOnce(new Promise<ContainerDetail[]>((r) => (resolveFirst = r)))
+      .mockReturnValueOnce(new Promise<ContainerDetail[]>((r) => (resolveSecond = r)))
+
+    notifyMachinesChanged({ resync: false })
+    expect(api.fetchContainers).toHaveBeenCalledTimes(2)
+    // Additional mid-flight notifications coalesce into a single follow-up fetch.
+    notifyMachinesChanged({ resync: false })
+    notifyMachinesChanged({ resync: true })
+    expect(api.fetchContainers).toHaveBeenCalledTimes(2)
+
+    resolveFirst([])
+    await vi.waitFor(() => expect(api.fetchContainers).toHaveBeenCalledTimes(3))
+    expect(store.containersPrimed).toBe(true)
+
+    resolveSecond([makeEnv({ id: 'm-1', world_id: undefined, kind: 'user_machine' })])
+    await vi.waitFor(() => expect(store.isLoading).toBe(false))
+    expect(store.userMachines.map((m) => m.id)).toEqual(['m-1'])
+
+    // Reset clears primed; after releasing view, cold notifications do 0 calls again.
+    store.reset()
+    expect(store.containersPrimed).toBe(false)
+    releaseView()
+    api.fetchContainers.mockClear()
+    notifyMachinesChanged({ resync: false })
+    expect(api.fetchContainers).not.toHaveBeenCalled()
   })
 })

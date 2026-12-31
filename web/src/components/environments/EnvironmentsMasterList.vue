@@ -52,8 +52,10 @@ const pendingPairToken = ref(takeLoginPair())
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 let clockTimer: ReturnType<typeof setInterval> | undefined
+let releaseContainerView: (() => void) | undefined
 
 onMounted(() => {
+  releaseContainerView = containerStore.retainEnvironmentView()
   // Devices are only asked for once the deployment has said whether it has any,
   // so a server without them never sees the requests.
   void (capabilities.loaded ? Promise.resolve() : capabilities.load()).then(() => {
@@ -69,6 +71,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  releaseContainerView?.()
+  releaseContainerView = undefined
   clearInterval(refreshTimer)
   clearInterval(clockTimer)
 })

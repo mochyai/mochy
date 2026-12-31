@@ -3,7 +3,28 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClientError } from '@/shared/api/errors'
+
+const containerApi = vi.hoisted(() => ({
+  fetchContainers: vi.fn(),
+}))
+
+const machineApi = vi.hoisted(() => ({
+  fetchMachines: vi.fn(),
+  fetchDefaultMachine: vi.fn(),
+  fetchHostMachine: vi.fn(),
+}))
+
+vi.mock('@/features/container-inspector/api/containerApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/container-inspector/api/containerApi')>()),
+  ...containerApi,
+}))
+
+vi.mock('@/features/machines/api/machineApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/machines/api/machineApi')>()),
+  ...machineApi,
+}))
 import { notifyAccountReset } from '@/shared/lib/accountReset'
+import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 import { useAuthStore } from '@/features/auth'
 import { useContainerInspectorStore, type ContainerDetail } from '@/features/container-inspector'
 import { useMachineStore } from '@/features/machines'
@@ -37,6 +58,10 @@ describe('deliverableEnvHelpers', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     notifyAccountReset()
+    containerApi.fetchContainers.mockResolvedValue([])
+    machineApi.fetchMachines.mockResolvedValue([])
+    machineApi.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
+    machineApi.fetchHostMachine.mockResolvedValue({ pairing: true, host: null })
   })
 
   it('exposes 100 MiB save cap and status labels', () => {
@@ -96,10 +121,10 @@ describe('deliverableEnvHelpers', () => {
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
 
-    let releaseLoad!: () => void
-    const loadSpy = vi.spyOn(containerStore, 'loadContainers').mockImplementation(
+    let releaseLoad!: (list: ContainerDetail[]) => void
+    containerApi.fetchContainers.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise<ContainerDetail[]>((resolve) => {
           releaseLoad = resolve
         })
     )
@@ -121,16 +146,16 @@ describe('deliverableEnvHelpers', () => {
 
     ensureEnvContainersLoaded(containerStore)
     ensureEnvContainersLoaded(containerStore)
-    expect(loadSpy).toHaveBeenCalledTimes(1)
+    expect(containerApi.fetchContainers).toHaveBeenCalledTimes(1)
 
-    releaseLoad()
+    releaseLoad([])
     await flushPromises()
     expect(isEnvContainersLoaded(containerStore)).toBe(true)
     // After load completes and sandbox still absent -> genuinely 'sleeping'.
     expect(resolveActiveFocusEnv('b-cold', machineStore, containerStore)?.status).toBe('sleeping')
   })
 
-  it('does not mark env containers primed when loadContainers fails via globalError or rejection, and retries cleanly', async () => {
+  it('does not mark env containers primed when fetchContainers fails, ignores stale pre-reset responses, and retries cleanly', async () => {
     setActivePinia(createPinia())
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
@@ -156,19 +181,16 @@ describe('deliverableEnvHelpers', () => {
       mountedWorlds: [],
     }
 
-    // Store catches error internally and sets globalError: must NOT prime or report sleeping/offline.
-    const loadSpy = vi
-      .spyOn(containerStore, 'loadContainers')
-      .mockImplementationOnce(async () => {
-        containerStore.globalError = '环境列表加载失败'
-      })
+    let resolveStale!: (list: ContainerDetail[]) => void
+    containerApi.fetchContainers
       .mockRejectedValueOnce(new Error('network blip'))
-      .mockImplementationOnce(async () => {
-        containerStore.globalError = ''
-        containerStore.containers = [
-          makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' }),
-        ]
-      })
+      .mockImplementationOnce(
+        () =>
+          new Promise<ContainerDetail[]>((resolve) => {
+            resolveStale = resolve
+          })
+      )
+      .mockResolvedValueOnce([makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })])
 
     ensureEnvContainersLoaded(containerStore)
     await flushPromises()
@@ -178,17 +200,27 @@ describe('deliverableEnvHelpers', () => {
       'unavailable'
     )
 
-    // Rejected promise also leaves primed=false so a subsequent attempt can recover.
-    containerStore.globalError = ''
+    // Account reset mid-flight must NOT prime the new account when the stale promise settles.
     ensureEnvContainersLoaded(containerStore)
+    notifyAccountReset()
+    resolveStale([])
     await flushPromises()
     expect(isEnvContainersLoaded(containerStore)).toBe(false)
-    expect(resolveActiveFocusEnv('b-err', machineStore, containerStore)?.status).toBe('loading')
 
-    // Subsequent successful load recovers cleanly to 'online'.
+    // Re-seed branch env and verify subsequent successful load recovers cleanly to 'online'.
+    machineStore.branchEnvs['b-err'] = {
+      envLocked: false,
+      focusKind: 'sandbox',
+      focusMachineId: '',
+      focusEnvironmentId: 'c-1',
+      focusWorldId: 'w-1',
+      focusName: '研发工作区',
+      mountedMachineIds: [],
+      mountedWorlds: [],
+    }
     ensureEnvContainersLoaded(containerStore)
     await flushPromises()
-    expect(loadSpy).toHaveBeenCalledTimes(3)
+    expect(containerApi.fetchContainers).toHaveBeenCalledTimes(3)
     expect(isEnvContainersLoaded(containerStore)).toBe(true)
     expect(resolveActiveFocusEnv('b-err', machineStore, containerStore)?.status).toBe('online')
   })
@@ -535,5 +567,183 @@ describe('deliverableEnvHelpers', () => {
       status: 'online',
     })
     desktopWrapper.unmount()
+  })
+
+  it('unifies containersPrimed with containerStore and updates focusEnv when machine push refreshes containers', async () => {
+    setActivePinia(createPinia())
+    const machineStore = useMachineStore()
+    const containerStore = useContainerInspectorStore()
+
+    // Direct store load (e.g. from EnvironmentsMasterList) primes isEnvContainersLoaded immediately.
+    expect(isEnvContainersLoaded(containerStore)).toBe(false)
+    containerApi.fetchContainers.mockResolvedValueOnce([])
+    await containerStore.loadContainers()
+    expect(isEnvContainersLoaded(containerStore)).toBe(true)
+
+    const reconnMachine = {
+      id: 'm-reconn',
+      name: 'Studio',
+      os: 'darwin',
+      arch: 'arm64',
+      hostname: 'studio',
+      fingerprint: 'fp',
+      client_version: '1.0',
+      online: true,
+      created_at: '',
+      last_seen_at: null,
+    }
+    machineStore.machines = [reconnMachine]
+    machineApi.fetchMachines.mockResolvedValueOnce([reconnMachine])
+    machineStore.branchEnvs['b-reconn'] = {
+      envLocked: false,
+      focusKind: 'machine',
+      focusMachineId: 'm-reconn',
+      focusEnvironmentId: '',
+      focusWorldId: '',
+      focusName: 'Studio',
+      mountedMachineIds: ['m-reconn'],
+      mountedWorlds: [],
+    }
+
+    // Primed without container entry -> offline until machine push refreshes containers.
+    expect(resolveActiveFocusEnv('b-reconn', machineStore, containerStore)?.status).toBe('offline')
+
+    containerApi.fetchContainers.mockResolvedValueOnce([
+      makeContainer({
+        id: 'm-reconn',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'running',
+        name: 'Studio',
+        work_dir: '/Users/studio',
+      }),
+    ])
+
+    notifyMachinesChanged({ resync: false })
+    await flushPromises()
+    expect(containerApi.fetchContainers).toHaveBeenCalledTimes(2)
+    expect(resolveActiveFocusEnv('b-reconn', machineStore, containerStore)).toEqual({
+      envId: 'm-reconn',
+      name: 'Studio',
+      workDir: '/Users/studio',
+      isMachine: true,
+      status: 'online',
+    })
+  })
+
+  it('prevents stale running env cache from overriding offline machine/host and reports loading during reconnect refresh', async () => {
+    setActivePinia(createPinia())
+    const machineStore = useMachineStore()
+    const containerStore = useContainerInspectorStore()
+
+    // Stale running container must NEVER override an offline machineView.
+    machineStore.machines = [
+      {
+        id: 'm-stale',
+        name: 'MacBook',
+        os: 'darwin',
+        arch: 'arm64',
+        hostname: 'mbp',
+        fingerprint: 'fp',
+        client_version: '1.0',
+        online: false,
+        created_at: '',
+        last_seen_at: null,
+      },
+    ]
+    machineStore.branchEnvs['b-stale'] = {
+      envLocked: false,
+      focusKind: 'machine',
+      focusMachineId: 'm-stale',
+      focusEnvironmentId: '',
+      focusWorldId: '',
+      focusName: 'MacBook',
+      mountedMachineIds: ['m-stale'],
+      mountedWorlds: [],
+    }
+    containerStore.containers = [
+      makeContainer({
+        id: 'm-stale',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'running',
+        name: 'MacBook',
+        work_dir: '/Users/alice',
+      }),
+      makeContainer({ id: 'other-sandbox', world_id: 'w-other', state: 'running' }),
+    ]
+    expect(resolveActiveFocusEnv('b-stale', machineStore, containerStore)?.status).toBe('offline')
+
+    // Reconnecting machine with stale offline env or missing env reports 'loading' while loadContainers is in flight.
+    machineStore.machines = [{ ...machineStore.machines[0]!, online: true }]
+    containerStore.containers = [
+      makeContainer({
+        id: 'm-stale',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'offline',
+        name: 'MacBook',
+        work_dir: '/Users/alice',
+      }),
+      makeContainer({ id: 'other-sandbox', world_id: 'w-other', state: 'running' }),
+    ]
+    let resolveRefresh!: (list: ContainerDetail[]) => void
+    containerApi.fetchContainers.mockImplementationOnce(
+      () =>
+        new Promise<ContainerDetail[]>((resolve) => {
+          resolveRefresh = resolve
+        })
+    )
+    const refreshTask = containerStore.loadContainers()
+    expect(resolveActiveFocusEnv('b-stale', machineStore, containerStore)?.status).toBe('loading')
+
+    // Also 'loading' when machine env is absent while other containers exist and load is in flight.
+    containerStore.containers = [
+      makeContainer({ id: 'other-sandbox', world_id: 'w-other', state: 'running' }),
+    ]
+    expect(resolveActiveFocusEnv('b-stale', machineStore, containerStore)?.status).toBe('loading')
+
+    resolveRefresh([
+      makeContainer({
+        id: 'm-stale',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'running',
+        name: 'MacBook',
+        work_dir: '/Users/alice',
+      }),
+    ])
+    await refreshTask
+    expect(resolveActiveFocusEnv('b-stale', machineStore, containerStore)?.status).toBe('online')
+
+    // Desktop single-host fallback respects offline host even with stale running container.
+    machineStore.machines = []
+    machineStore.hostId = 'm-local'
+    machineStore.sandbox = false
+    machineStore.host = {
+      id: 'm-local',
+      name: 'Local',
+      os: 'darwin',
+      arch: 'arm64',
+      hostname: 'local',
+      fingerprint: 'fp',
+      client_version: '1.0',
+      online: false,
+      created_at: '',
+      last_seen_at: null,
+    }
+    containerStore.containers = [
+      makeContainer({
+        id: 'm-local',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'running',
+        name: 'Local',
+        work_dir: '/Users/local',
+      }),
+    ]
+    expect(resolveActiveFocusEnv('b-desktop-off', machineStore, containerStore)?.status).toBe(
+      'offline'
+    )
   })
 })

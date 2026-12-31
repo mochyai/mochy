@@ -125,21 +125,18 @@ onMounted(() => {
   }
 })
 
-watch(
-  () => [targetId.value, props.env.state] as const,
-  ([nextTarget, state], [prevTarget]) => {
-    previewOpen.value = false
-    activeEntryPath.value = null
-    if (nextTarget !== prevTarget) {
-      closeFiles()
-    }
-    if (isRunningState(state)) {
-      void loadDirectory()
-    } else {
-      closeFiles()
-    }
+watch([targetId, () => props.env.state], ([nextTarget, state], [prevTarget]) => {
+  previewOpen.value = false
+  activeEntryPath.value = null
+  if (nextTarget !== prevTarget) {
+    closeFiles()
   }
-)
+  if (isRunningState(state)) {
+    void loadDirectory()
+  } else {
+    closeFiles()
+  }
+})
 
 const breadcrumbs = computed(() => {
   const cur = store.currentPath || '/'

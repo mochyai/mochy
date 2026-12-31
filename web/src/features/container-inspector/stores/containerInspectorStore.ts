@@ -1,6 +1,7 @@
-import { computed, onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, readonly, ref } from 'vue'
 import { defineStore, storeToRefs } from 'pinia'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { onMachinesChanged } from '@/shared/lib/machineEvents'
 import { usePreviewRevocations } from '@/shared/stores/previewRevocations'
 import { normalizeApiError } from '@/shared/api/errors'
 import { prepareExternalWindow } from '@/shared/services/externalLinks'
@@ -48,6 +49,7 @@ const sameEnv = (a: ContainerDetail, key: string): boolean => a.id === key || a.
 
 export const useContainerInspectorStore = defineStore('containerInspector', () => {
   const containers = ref<ContainerDetail[]>([])
+  const containersPrimed = ref(false)
   const isLoading = ref(false)
   const expandedId = ref<string | null>(null)
   const selectedContainerId = ref<string | null>(null)
@@ -75,11 +77,23 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
   // Monotonic counters so an in-flight poll that started before a lifecycle
   // mutation (wake/sleep/upgrade/create/delete) never overwrites newer state.
   let accountEpoch = 0
-  let loadGeneration = 0
   let mutationEpoch = 0
   let filesRequestGen = 0
+  let loadInFlight: Promise<void> | null = null
+  let loadQueued = false
+  let activeViews = 0
   const previewLoadGenerations = new Map<string, number>()
   const previewMutationEpochs = new Map<string, number>()
+
+  const retainEnvironmentView = (): (() => void) => {
+    activeViews++
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeViews = Math.max(0, activeViews - 1)
+    }
+  }
 
   const nextFilesRequestGeneration = () => ++filesRequestGen
   const isFilesRequestCurrent = (gen: number) => gen === filesRequestGen
@@ -161,21 +175,40 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
     }
   }
 
-  const loadContainers = async () => {
-    const gen = ++loadGeneration
-    const epoch = mutationEpoch
+  const runLoadContainers = async (acc: number): Promise<void> => {
     isLoading.value = true
     try {
-      const list = await fetchContainers()
-      if (gen !== loadGeneration || epoch !== mutationEpoch) return
-      containers.value = list
-      globalError.value = ''
-    } catch (e) {
-      if (gen !== loadGeneration || epoch !== mutationEpoch) return
-      globalError.value = formatEnvError(e, '环境列表加载失败')
+      do {
+        loadQueued = false
+        const epoch = mutationEpoch
+        try {
+          const list = await fetchContainers()
+          if (acc !== accountEpoch || epoch !== mutationEpoch) continue
+          containers.value = list
+          globalError.value = ''
+          containersPrimed.value = true
+        } catch (e) {
+          if (acc !== accountEpoch || epoch !== mutationEpoch) continue
+          globalError.value = formatEnvError(e, '环境列表加载失败')
+        }
+      } while (loadQueued && acc === accountEpoch)
     } finally {
-      if (gen === loadGeneration) isLoading.value = false
+      if (acc === accountEpoch) {
+        isLoading.value = false
+        loadInFlight = null
+      }
     }
+  }
+
+  const loadContainers = (): Promise<void> => {
+    if (loadInFlight) {
+      loadQueued = true
+      return loadInFlight
+    }
+    const acc = accountEpoch
+    const task = runLoadContainers(acc)
+    loadInFlight = task
+    return task
   }
 
   const createIsolated = async (
@@ -470,13 +503,15 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
 
   const reset = () => {
     accountEpoch++
-    loadGeneration++
     mutationEpoch++
     filesRequestGen++
+    loadInFlight = null
+    loadQueued = false
     bumpPreviewEpoch()
     previewLoadGenerations.clear()
     previewMutationEpochs.clear()
     containers.value = []
+    containersPrimed.value = false
     isLoading.value = false
     expandedId.value = null
     selectedContainerId.value = null
@@ -499,12 +534,28 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
   }
   onScopeDispose(onAccountReset(reset), true)
 
+  onScopeDispose(
+    onMachinesChanged(() => {
+      if (
+        containersPrimed.value ||
+        isLoading.value ||
+        containers.value.length > 0 ||
+        activeViews > 0
+      ) {
+        void loadContainers()
+      }
+    }),
+    true
+  )
+
   return {
     containers,
+    containersPrimed: readonly(containersPrimed),
     userMachines,
     persistentWorkspaces,
     ephemeralSandboxes,
     isLoading,
+    retainEnvironmentView,
     expandedId,
     selectedContainerId,
     currentPath,
