@@ -117,7 +117,7 @@ func churn(t *testing.T, seed uint64) {
 		change := func(i int) {
 			mustProject(t, s, domain.TitleSet{Branch: kernel.BranchID(fmt.Sprintf("b%d", i)), Title: fmt.Sprint("title ", rng.Uint32())})
 			if running() {
-				s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{trees[i]}}
+				s.sigs <- Signal{Trees: []kernel.TreeID{trees[i]}}
 			}
 		}
 		var joins, leaves, changes, resyncs, stale int
@@ -142,13 +142,13 @@ func churn(t *testing.T, seed uint64) {
 				// A wake for a tree whose version every client already
 				// has, as one that raced the snapshot read is.
 				if running() {
-					s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{trees[rng.IntN(len(trees))]}}
+					s.sigs <- Signal{Trees: []kernel.TreeID{trees[rng.IntN(len(trees))]}}
 				}
 				stale++
 			default:
 				mustProject(t, s, domain.TitleSet{Branch: "b0", Title: fmt.Sprint("resynced ", rng.Uint32())})
 				if running() {
-					s.sigs <- Signal{Kind: SignalResync}
+					s.sigs <- Signal{Resync: true}
 				}
 				resyncs++
 			}

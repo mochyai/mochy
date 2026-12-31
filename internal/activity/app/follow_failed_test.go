@@ -31,11 +31,11 @@ func TestFollowFeedFailedReadEndsFeedAndReconnectIsGreeted(t *testing.T) {
 	}{
 		{name: "first snapshot", failFirst: true, fail: func(t *testing.T, _ *fakeStore, ch <-chan Frame) { closed(t, ch) }},
 		{name: "trees of a wake", fail: func(t *testing.T, s *fakeStore, ch <-chan Frame) {
-			s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+			s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 			closed(t, ch)
 		}},
 		{name: "stamps of a resync", fail: func(t *testing.T, s *fakeStore, ch <-chan Frame) {
-			s.sigs <- Signal{Kind: SignalResync}
+			s.sigs <- Signal{Resync: true}
 			if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
 				t.Fatalf("resync first frame %+v", p)
 			}

@@ -24,7 +24,7 @@ func TestFollowFeedResyncCatchesALostWake(t *testing.T) {
 		mustProject(t, s, domain.TreeDeleted{Tree: "c", Owner: "o"})
 		mustProject(t, s, listed("o", "d", "w")...)
 		quiet(t, ch)
-		s.sigs <- Signal{Kind: SignalResync}
+		s.sigs <- Signal{Resync: true}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
 			t.Fatalf("resync first frame %+v", p)
 		}
@@ -36,7 +36,7 @@ func TestFollowFeedResyncCatchesALostWake(t *testing.T) {
 		if len(ts) != 3 || got["a"].Items[0].Title != "moved" || !got["c"].Deleted || len(got["d"].Items) != 1 {
 			t.Fatalf("resync trees %+v", ts)
 		}
-		s.sigs <- Signal{Kind: SignalResync}
+		s.sigs <- Signal{Resync: true}
 		if p := recv(t, ch).PrefChanged; p == nil {
 			t.Fatal("second resync sent no pref-changed")
 		}
@@ -61,17 +61,17 @@ func TestFollowFeedDeletedAndEmptiedTrees(t *testing.T) {
 			}
 		}
 		mustProject(t, s, domain.TreeDeleted{Tree: "gone", Owner: "o"})
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"gone"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"gone"}}
 		if ts := recv(t, ch).Trees; len(ts) != 1 || !ts[0].Deleted || ts[0].Tree != "gone" || ts[0].Version <= had {
 			t.Fatalf("deleted trees %+v, the device had version %d", ts, had)
 		}
 		mustProject(t, s, fork("o", "t", "y", domain.OriginUser), domain.BranchDeleted{Branch: "x"})
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 		if ts := recv(t, ch).Trees; len(ts) != 1 || ts[0].Deleted || len(ts[0].Items) != 0 {
 			t.Fatalf("emptied trees %+v", ts)
 		}
 		mustProject(t, s, say("y", 1, "user", "back", t0))
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 		if ts := recv(t, ch).Trees; len(ts) != 1 || len(ts[0].Items) != 1 || ts[0].Items[0].Branch != "y" {
 			t.Fatalf("relisted trees %+v", ts)
 		}
@@ -88,7 +88,7 @@ func TestFollowFeedWakeAtSeenVersionSendsNothing(t *testing.T) {
 		mustProject(t, s, listed("o", "t", "x")...)
 		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
 		greeted(t, ch)
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t", "unknown"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t", "unknown"}}
 		quiet(t, ch)
 	})
 }

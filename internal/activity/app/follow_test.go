@@ -95,7 +95,7 @@ func TestFollowFeedSharesOneReader(t *testing.T) {
 			}
 		}
 		mustProject(t, s, domain.TitleSet{Branch: "b07", Title: "x"})
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t07"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t07"}}
 		for _, ch := range chs {
 			ts := recv(t, ch).Trees
 			if len(ts) != 1 || ts[0].Tree != "t07" || len(ts[0].Items) != 1 || ts[0].Items[0].Title != "x" {
@@ -127,7 +127,7 @@ func TestFollowFeedCoalescesBursts(t *testing.T) {
 		greeted(t, ch)
 		for i := range 100 {
 			mustProject(t, s, domain.TitleSet{Branch: "b", Title: fmt.Sprint(i)})
-			s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+			s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 		}
 		ts := recv(t, ch).Trees
 		if len(ts) != 1 || ts[0].Version != s.version("o", "t") || ts[0].Items[0].Title != "99" {
@@ -157,7 +157,7 @@ func TestFollowFeedCancelClosesOneClient(t *testing.T) {
 		cancelA()
 		closed(t, a)
 		mustProject(t, s, domain.TitleSet{Branch: "x", Title: "2"})
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 		if ts := recv(t, b).Trees; len(ts) != 1 || ts[0].Tree != "t" {
 			t.Fatalf("b trees %+v", ts)
 		}
@@ -171,7 +171,7 @@ func TestFollowFeedCancelClosesOneClient(t *testing.T) {
 	})
 }
 
-// Prefs pass through as they come; a Resync asks clients to re-read every
+// Prefs coalesce within the window; a Resync asks clients to re-read every
 // preference, then re-reads the trees whose version moved.
 func TestFollowFeedPrefAndResync(t *testing.T) {
 	t.Parallel()
@@ -180,20 +180,20 @@ func TestFollowFeedPrefAndResync(t *testing.T) {
 		mustProject(t, s, listed("o", "t", "x")...)
 		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
 		greeted(t, ch)
-		s.sigs <- Signal{Kind: SignalPref, Topic: "agent.presets"}
+		s.sigs <- Signal{Topics: []string{"agent.presets"}}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != "agent.presets" || p.Owner != "o" {
 			t.Fatalf("pref %+v", p)
 		}
 		quiet(t, ch)
 		mustProject(t, s, domain.TitleSet{Branch: "x", Title: "2"})
-		s.sigs <- Signal{Kind: SignalResync}
+		s.sigs <- Signal{Resync: true}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
 			t.Fatalf("resync first frame %+v", p)
 		}
 		if ts := recv(t, ch).Trees; len(ts) != 1 || ts[0].Items[0].Title != "2" {
 			t.Fatalf("resync trees %+v", ts)
 		}
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 		quiet(t, ch) // up to date: no frame
 	})
 }
@@ -211,7 +211,7 @@ func TestFollowFeedReadErrorClosesClients(t *testing.T) {
 		s.mu.Lock()
 		s.readErr = errors.New("db down")
 		s.mu.Unlock()
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t"}}
 		closed(t, a)
 		closed(t, b)
 	})
@@ -228,17 +228,145 @@ func TestFollowFeedDropsAStalledClient(t *testing.T) {
 		stalled, live := ff.Watch(t.Context(), alice), ff.Watch(t.Context(), alice)
 		greeted(t, live)
 		for i := range clientBuffer {
-			s.sigs <- Signal{Kind: SignalPref, Topic: fmt.Sprint(i)}
+			s.sigs <- Signal{Topics: []string{fmt.Sprint(i)}}
 			recv(t, live)
 		}
 		for range clientBuffer {
 			<-stalled
 		}
 		closed(t, stalled)
-		s.sigs <- Signal{Kind: SignalPref, Topic: "after"}
+		s.sigs <- Signal{Topics: []string{"after"}}
 		if p := recv(t, live).PrefChanged; p == nil || p.Topic != "after" {
 			t.Fatalf("live client after the drop: %+v", p)
 		}
+	})
+}
+
+// Tree changes and preference topics arriving in the same coalesce burst
+// deliver the exact topics and changed trees without degrading into a "*"
+// resync or scanning Stamps.
+func TestFollowFeedTreeAndTopicsInSameBurst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeStore()
+		mustProject(t, s, facts(listed("o", "t1", "b1"), listed("o", "t2", "b2"))...)
+		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
+		greeted(t, ch)
+		stampsBefore := s.count("stamps")
+
+		mustProject(t, s, domain.TitleSet{Branch: "b1", Title: "one"})
+		mustProject(t, s, domain.TitleSet{Branch: "b2", Title: "two"})
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t1"}}
+		s.sigs <- Signal{Topics: []string{"space"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t2"}, Topics: []string{"machines", "space"}}
+
+		p1 := recv(t, ch).PrefChanged
+		p2 := recv(t, ch).PrefChanged
+		ts := recv(t, ch).Trees
+		if p1 == nil || p1.Topic != "machines" || p1.Owner != "o" {
+			t.Fatalf("first pref = %+v, want machines", p1)
+		}
+		if p2 == nil || p2.Topic != "space" || p2.Owner != "o" {
+			t.Fatalf("second pref = %+v, want space", p2)
+		}
+		if len(ts) != 2 || ts[0].Tree != "t1" || ts[1].Tree != "t2" {
+			t.Fatalf("trees = %+v, want t1 and t2", ts)
+		}
+		if s.count("stamps") != stampsBefore {
+			t.Fatalf("stamps calls = %d, want %d (no resync)", s.count("stamps"), stampsBefore)
+		}
+		quiet(t, ch)
+	})
+}
+
+// A burst of identical topic hints within the coalesce window emits one
+// frame and never overflows or drops a client with clientBuffer capacity.
+func TestFollowFeedCoalescesTopicBursts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeStore()
+		mustProject(t, s, listed("o", "t", "b")...)
+		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
+		greeted(t, ch)
+
+		for range 50 {
+			s.sigs <- Signal{Topics: []string{"space"}}
+		}
+		p := recv(t, ch).PrefChanged
+		if p == nil || p.Topic != "space" || p.Owner != "o" {
+			t.Fatalf("coalesced pref = %+v, want space", p)
+		}
+		quiet(t, ch)
+
+		// Client stays open and receives a later topic after the window ends.
+		s.sigs <- Signal{Topics: []string{"space"}}
+		p2 := recv(t, ch).PrefChanged
+		if p2 == nil || p2.Topic != "space" {
+			t.Fatalf("post-window pref = %+v, want space", p2)
+		}
+		quiet(t, ch)
+	})
+}
+
+// Pure topic wakes emit only preference frames and make zero Stamps or Trees
+// reads against ListView.
+func TestFollowFeedPureTopicWakeSkipsListViewReads(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeStore()
+		mustProject(t, s, listed("o", "t", "b")...)
+		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
+		greeted(t, ch)
+		stampsBefore := s.count("stamps")
+		treesBefore := s.count("trees")
+
+		s.sigs <- Signal{Topics: []string{"space"}}
+		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != "space" {
+			t.Fatalf("pref = %+v, want space", p)
+		}
+		quiet(t, ch)
+
+		// PrefTopicAll collapses other topics in the same burst without reading ListView.
+		s.sigs <- Signal{Topics: []string{"space"}}
+		s.sigs <- Signal{Topics: []string{PrefTopicAll, "machines"}}
+		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
+			t.Fatalf("collapsed pref = %+v, want *", p)
+		}
+		quiet(t, ch)
+
+		if s.count("stamps") != stampsBefore || s.count("trees") != treesBefore {
+			t.Fatalf("pure topic wake read ListView: stamps %d->%d trees %d->%d",
+				stampsBefore, s.count("stamps"), treesBefore, s.count("trees"))
+		}
+	})
+}
+
+// True Resync supersedes individual topics in the same burst, emits "*",
+// and diffs Stamps to catch changed trees.
+func TestFollowFeedResyncSupersedesBurstTopicsAndDiffsStamps(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeStore()
+		mustProject(t, s, facts(listed("o", "t1", "b1"), listed("o", "t2", "b2"))...)
+		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
+		greeted(t, ch)
+		stampsBefore := s.count("stamps")
+
+		mustProject(t, s, domain.TitleSet{Branch: "b2", Title: "lost-wake"})
+		s.sigs <- Signal{Topics: []string{"space"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t1"}}
+		s.sigs <- Signal{Resync: true}
+
+		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
+			t.Fatalf("resync pref = %+v, want *", p)
+		}
+		if ts := recv(t, ch).Trees; len(ts) != 1 || ts[0].Tree != "t2" || ts[0].Items[0].Title != "lost-wake" {
+			t.Fatalf("resync trees = %+v, want t2", ts)
+		}
+		if s.count("stamps") != stampsBefore+1 {
+			t.Fatalf("stamps calls = %d, want %d", s.count("stamps"), stampsBefore+1)
+		}
+		quiet(t, ch)
 	})
 }
 

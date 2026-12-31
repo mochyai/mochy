@@ -9,20 +9,26 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
-// wake is a gathered burst: the trees named, or a Resync.
+// wake is a gathered burst: the trees and preference topics named, or a Resync.
 type wake struct {
 	trees  map[kernel.TreeID]bool
+	topics map[string]bool
 	resync bool
 }
 
 func (w *wake) add(sig Signal) {
-	switch sig.Kind {
-	case SignalResync:
+	if sig.Resync {
 		w.resync = true
-	case SignalChanged:
-		for _, t := range sig.Trees {
-			w.trees[t] = true
-		}
+		return
+	}
+	if w.resync {
+		return
+	}
+	for _, t := range sig.Trees {
+		w.trees[t] = true
+	}
+	for _, topic := range sig.Topics {
+		w.topics[topic] = true
 	}
 }
 
@@ -46,27 +52,29 @@ func (s *FollowFeed) run(ctx context.Context, o kernel.OwnerID, f *ownerFeed) {
 				s.fail(f)
 				return
 			}
-			if sig.Kind == SignalPref {
-				s.broadcast(f, Frame{PrefChanged: &domain.PrefChanged{Owner: o, Topic: sig.Topic}})
-				continue
+			w := wake{
+				trees:  map[kernel.TreeID]bool{},
+				topics: map[string]bool{},
 			}
-			w := wake{trees: map[kernel.TreeID]bool{}}
 			w.add(sig)
-			if !s.gather(ctx, sigs, f, &w) {
+			if !s.gather(ctx, sigs, &w) {
 				s.fail(f)
 				return
 			}
-			if w.resync {
-				s.broadcast(f, prefAll(o))
+			if ctx.Err() != nil {
+				return
 			}
-			ok = s.reread(ctx, f, w)
+			s.emitTopics(f, w)
+			if w.resync || len(w.trees) > 0 {
+				ok = s.reread(ctx, f, w)
+			}
 		}
 	}
 }
 
-// gather waits the coalescing window for more wakes, forwarding prefs as
-// they come; it is false when the subscription closed.
-func (s *FollowFeed) gather(ctx context.Context, sigs <-chan Signal, f *ownerFeed, w *wake) bool {
+// gather waits the coalescing window for more wakes; it is false when the
+// subscription closed.
+func (s *FollowFeed) gather(ctx context.Context, sigs <-chan Signal, w *wake) bool {
 	t := s.clock.NewTimer(s.coalesce)
 	defer t.Stop()
 	for {
@@ -76,15 +84,21 @@ func (s *FollowFeed) gather(ctx context.Context, sigs <-chan Signal, f *ownerFee
 		case <-t.C():
 			return true
 		case sig, open := <-sigs:
-			switch {
-			case !open:
+			if !open {
 				return false
-			case sig.Kind == SignalPref:
-				s.broadcast(f, Frame{PrefChanged: &domain.PrefChanged{Owner: f.owner, Topic: sig.Topic}})
-			default:
-				w.add(sig)
 			}
+			w.add(sig)
 		}
+	}
+}
+
+func (s *FollowFeed) emitTopics(f *ownerFeed, w wake) {
+	if w.resync || w.topics[PrefTopicAll] {
+		s.broadcast(f, prefAll(f.owner))
+		return
+	}
+	for _, topic := range slices.Sorted(maps.Keys(w.topics)) {
+		s.broadcast(f, Frame{PrefChanged: &domain.PrefChanged{Owner: f.owner, Topic: topic}})
 	}
 }
 

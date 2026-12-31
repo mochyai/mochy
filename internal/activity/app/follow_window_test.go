@@ -65,7 +65,7 @@ func TestFollowFeedAnchoredWindowMultiClient(t *testing.T) {
 		// Update t00 (outside c2's top-2 and c4's top-4): all three receive it
 		// from a single Trees read.
 		mustProject(t, s, domain.TitleSet{Branch: "b00", Title: "bumped"})
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t00"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t00"}}
 		for name, ch := range map[string]<-chan Frame{"c2": c2, "c4": c4, "full": cFull} {
 			ts := recv(t, ch).Trees
 			if len(ts) != 1 || ts[0].Tree != "t00" || ts[0].Items[0].Title != "bumped" {
@@ -79,7 +79,7 @@ func TestFollowFeedAnchoredWindowMultiClient(t *testing.T) {
 		// Delete t00: all three receive Deleted at seen[t00]+1.
 		verBefore := s.version("o", "t00")
 		mustProject(t, s, domain.TreeDeleted{Tree: "t00", Owner: "o"})
-		s.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t00"}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t00"}}
 		for name, ch := range map[string]<-chan Frame{"c2": c2, "c4": c4, "full": cFull} {
 			ts := recv(t, ch).Trees
 			if len(ts) != 1 || ts[0].Tree != "t00" || !ts[0].Deleted || ts[0].Version != verBefore+1 {
@@ -139,7 +139,7 @@ func TestFollowFeedSubscribeBeforePageOrdering(t *testing.T) {
 		hv.mu.Lock()
 		hv.onPage = func() {
 			mustProject(t, base, domain.TitleSet{Branch: "b02", Title: "mid-join"})
-			base.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t02"}}
+			base.sigs <- Signal{Trees: []kernel.TreeID{"t02"}}
 		}
 		hv.mu.Unlock()
 
@@ -159,7 +159,7 @@ func TestFollowFeedSubscribeBeforePageOrdering(t *testing.T) {
 
 		// A later commit arrives strictly after both snapshots.
 		mustProject(t, base, domain.TitleSet{Branch: "b02", Title: "after-join"})
-		base.sigs <- Signal{Kind: SignalChanged, Trees: []kernel.TreeID{"t02"}}
+		base.sigs <- Signal{Trees: []kernel.TreeID{"t02"}}
 		for name, ch := range map[string]<-chan Frame{"a": a, "b": b} {
 			ts := recv(t, ch).Trees
 			if len(ts) != 1 || ts[0].Version != 3 || ts[0].Items[0].Title != "after-join" {
@@ -185,7 +185,7 @@ func TestFollowFeedResyncReadsOnlyChangedTrees(t *testing.T) {
 
 		// Lost delete of t00 only: Resync should emit Deleted without calling Trees.
 		mustProject(t, base, domain.TreeDeleted{Tree: "t00", Owner: "o"})
-		base.sigs <- Signal{Kind: SignalResync}
+		base.sigs <- Signal{Resync: true}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
 			t.Fatalf("resync 1 pref = %+v", p)
 		}
@@ -201,7 +201,7 @@ func TestFollowFeedResyncReadsOnlyChangedTrees(t *testing.T) {
 
 		// Lost update of t01 only: Resync should call Trees with ["t01"] alone.
 		mustProject(t, base, domain.TitleSet{Branch: "b01", Title: "resynced"})
-		base.sigs <- Signal{Kind: SignalResync}
+		base.sigs <- Signal{Resync: true}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
 			t.Fatalf("resync 2 pref = %+v", p)
 		}
