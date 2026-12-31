@@ -190,6 +190,13 @@ func (s *Store) RenewSession(ctx context.Context, owner kernel.OwnerID, id domai
 		}
 		live := len(infos) == 1 && infos[0].Live && infos[0].Ref.Gen == epoch
 		if !live || expMs <= now.UnixMilli() {
+			if live {
+				// Release the lease BEFORE settling calls so PG serializes
+				// behind any in-flight Fenced(holderRef) EnqueueCall.
+				if rerr := s.db.Leases().Release(tx, infos[0].Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+					return rerr
+				}
+			}
 			if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(id)); err != nil {
 				return err
 			}
@@ -201,9 +208,6 @@ func (s *Store) RenewSession(ctx context.Context, owner kernel.OwnerID, id domai
 					return ferr
 				}
 			} else if live {
-				if rerr := s.db.Leases().Release(tx, infos[0].Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
-					return rerr
-				}
 				if err := s.db.Hints().Publish(tx, execTopic(id), []byte("expired")); err != nil {
 					return err
 				}
@@ -617,6 +621,13 @@ func (s *Store) purgeSessionsTx(tx store.Tx, now time.Time, nowMs int64) error {
 		if live && r.expMs > nowMs {
 			continue
 		}
+		if live {
+			// Release the lease BEFORE settling calls so PG serializes behind
+			// any in-flight Fenced(holderRef) EnqueueCall.
+			if rerr := s.db.Leases().Release(tx, info.Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+				return rerr
+			}
+		}
 		if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(r.id)); err != nil {
 			return err
 		}
@@ -624,9 +635,6 @@ func (s *Store) purgeSessionsTx(tx store.Tx, now time.Time, nowMs int64) error {
 			return err
 		}
 		if live {
-			if rerr := s.db.Leases().Release(tx, info.Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
-				return rerr
-			}
 			if err := s.db.Hints().Publish(tx, execTopic(r.id), []byte("expired")); err != nil {
 				return err
 			}

@@ -28,8 +28,8 @@ func (s *Store) ConfirmCancel(ctx context.Context, id domain.CallID, now time.Ti
 			err := q.QueryRow(`
 				SELECT executor_id, state, dispatched, cancel_requested, outcome, err_code, err_message, version
 				FROM clientexec_calls
-				WHERE id = ?
-			`, string(id)).Scan(&execID, &stateInt, &dispatchedInt, &cancelReq, &outcomeInt, &errCode, &errMsg, &ver)
+				WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+				string(id)).Scan(&execID, &stateInt, &dispatchedInt, &cancelReq, &outcomeInt, &errCode, &errMsg, &ver)
 			if err != nil {
 				return err
 			}
@@ -169,7 +169,7 @@ func (s *Store) SettleDeadHolderCall(ctx context.Context, id domain.CallID, now 
 	var out domain.StoredCall
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
-		c, err := scanCall(q.QueryRow(`SELECT `+callSelectCols+` FROM clientexec_calls WHERE id = ?`, string(id)))
+		c, err := scanCall(q.QueryRow(`SELECT `+callSelectCols+` FROM clientexec_calls WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""), string(id)))
 		if err != nil {
 			return err
 		}
@@ -215,7 +215,7 @@ func (s *Store) SettleOverdueCall(ctx context.Context, id domain.CallID, now tim
 	var out domain.StoredCall
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
-		c, err := scanCall(q.QueryRow(`SELECT `+callSelectCols+` FROM clientexec_calls WHERE id = ?`, string(id)))
+		c, err := scanCall(q.QueryRow(`SELECT `+callSelectCols+` FROM clientexec_calls WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""), string(id)))
 		if err != nil {
 			return err
 		}
@@ -224,20 +224,23 @@ func (s *Store) SettleOverdueCall(ctx context.Context, id domain.CallID, now tim
 			return nil
 		}
 		nowMs := now.UnixMilli()
-		if err := s.endOpenCallTx(tx, id, domain.OutcomeTimedOut, "request_timeout", "browser relay deadline exceeded", nowMs, c.Version); err != nil {
+		settled, err := s.endOpenCallTx(tx, id, domain.OutcomeTimedOut, "request_timeout", "browser relay deadline exceeded", nowMs, c.Version)
+		if err != nil {
 			return err
 		}
-		if c.Dispatched {
-			if err := s.db.Hints().Publish(tx, execTopic(c.ExecutorID), []byte("cancel:"+string(id))); err != nil {
-				return err
+		if settled {
+			if c.Dispatched {
+				if err := s.db.Hints().Publish(tx, execTopic(c.ExecutorID), []byte("cancel:"+string(id))); err != nil {
+					return err
+				}
 			}
+			c.State = domain.CallEnded
+			c.Outcome = domain.OutcomeTimedOut
+			c.ErrCode = "request_timeout"
+			c.ErrMessage = "browser relay deadline exceeded"
+			c.EndedAt = now.UTC()
+			c.Version++
 		}
-		c.State = domain.CallEnded
-		c.Outcome = domain.OutcomeTimedOut
-		c.ErrCode = "request_timeout"
-		c.ErrMessage = "browser relay deadline exceeded"
-		c.EndedAt = now.UTC()
-		c.Version++
 		tx.OnCommit(func() { out = c })
 		return nil
 	})
@@ -249,7 +252,7 @@ func (s *Store) settleQueuedCallTx(tx store.Tx, c domain.StoredCall, outcome dom
 	return err
 }
 
-func (s *Store) endOpenCallTx(tx store.Tx, id domain.CallID, outcome domain.CallOutcome, errCode, errMsg string, nowMs, ver int64) error {
+func (s *Store) endOpenCallTx(tx store.Tx, id domain.CallID, outcome domain.CallOutcome, errCode, errMsg string, nowMs, ver int64) (bool, error) {
 	res, err := query.Of(tx).Exec(`
 		UPDATE clientexec_calls
 		SET state = ?, outcome = ?, sealed_headers = NULL, req_body = NULL,
@@ -258,16 +261,19 @@ func (s *Store) endOpenCallTx(tx store.Tx, id domain.CallID, outcome domain.Call
 	`, int64(domain.CallEnded), int64(outcome), errCode, errMsg, nowMs,
 		string(id), int64(domain.CallEnded), ver)
 	if err != nil {
-		return err
+		return false, err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if n == 1 {
-		return s.db.Hints().Publish(tx, callTopic(id), []byte(errCode))
+		if err := s.db.Hints().Publish(tx, callTopic(id), []byte(errCode)); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	return nil
+	return false, nil
 }
 
 func (s *Store) endWithDispatchedTx(tx store.Tx, id domain.CallID, outcome domain.CallOutcome, dispatchedInt int64, errCode, errMsg, hint string, nowMs, ver int64) (bool, error) {
@@ -423,10 +429,11 @@ func (s *Store) settleOpenCallsTx(tx store.Tx, now time.Time, nowMs int64) error
 			continue
 		}
 		if c.deadlineMs <= nowMs {
-			if err := s.endOpenCallTx(tx, c.id, domain.OutcomeTimedOut, "request_timeout", "browser relay deadline exceeded", nowMs, c.ver); err != nil {
+			settled, err := s.endOpenCallTx(tx, c.id, domain.OutcomeTimedOut, "request_timeout", "browser relay deadline exceeded", nowMs, c.ver)
+			if err != nil {
 				return err
 			}
-			if c.dispatched {
+			if settled && c.dispatched {
 				if err := s.db.Hints().Publish(tx, execTopic(c.execID), []byte("cancel:"+string(c.id))); err != nil {
 					return err
 				}

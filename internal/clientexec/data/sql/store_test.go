@@ -462,6 +462,116 @@ func TestConcurrentEnqueueVsDetachAndRevokePG(t *testing.T) {
 	}
 }
 
+func TestWriteHeadAndFinishCallConcurrentCancelPG(t *testing.T) {
+	dsn := matrix.PGDatabase(t)
+	open := matrix.OpenWith(store.EnginePG, nil)
+	db, err := open(t.Context(), dsn, []store.Migrations{clientexecsql.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() }) // closing test DB
+
+	st := clientexecsql.New(db)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	owner := kernel.OwnerID("owner-pg-head-finish")
+	execID := domain.ExecutorID("dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+	_, done := db.Process().Hold(ctx, domain.LeaseKey(execID))
+	defer done()
+	sess, err := st.AttachSession(ctx, owner, execID, "inst-hf", now, now.Add(domain.LeaseTTL), 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for iter := range 15 {
+		cidRaw, err := domain.NewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		callID := domain.CallID(cidRaw)
+		if err := st.EnqueueCall(ctx, domain.StoredCall{
+			ID: callID, ExecutorID: execID, Owner: owner, Epoch: sess.Epoch,
+			Method: http.MethodPost, URL: "https://api.example.com/v1/chat", BoundURL: "https://api.example.com/v1",
+			SealedHeaders: domain.SealedHeaders("cipher"), ReqBody: []byte("{}"),
+			Deadline: now.Add(time.Minute), State: domain.CallQueued, CreatedAt: now,
+		}, sess.LeaseRef(), now); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 4, now)
+		if err != nil || len(claimed) != 1 {
+			t.Fatalf("iter %d claim = %v, %v", iter, claimed, err)
+		}
+
+		// Race WriteResponseHead vs ConfirmCancel.
+		var (
+			wg       sync.WaitGroup
+			headErr  error
+			headCanc bool
+		)
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, headCanc, headErr = st.WriteResponseHead(ctx, callID, sess.LeaseRef(), kernel.LeaseRef{}, http.StatusOK, http.Header{"X-Test": {"1"}}, now)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, cerr := st.ConfirmCancel(ctx, callID, now); cerr != nil {
+				t.Errorf("iter %d ConfirmCancel: %v", iter, cerr)
+			}
+		}()
+		close(start)
+		wg.Wait()
+		if headErr != nil {
+			t.Fatalf("iter %d WriteResponseHead err: %v", iter, headErr)
+		}
+		got, _, _, err := st.ReadCallPage(ctx, callID, 0, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if headCanc {
+			if got.State != domain.CallEnded || got.Outcome != domain.OutcomeCancelled {
+				t.Fatalf("iter %d canceled head state = %+v, want Ended(Cancelled)", iter, got)
+			}
+			continue
+		}
+		// Head won first: call must be in CallStreaming with StatusCode=200 (never stuck in CallDispatched).
+		if got.State != domain.CallStreaming || got.StatusCode != http.StatusOK {
+			t.Fatalf("iter %d head won but state = %v status = %d", iter, got.State, got.StatusCode)
+		}
+
+		// Now race FinishCall (with final chunk) vs a second ConfirmCancel: call must always reach CallEnded!
+		start2 := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start2
+			if ferr := st.FinishCall(ctx, callID, execID, sess.LeaseRef(), 0, [][]byte{[]byte("tail")}, domain.OutcomeOK, "", "", now); ferr != nil {
+				t.Errorf("iter %d FinishCall: %v", iter, ferr)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start2
+			if _, cerr := st.ConfirmCancel(ctx, callID, now); cerr != nil {
+				t.Errorf("iter %d ConfirmCancel #2: %v", iter, cerr)
+			}
+		}()
+		close(start2)
+		wg.Wait()
+
+		finalCall, chunks, _, err := st.ReadCallPage(ctx, callID, 0, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if finalCall.State != domain.CallEnded || len(chunks) != 1 || string(chunks[0].Data) != "tail" {
+			t.Fatalf("iter %d after FinishCall race: state=%v chunks=%d", iter, finalCall.State, len(chunks))
+		}
+	}
+}
+
 func countSQL(t *testing.T, db store.DB, sqlText string, args ...any) int {
 	t.Helper()
 	var n int

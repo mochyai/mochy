@@ -120,6 +120,19 @@ func (s *Service) relayLocal(ctx context.Context, ls *localSession, callID domai
 	if sendErr != nil {
 		s.removeCall(ls, callID)
 		sink.queue.Close()
+		if !attempted && ctx.Err() != nil {
+			if spec.TimeoutCause != nil {
+				if tc := spec.TimeoutCause.Load(); tc != nil && *tc != nil && context.Cause(ctx) == *tc {
+					return nil, &domain.RelayError{
+						Code:    "dispatch_timeout",
+						Message: sendErr.Error(),
+						Sent:    false,
+						Timeout: true,
+					}
+				}
+			}
+			return nil, ctx.Err()
+		}
 		return nil, &domain.RelayError{
 			Code:         "executor_disconnected",
 			Message:      sendErr.Error(),

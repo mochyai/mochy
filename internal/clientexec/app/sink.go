@@ -285,9 +285,14 @@ func (c *callSink) stopBrowserCall() {
 
 // failClosed cancels the browser fetch and attempts a terminal failure record
 // in storage whenever a coalesced DB write fails, so chunks are never silently
-// dropped.
+// dropped. When the call was already aborted by Detach/Revoke/CallerLost/Cancel,
+// skip FinishCall so we never overwrite the authoritative terminal outcome.
 func (c *callSink) failClosed(writeErr error) error {
 	c.remoteMu.Lock()
+	if c.aborted {
+		c.remoteMu.Unlock()
+		return writeErr
+	}
 	c.failed = true
 	c.remoteMu.Unlock()
 	c.svc.removeCall(c.ls, c.callID)

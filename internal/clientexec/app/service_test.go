@@ -41,11 +41,24 @@ type faultStore struct {
 	appendErr       error
 	appendFailed    chan struct{}
 	failOnce        sync.Once
+	blockAppend     chan struct{}
+	appendEntered   chan struct{}
+	enterOnce       sync.Once
 }
 
 var _ app.Store = (*faultStore)(nil)
 
 func (f *faultStore) AppendChunks(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, caller kernel.LeaseRef, expectedSeq kernel.Seq, chunks [][]byte, now time.Time) (kernel.Seq, bool, bool, error) {
+	if f.blockAppend != nil {
+		if f.appendEntered != nil {
+			f.enterOnce.Do(func() { close(f.appendEntered) })
+		}
+		select {
+		case <-f.blockAppend:
+		case <-ctx.Done():
+			return expectedSeq, false, false, ctx.Err()
+		}
+	}
 	n := f.appendCalls.Add(1)
 	if limit := f.failAppendAfter.Load(); limit > 0 && n >= limit {
 		if f.appendFailed != nil {
@@ -385,6 +398,54 @@ func TestLocalSendCallPreWriteVsPostWriteMaybeSent(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("pre_write_attempt_timeout", func(t *testing.T) {
+			owner := kernel.OwnerID("owner-pre-timeout")
+			obs := new(egress.Observation)
+			attemptTimeout := errors.New("attempt timer fired")
+			obs.SetTimeoutCause(attemptTimeout)
+			callCtx, cancel := context.WithCancelCause(t.Context())
+			conn := newFakeConn(func(domain.CallID, domain.CallSpec) (bool, error) {
+				cancel(attemptTimeout)
+				return false, context.Canceled
+			})
+			sess, err := svc.Attach(t.Context(), owner, "tab-to", conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer svc.Detach(t.Context(), owner, sess.ExecutorID)
+
+			_, err = svc.Relay(callCtx, owner, domain.CallSpec{
+				Method: http.MethodPost, URL: "https://api.example.com/v1", AllowedBaseURL: "https://api.example.com/v1",
+				TimeoutCause: obs.TimeoutCause(),
+			})
+			var re *domain.RelayError
+			if !errors.As(err, &re) || !re.Timeout || re.Sent || re.ExecutorLost {
+				t.Fatalf("pre-write attempt timeout err = %+v, want Timeout=true Sent=false ExecutorLost=false", err)
+			}
+		})
+
+		t.Run("pre_write_user_cancel", func(t *testing.T) {
+			owner := kernel.OwnerID("owner-pre-cancel")
+			callCtx, cancel := context.WithCancel(t.Context())
+			conn := newFakeConn(func(domain.CallID, domain.CallSpec) (bool, error) {
+				cancel()
+				return false, context.Canceled
+			})
+			sess, err := svc.Attach(t.Context(), owner, "tab-uc", conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer svc.Detach(t.Context(), owner, sess.ExecutorID)
+
+			_, err = svc.Relay(callCtx, owner, domain.CallSpec{
+				Method: http.MethodPost, URL: "https://api.example.com/v1", AllowedBaseURL: "https://api.example.com/v1",
+			})
+			var re *domain.RelayError
+			if errors.As(err, &re) || !errors.Is(err, context.Canceled) {
+				t.Fatalf("pre-write user cancel err = %v, want context.Canceled (not RelayError)", err)
+			}
+		})
 	})
 }
 
@@ -850,6 +911,88 @@ func TestCoalescerFailClosedOnAppendError(t *testing.T) {
 	})
 }
 
+func TestAbortRemoteDoesNotOverwriteAuthoritativeOutcome(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+		baseStore := clientsql.New(db)
+		fStore := &faultStore{
+			Store:         baseStore,
+			blockAppend:   make(chan struct{}),
+			appendEntered: make(chan struct{}),
+		}
+
+		clk := wallclock.Clock{}
+		box := testBox(t)
+		svcA, err := app.New(app.Config{DB: db, Store: fStore, Sealer: box, Clock: clk})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svcB, err := app.New(app.Config{DB: db, Store: baseStore, Sealer: box, Clock: clk})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		owner := kernel.OwnerID("owner-abort-outcome")
+		var execID domain.ExecutorID
+		gotCallID := make(chan domain.CallID, 1)
+		conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) (bool, error) {
+			gotCallID <- callID
+			go func() {
+				svcA.OnResponseHead(execID, callID, domain.ResponseHead{Status: http.StatusOK})
+				// Triggers immediate AppendChunks which blocks in faultStore until abortRemote cancels callCtx.
+				svcA.OnResponseChunk(execID, callID, []byte("blocked"))
+			}()
+			return true, nil
+		})
+		sess, err := svcA.Attach(t.Context(), owner, "tab-abort", conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execID = sess.ExecutorID
+
+		pumpCtx, cancelPump := context.WithCancel(t.Context())
+		defer cancelPump()
+		go svcA.PumpRemote(pumpCtx, owner, execID)
+
+		res, err := svcB.Relay(t.Context(), owner, domain.CallSpec{
+			Method: http.MethodPost, URL: "https://api.example.com/v1/stream", AllowedBaseURL: "https://api.example.com/v1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		callID := <-gotCallID
+
+		// Wait until flushRemoteBatch is blocked inside AppendChunks.
+		select {
+		case <-fStore.appendEntered:
+		case <-time.After(3 * time.Second):
+			t.Fatal("AppendChunks was not entered")
+		}
+
+		// Detach cancels callCtx via abortRemote and settles the call as OutcomeExecutorLost.
+		// failClosed must NOT overwrite that with OutcomeFailed("relay_write_failed").
+		svcA.Detach(t.Context(), owner, execID)
+
+		var gotErr error
+		for _, cerr := range res.Body {
+			if cerr != nil {
+				gotErr = cerr
+				break
+			}
+		}
+		var re *domain.RelayError
+		if !errors.As(gotErr, &re) || !re.ExecutorLost || re.Code == "relay_write_failed" {
+			t.Fatalf("body err after abortRemote = %+v, want ExecutorLost (not relay_write_failed)", gotErr)
+		}
+		stored, _, _, err := baseStore.ReadCallPage(t.Context(), callID, 0, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Outcome != domain.OutcomeExecutorLost {
+			t.Fatalf("stored outcome = %v (code=%q), want OutcomeExecutorLost", stored.Outcome, stored.ErrCode)
+		}
+	})
+}
+
 func TestTimeoutAttributionConfirmCancel(t *testing.T) {
 	matrix.Run(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
 		st := clientsql.New(db)
@@ -975,27 +1118,30 @@ func TestRateLimitsAndMaxSessionsPerOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		owner := kernel.OwnerID("owner-limits")
-		var exec1 domain.ExecutorID
-		conn1 := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) (bool, error) {
-			go func() {
-				svc.OnResponseHead(exec1, callID, domain.ResponseHead{Status: http.StatusOK})
-				svc.OnResponseChunk(exec1, callID, []byte("ok"))
-				svc.OnResponseEnd(exec1, callID)
-			}()
-			return true, nil
-		})
-		s1, err := svc.Attach(t.Context(), owner, "tab-1", conn1)
+		var exec1, exec2 domain.ExecutorID
+		makeEchoConn := func(idPtr *domain.ExecutorID) *fakeConn {
+			return newFakeConn(func(callID domain.CallID, _ domain.CallSpec) (bool, error) {
+				go func() {
+					svc.OnResponseHead(*idPtr, callID, domain.ResponseHead{Status: http.StatusOK})
+					svc.OnResponseChunk(*idPtr, callID, []byte("ok"))
+					svc.OnResponseEnd(*idPtr, callID)
+				}()
+				return true, nil
+			})
+		}
+		s1, err := svc.Attach(t.Context(), owner, "tab-1", makeEchoConn(&exec1))
 		if err != nil {
 			t.Fatal(err)
 		}
 		exec1 = s1.ExecutorID
 		defer svc.Detach(t.Context(), owner, exec1)
 
-		s2, err := svc.Attach(t.Context(), owner, "tab-2", newFakeConn(nil))
+		s2, err := svc.Attach(t.Context(), owner, "tab-2", makeEchoConn(&exec2))
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer svc.Detach(t.Context(), owner, s2.ExecutorID)
+		exec2 = s2.ExecutorID
+		defer svc.Detach(t.Context(), owner, exec2)
 
 		// 3rd session hits MaxSessionsPerOwner (2).
 		if _, err := svc.Attach(t.Context(), owner, "tab-3", newFakeConn(nil)); !errors.Is(err, domain.ErrTooManySessions) {

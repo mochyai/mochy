@@ -224,8 +224,8 @@ func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, holderR
 		err := q.QueryRow(`
 			SELECT state, cancel_requested, version
 			FROM clientexec_calls
-			WHERE id = ?
-		`, string(id)).Scan(&stateInt, &cancelReq, &ver)
+			WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+			string(id)).Scan(&stateInt, &cancelReq, &ver)
 		if errors.Is(err, store.ErrNotFound) {
 			tx.OnCommit(func() { canceled = true })
 			return nil
@@ -233,12 +233,13 @@ func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, holderR
 		if err != nil {
 			return err
 		}
-		if domain.CallState(stateInt).Terminal() {
+		state := domain.CallState(stateInt)
+		if state.Terminal() {
 			tx.OnCommit(func() { canceled = true })
 			return nil
 		}
 		if cancelReq != 0 {
-			if err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
+			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
 				return err
 			}
 			tx.OnCommit(func() { canceled = true })
@@ -249,18 +250,26 @@ func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, holderR
 			return err
 		}
 		if !alive {
-			if err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
+			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
 				return err
 			}
 			tx.OnCommit(func() { callerLost = true })
 			return nil
 		}
-		if _, err := q.Exec(`
+		res, err := q.Exec(`
 			UPDATE clientexec_calls
 			SET state = ?, status_code = ?, resp_headers_json = ?, version = version + 1
 			WHERE id = ? AND state = ? AND version = ?
-		`, int64(domain.CallStreaming), int64(status), string(raw), string(id), int64(domain.CallDispatched), ver); err != nil {
+		`, int64(domain.CallStreaming), int64(status), string(raw), string(id), int64(domain.CallDispatched), ver)
+		if err != nil {
 			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errVersionConflict
 		}
 		return s.db.Hints().Publish(tx, callTopic(id), []byte("head"))
 	}, store.Fenced(holderRef))
@@ -286,8 +295,8 @@ func (s *Store) AppendChunks(ctx context.Context, id domain.CallID, holderRef ke
 		err := q.QueryRow(`
 			SELECT state, cancel_requested, version
 			FROM clientexec_calls
-			WHERE id = ?
-		`, string(id)).Scan(&stateInt, &cancelReq, &ver)
+			WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+			string(id)).Scan(&stateInt, &cancelReq, &ver)
 		if errors.Is(err, store.ErrNotFound) {
 			tx.OnCommit(func() { canceled = true })
 			return nil
@@ -300,7 +309,7 @@ func (s *Store) AppendChunks(ctx context.Context, id domain.CallID, holderRef ke
 			return nil
 		}
 		if cancelReq != 0 {
-			if err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
+			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
 				return err
 			}
 			tx.OnCommit(func() { canceled = true })
@@ -311,7 +320,7 @@ func (s *Store) AppendChunks(ctx context.Context, id domain.CallID, holderRef ke
 			return err
 		}
 		if !alive {
-			if err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
+			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
 				return err
 			}
 			tx.OnCommit(func() { callerLost = true })
@@ -343,7 +352,8 @@ func (s *Store) FinishCall(ctx context.Context, id domain.CallID, execID domain.
 	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
 		var stateInt, ver int64
-		err := q.QueryRow(`SELECT state, version FROM clientexec_calls WHERE id = ?`, string(id)).Scan(&stateInt, &ver)
+		err := q.QueryRow(`SELECT state, version FROM clientexec_calls WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+			string(id)).Scan(&stateInt, &ver)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
