@@ -104,7 +104,7 @@ export function useConversationActivity() {
           lastByteAt = Date.now()
           armSilence(current, ACTIVITY_SILENCE_MS)
         },
-        (topic) => {
+        (topic, paths) => {
           if (disposed || controller !== current || current.signal.aborted) return
           if (topic === 'memory' || topic === 'model' || topic === '*') {
             void preferences.reloadPreferenceTopic(topic)
@@ -118,7 +118,7 @@ export function useConversationActivity() {
           if (topic === 'machines') {
             notifyMachinesChanged({ resync: false })
           } else if (topic === 'space') {
-            notifySpaceChanged()
+            notifySpaceChanged(paths?.length ? { paths } : undefined)
           } else if (topic === '*') {
             notifyMachinesChanged({ resync: true })
             notifySpaceChanged()

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
+	"strings"
 
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
@@ -59,7 +61,97 @@ type txStore struct {
 
 var _ app.Store = txStore{}
 
-func (s txStore) emitSpaceChanged(owner kernel.OwnerID) error {
+const maxHintPaths = 32
+
+func upsertScope(dir domain.Path) string {
+	if dir.IsRoot() {
+		return "."
+	}
+	return dir.String()
+}
+
+// deleteEntryScope marks a single-entry deletion or move-out in dir. The "/."
+// suffix is rejected by domain.ParsePath, so it can never collide with a real
+// directory name; it tells clients that dir and its ancestors (whose implicit
+// folder may have emptied) are affected, without invalidating descendants.
+func deleteEntryScope(dir domain.Path) string {
+	if dir.IsRoot() {
+		return "."
+	}
+	return dir.String() + "/."
+}
+
+func subtreeScope(dir domain.Path) string {
+	if dir.IsRoot() {
+		return "."
+	}
+	return dir.String() + "/"
+}
+
+func coveredBySubtree(subtrees map[string]struct{}, dir string, strictAncestor bool) bool {
+	if !strictAncestor {
+		if _, ok := subtrees[dir]; ok {
+			return true
+		}
+	}
+	for {
+		i := strings.LastIndexByte(dir, '/')
+		if i < 0 {
+			return false
+		}
+		dir = dir[:i]
+		if _, ok := subtrees[dir]; ok {
+			return true
+		}
+	}
+}
+
+func normalizeScopes(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	subtrees := make(map[string]struct{}, len(raw))
+	entryDeletes := make(map[string]struct{}, len(raw))
+	for _, s := range raw {
+		switch {
+		case strings.HasSuffix(s, "/"):
+			subtrees[strings.TrimSuffix(s, "/")] = struct{}{}
+		case strings.HasSuffix(s, "/."):
+			entryDeletes[strings.TrimSuffix(s, "/.")] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		if s == "" {
+			continue
+		}
+		if base, isSubtree := strings.CutSuffix(s, "/"); isSubtree {
+			if coveredBySubtree(subtrees, base, true) {
+				continue
+			}
+		} else if base, isDelete := strings.CutSuffix(s, "/."); isDelete {
+			if coveredBySubtree(subtrees, base, false) {
+				continue
+			}
+		} else {
+			if coveredBySubtree(subtrees, s, false) {
+				continue
+			}
+			if _, covered := entryDeletes[s]; covered {
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) == 0 || len(out) > maxHintPaths {
+		return nil
+	}
+	return out
+}
+
+func (s txStore) emitSpaceChanged(owner kernel.OwnerID, scopes ...string) error {
 	if s.hints == nil {
 		return nil
 	}
@@ -67,9 +159,21 @@ func (s txStore) emitSpaceChanged(owner kernel.OwnerID) error {
 	if !ok {
 		return nil
 	}
-	b, err := kernel.PrefHint{Owner: owner, Topic: HintTopic}.Encode()
+	hint := kernel.PrefHint{
+		Owner: owner,
+		Topic: HintTopic,
+		Paths: normalizeScopes(scopes),
+	}
+	b, err := hint.Encode()
 	if err != nil {
 		return err
+	}
+	if len(b) > store.MaxHintBytes && len(hint.Paths) > 0 {
+		hint.Paths = nil
+		b, err = hint.Encode()
+		if err != nil {
+			return err
+		}
 	}
 	if err := s.hints.Publish(tx, kernel.PrefTopic, b); err != nil {
 		return fmt.Errorf("files: publish space hint: %w", err)
@@ -85,8 +189,25 @@ func (s txStore) Apply(ch app.Changes) error {
 			return err
 		}
 	}
+	var owners []kernel.OwnerID
+	var byOwner map[kernel.OwnerID][]string
 	for _, w := range ch.Entries {
-		if err := s.writeEntry(w); err != nil {
+		scope, changed, err := s.writeEntry(w)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if byOwner == nil {
+				byOwner = make(map[kernel.OwnerID][]string, 1)
+			}
+			if _, exists := byOwner[w.Owner]; !exists {
+				owners = append(owners, w.Owner)
+			}
+			byOwner[w.Owner] = append(byOwner[w.Owner], scope)
+		}
+	}
+	for _, owner := range owners {
+		if err := s.emitSpaceChanged(owner, byOwner[owner]...); err != nil {
 			return err
 		}
 	}

@@ -1,7 +1,8 @@
-import { ref, type Component } from 'vue'
+import { ref, shallowRef, type Component } from 'vue'
 import { BookOpenText, Code2, Download, FileText, Folder, Image, Upload, Zap } from '@/shared/icons'
 import { locale, t } from '@/shared/i18n'
 import type { CloudFile, UploadProgress } from '@/features/cloud-space'
+import type { SpaceChangedEvent } from '@/shared/lib/spaceEvents'
 import { formatSpaceUri as escapeSpaceUri } from '@/shared/uri/resourceUri'
 
 export const HOME_FOLDER_ORDER = ['Documents', 'Pictures', 'Projects', 'Downloads', 'Uploads']
@@ -55,7 +56,14 @@ export const fileSpaceTreeRevision = ref(0)
 /** Bumped only when an external caller mutates File Space without already reloading the detail view. */
 export const fileSpaceDetailRevision = ref(0)
 
-export const bumpFileSpaceTree = (options?: { detailSynced?: boolean }) => {
+/** Optional directory scope event paired with the most recent local bump (empty = whole space). */
+export const fileSpaceLastBumpEvent = shallowRef<SpaceChangedEvent>({})
+
+export const bumpFileSpaceTree = (options?: {
+  detailSynced?: boolean
+  paths?: readonly string[]
+}) => {
+  fileSpaceLastBumpEvent.value = options?.paths?.length ? { paths: [...options.paths] } : {}
   fileSpaceTreeRevision.value += 1
   if (!options?.detailSynced) {
     fileSpaceDetailRevision.value += 1

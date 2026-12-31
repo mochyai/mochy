@@ -939,4 +939,81 @@ describe('useComposerSpaceBrowser', () => {
     expect(browser.fileEntries.value.some((e) => e.name === 'file-120.txt')).toBe(true)
     wrapper.unmount()
   })
+
+  it('ignores .agents scoped hints without evicting dirCache or refetching', async () => {
+    vi.useFakeTimers()
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([
+        makeEntry({ name: 'Documents', path: 'Documents/', is_dir: true }),
+        makeEntry({ name: 'note.txt', path: 'note.txt' }),
+      ])
+    )
+    const { wrapper, browser } = mountBrowser({ open: true })
+    await flushPromises()
+    const prevNoteRef = browser.fileEntries.value[0]
+    fetchCloudFilesMock.mockClear()
+
+    notifySpaceChanged({ paths: ['.agents/memories', '.agents/skills'] })
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+    expect(browser.fileEntries.value[0]).toBe(prevNoteRef)
+
+    // Unrelated subfolder upsert while Documents is already in root also issues 0 requests.
+    notifySpaceChanged({ paths: ['Documents/sub'] })
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    // Mixed .agents + already-known subfolder upsert must strip .agents first and NOT falsely refresh root.
+    notifySpaceChanged({ paths: ['.agents/memories', 'Documents/sub'] })
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    // Global search entered while inside a subfolder still refreshes when another non-.agents dir changes.
+    fetchCloudFilesMock.mockResolvedValueOnce(makeListResponse([]))
+    browser.enterFolder('Documents')
+    await flushPromises()
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([makeEntry({ name: 'hit1.md', path: 'Projects/hit1.md' })])
+    )
+    browser.searchQuery.value = 'hit'
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    fetchCloudFilesMock.mockClear()
+
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([
+        makeEntry({ name: 'hit1.md', path: 'Projects/hit1.md' }),
+        makeEntry({ name: 'hit2.md', path: 'Projects/hit2.md' }),
+      ])
+    )
+    notifySpaceChanged({ paths: ['Projects'] })
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['hit1.md', 'hit2.md'])
+
+    // Navigating to another folder within 300ms cancels the pending debounced refresh for the old view.
+    fetchCloudFilesMock.mockClear()
+    notifySpaceChanged({ paths: ['Projects'] })
+    await vi.advanceTimersByTimeAsync(100)
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([makeEntry({ name: 'doc.md', path: 'Documents/doc.md' })])
+    )
+    browser.enterFolder('Documents')
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+
+    // Scoped local bump for an unrelated directory does 0 requests for Documents.
+    bumpFileSpaceTree({ detailSynced: true, paths: ['Projects'] })
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+  })
 })

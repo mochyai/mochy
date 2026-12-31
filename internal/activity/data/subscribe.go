@@ -205,10 +205,12 @@ func decodeHint(h store.Hint) (owner kernel.OwnerID, sig app.Signal, broadcast, 
 		return th.Owner, app.Signal{Trees: []kernel.TreeID{th.Tree}}, false, true
 	case h.Topic == kernel.PrefTopic:
 		ph, err := kernel.DecodePrefHint(h.Payload)
-		if err != nil || ph.Owner == "" {
+		if err != nil || ph.Owner == "" || ph.Topic == "" {
 			return "", app.Signal{}, false, false
 		}
-		return ph.Owner, app.Signal{Topics: []string{ph.Topic}}, false, true
+		return ph.Owner, app.Signal{
+			Topics: app.MergeTopicScopes(nil, map[string][]string{ph.Topic: ph.Paths}),
+		}, false, true
 	}
 	return "", app.Signal{}, false, false
 }
@@ -225,27 +227,8 @@ func merge(cur app.Signal, has bool, sig app.Signal) app.Signal {
 			cur.Trees = append(cur.Trees, t)
 		}
 	}
-	cur.Topics = mergeTopics(cur.Topics, sig.Topics)
-	return cur
-}
-
-func mergeTopics(cur, add []string) []string {
-	if len(add) == 0 {
-		return cur
-	}
-	if slices.Contains(cur, app.PrefTopicAll) {
-		if len(cur) == 1 {
-			return cur
-		}
-		return []string{app.PrefTopicAll}
-	}
-	for _, topic := range add {
-		if topic == app.PrefTopicAll {
-			return []string{app.PrefTopicAll}
-		}
-		if !slices.Contains(cur, topic) {
-			cur = append(cur, topic)
-		}
+	if len(sig.Topics) > 0 {
+		cur.Topics = app.MergeTopicScopes(cur.Topics, sig.Topics)
 	}
 	return cur
 }

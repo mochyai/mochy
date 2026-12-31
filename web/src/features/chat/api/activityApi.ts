@@ -283,7 +283,7 @@ export async function streamActivity(
   signal: AbortSignal,
   apply: (update: ActivityUpdate) => void,
   alive?: () => void,
-  onTopicChanged?: (topic: ActivityTopic) => void,
+  onTopicChanged?: (topic: ActivityTopic, paths?: string[]) => void,
   params?: ActivityStreamParams
 ) {
   const body: { limit: number; known?: Record<string, number> } = {
@@ -320,9 +320,16 @@ export async function streamActivity(
           const payload = JSON.parse(message.data) as NativeTreesJSON
           apply({ activities: mapNativeTrees(payload.trees) })
         } else if (message.event === 'pref-changed') {
-          const payload = JSON.parse(message.data) as { topic?: unknown }
+          const payload = JSON.parse(message.data) as { topic?: unknown; paths?: unknown }
           if (isActivityTopic(payload.topic)) {
-            onTopicChanged?.(payload.topic)
+            const paths = Array.isArray(payload.paths)
+              ? payload.paths.filter((p): p is string => typeof p === 'string' && p.length > 0)
+              : undefined
+            if (paths?.length) {
+              onTopicChanged?.(payload.topic, paths)
+            } else {
+              onTopicChanged?.(payload.topic)
+            }
           }
         }
       },

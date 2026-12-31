@@ -24,6 +24,7 @@ import { useI18n } from '@/shared/i18n'
 import {
   environmentTargetId,
   isRunningState,
+  isUserMachine,
   uploadContainerFile,
   useContainerInspector,
   type ContainerDetail,
@@ -64,6 +65,7 @@ const { currentFile } = storeToRefs(filePreview)
 
 const targetId = computed(() => environmentTargetId(props.env))
 const isRunning = computed(() => isRunningState(props.env.state))
+const isMachine = computed(() => isUserMachine(props.env))
 const rootDir = computed(() => envRootPath(props.env))
 
 const searchQuery = ref('')
@@ -109,16 +111,18 @@ const uploadError = ref('')
 const pathCopied = ref(false)
 let copyPathTimer: ReturnType<typeof setTimeout> | undefined
 
-const loadDirectory = async () => {
+const loadDirectory = async (resetSearch = false) => {
   if (!isRunning.value) return
-  searchQuery.value = ''
+  if (resetSearch) searchQuery.value = ''
   menuEntryPath.value = null
   const path = store.selectedContainerId === targetId.value ? store.currentPath : rootDir.value
   await loadFiles(targetId.value, path)
 }
 
 onMounted(() => {
-  void loadDirectory()
+  if (!isMachine.value || store.selectedContainerId !== targetId.value) {
+    void loadDirectory()
+  }
   const saved = preview.value
   if (isRunning.value && saved?.containerId === targetId.value) {
     activeEntryPath.value = saved.path
@@ -127,14 +131,29 @@ onMounted(() => {
   }
 })
 
-watch([targetId, () => props.env.state], ([nextTarget, state], [prevTarget]) => {
+watch([targetId, isRunning], ([nextTarget, running], [prevTarget]) => {
+  const sameTarget = nextTarget === prevTarget
+  if (!sameTarget) {
+    previewOpen.value = false
+    activeEntryPath.value = null
+    closeFiles()
+    if (running) void loadDirectory(true)
+    return
+  }
+  if (isMachine.value) {
+    if (!running) {
+      menuEntryPath.value = null
+      return
+    }
+    if (store.selectedContainerId !== nextTarget) {
+      void loadDirectory(false)
+    }
+    return
+  }
   previewOpen.value = false
   activeEntryPath.value = null
-  if (nextTarget !== prevTarget) {
-    closeFiles()
-  }
-  if (isRunningState(state)) {
-    void loadDirectory()
+  if (running) {
+    void loadDirectory(false)
   } else {
     closeFiles()
   }
@@ -314,7 +333,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    v-if="!isRunning"
+    v-if="!isRunning && !isMachine"
     class="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
   >
     <div class="grid h-11 w-11 place-items-center rounded-xl bg-fill-1 text-ink-2">
@@ -328,7 +347,11 @@ onBeforeUnmount(() => {
     </button>
   </div>
 
-  <div v-else class="explorer-split flex min-h-0 min-w-0 flex-1 items-stretch overflow-hidden">
+  <div
+    v-else-if="isRunning || isMachine"
+    v-show="isRunning"
+    class="explorer-split flex min-h-0 min-w-0 flex-1 items-stretch overflow-hidden"
+  >
     <section
       :inert="(previewOpen && isOverlay) || undefined"
       class="explorer-pane-dir split-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"

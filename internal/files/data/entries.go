@@ -294,13 +294,13 @@ func subdirs(dir domain.Path, es []domain.EntryView) ([]domain.Path, error) {
 }
 
 // writeEntry applies one entry CAS on the token (object_id and version).
-func (s txStore) writeEntry(w app.EntryWrite) error {
+func (s txStore) writeEntry(w app.EntryWrite) (string, bool, error) {
 	var r query.Result
 	var err error
 	v := w.Entry
 	switch {
 	case w.Expected == "" && w.Delete:
-		return s.expectNoEntry(w.Owner, w.Path)
+		return "", false, s.expectNoEntry(w.Owner, w.Path)
 	case w.Expected == "":
 		objID := v.ObjectID
 		if objID == "" {
@@ -362,17 +362,30 @@ func (s txStore) writeEntry(w app.EntryWrite) error {
 		r, err = query.Of(s.q).Exec(q, args...)
 	}
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if err := soft(query.ExpectOne(r)); err != nil {
-		return err
+		return "", false, err
 	}
-	return s.emitSpaceChanged(w.Owner)
+	if w.Delete {
+		return deleteEntryScope(w.Path.Dir()), true, nil
+	}
+	return upsertScope(w.Path.Dir()), true, nil
 }
 
 // MoveEntryRow moves an existing entry from src to dst in place, preserving
 // file_id and created_at while incrementing version. Caller holds owner lock.
 func (s txStore) MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expected domain.EntryToken, expectedFileID domain.FileID, newVersion int64, now time.Time) error {
+	if err := s.moveEntryRowNoHint(owner, src, dst, expected, expectedFileID, newVersion, now); err != nil {
+		return err
+	}
+	if src.Dir() == dst.Dir() {
+		return s.emitSpaceChanged(owner, upsertScope(dst.Dir()))
+	}
+	return s.emitSpaceChanged(owner, deleteEntryScope(src.Dir()), upsertScope(dst.Dir()))
+}
+
+func (s txStore) moveEntryRowNoHint(owner kernel.OwnerID, src, dst domain.Path, expected domain.EntryToken, expectedFileID domain.FileID, newVersion int64, now time.Time) error {
 	if err := s.expectNoEntry(owner, dst); err != nil {
 		return err
 	}
@@ -395,10 +408,7 @@ func (s txStore) MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expect
 	if err != nil {
 		return err
 	}
-	if err := soft(query.ExpectOne(r)); err != nil {
-		return err
-	}
-	return s.emitSpaceChanged(owner)
+	return soft(query.ExpectOne(r))
 }
 
 func (s txStore) expectNoEntry(owner kernel.OwnerID, p domain.Path) error {

@@ -2,7 +2,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CloudFile, CloudFileListResponse, fetchCloudFiles } from '@/features/cloud-space'
 import { notifySpaceChanged } from '@/shared/lib/spaceEvents'
-import { fileSpaceShowHidden, fileSpaceTreeRevision, fileSpaceUploading } from './fileSpaceState'
+import {
+  bumpFileSpaceTree,
+  fileSpaceShowHidden,
+  fileSpaceTreeRevision,
+  fileSpaceUploading,
+} from './fileSpaceState'
 import FileSpaceMasterTree from './FileSpaceMasterTree.vue'
 
 const fetchCloudFilesMock = vi.fn<typeof fetchCloudFiles>()
@@ -222,5 +227,125 @@ describe('FileSpaceMasterTree space-changed auto-refresh', () => {
     await flushPromises()
     expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('c.txt')
+  })
+
+  it('skips unrelated scoped hints and refreshes only affected expanded directories', async () => {
+    const rootFiles = [
+      makeEntry({ name: '.agents', path: '.agents/', is_dir: true }),
+      makeEntry({ name: 'Documents', path: 'Documents/', is_dir: true }),
+      makeEntry({ name: 'Projects', path: 'Projects/', is_dir: true }),
+    ]
+    let docsFiles = [makeEntry({ name: 'guide.md', path: 'Documents/guide.md' })]
+    const projectsFiles = [makeEntry({ name: 'app.ts', path: 'Projects/app.ts' })]
+
+    fetchCloudFilesMock.mockImplementation(async (_q, _limit, _offset, path) => {
+      if (!path) return makeListResponse(rootFiles)
+      if (path === 'Documents') return makeListResponse(docsFiles)
+      if (path === 'Projects') return makeListResponse(projectsFiles)
+      return makeListResponse([])
+    })
+
+    wrapper = mount(FileSpaceMasterTree, { props: { activePath: '' } })
+    await flushPromises()
+
+    // Expand both Documents and Projects.
+    const chevrons = wrapper.findAll('button.tree-chevron-btn')
+    await chevrons[0]!.trigger('click')
+    await chevrons[1]!.trigger('click')
+    await flushPromises()
+    fetchCloudFilesMock.mockClear()
+
+    // Background write inside .agents/memories while .agents already exists in root & is collapsed: 0 requests.
+    notifySpaceChanged({ paths: ['.agents/memories'] })
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    // Scoped write in Documents refreshes ONLY Documents (not root and not Projects).
+    docsFiles = [
+      makeEntry({ name: 'guide.md', path: 'Documents/guide.md', size: 256 }),
+      makeEntry({ name: 'new.md', path: 'Documents/new.md' }),
+    ]
+    notifySpaceChanged({ paths: ['Documents'] })
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(fetchCloudFilesMock.mock.calls[0]?.[3]).toBe('Documents')
+    expect(wrapper.text()).toContain('new.md')
+
+    // Collapsing a dirty folder before debounce fires must evict its stale cache so re-expanding refetches.
+    fetchCloudFilesMock.mockClear()
+    docsFiles = [
+      makeEntry({ name: 'guide.md', path: 'Documents/guide.md', size: 256 }),
+      makeEntry({ name: 'new.md', path: 'Documents/new.md' }),
+      makeEntry({ name: 'after-collapse.md', path: 'Documents/after-collapse.md' }),
+    ]
+    notifySpaceChanged({ paths: ['Documents'] })
+    await wrapper.findAll('button.tree-chevron-btn')[0]!.trigger('click')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    await wrapper.findAll('button.tree-chevron-btn')[0]!.trigger('click')
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(fetchCloudFilesMock.mock.calls[0]?.[3]).toBe('Documents')
+    expect(wrapper.text()).toContain('after-collapse.md')
+
+    // Scoped local bump refreshes only the targeted expanded folder (0 requests for Projects).
+    fetchCloudFilesMock.mockClear()
+    docsFiles = [...docsFiles, makeEntry({ name: 'local.md', path: 'Documents/local.md' })]
+    bumpFileSpaceTree({ detailSynced: true, paths: ['Documents'] })
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(fetchCloudFilesMock.mock.calls[0]?.[3]).toBe('Documents')
+    expect(wrapper.text()).toContain('local.md')
+  })
+
+  it('does not refetch hidden open descendants when their parent is collapsed, and refetches them on re-expand', async () => {
+    vi.useFakeTimers()
+    const rootFiles = [makeEntry({ name: 'Documents', path: 'Documents/', is_dir: true })]
+    const docsFiles = [makeEntry({ name: 'sub', path: 'Documents/sub/', is_dir: true })]
+    let subFiles = [makeEntry({ name: 'leaf1.md', path: 'Documents/sub/leaf1.md' })]
+
+    fetchCloudFilesMock.mockImplementation(async (_q, _limit, _offset, path) => {
+      if (!path) return makeListResponse(rootFiles)
+      if (path === 'Documents') return makeListResponse(docsFiles)
+      if (path === 'Documents/sub') return makeListResponse(subFiles)
+      return makeListResponse([])
+    })
+
+    wrapper = mount(FileSpaceMasterTree, { props: { activePath: '' } })
+    await flushPromises()
+
+    // Expand Documents, then expand Documents/sub.
+    await wrapper.findAll('button.tree-chevron-btn')[0]!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('button.tree-chevron-btn')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('leaf1.md')
+
+    // Collapse parent Documents while leaving Documents/sub marked open underneath.
+    await wrapper.findAll('button.tree-chevron-btn')[0]!.trigger('click')
+    await flushPromises()
+    fetchCloudFilesMock.mockClear()
+
+    // Change inside hidden Documents/sub must issue 0 HTTP requests while Documents is collapsed.
+    subFiles = [
+      makeEntry({ name: 'leaf1.md', path: 'Documents/sub/leaf1.md' }),
+      makeEntry({ name: 'leaf2.md', path: 'Documents/sub/leaf2.md' }),
+    ]
+    notifySpaceChanged({ paths: ['Documents/sub'] })
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    // Re-expanding Documents detects evicted visible descendant Documents/sub and refetches it.
+    await wrapper.findAll('button.tree-chevron-btn')[0]!.trigger('click')
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(fetchCloudFilesMock.mock.calls[0]?.[3]).toBe('Documents/sub')
+    expect(wrapper.text()).toContain('leaf2.md')
   })
 })

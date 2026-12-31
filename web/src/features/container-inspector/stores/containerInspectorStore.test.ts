@@ -6,6 +6,7 @@ import type { ContainerDetail, PreviewGrant } from '../types'
 
 const api = vi.hoisted(() => ({
   fetchContainers: vi.fn(),
+  fetchContainerFiles: vi.fn(),
   createEnvironment: vi.fn(),
   upgradeEnvironmentSpec: vi.fn(),
   wakeEnvironment: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('@/shared/services/externalLinks', () => ({
 }))
 
 import { useContainerInspectorStore } from './containerInspectorStore'
+import { useContainerInspector } from '../composables/useContainerInspector'
 import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 
 const makeEnv = (overrides: Partial<ContainerDetail> = {}): ContainerDetail => ({
@@ -350,5 +352,98 @@ describe('useContainerInspectorStore', () => {
     api.fetchContainers.mockClear()
     notifyMachinesChanged({ resync: false })
     expect(api.fetchContainers).not.toHaveBeenCalled()
+  })
+
+  it('reconciles containers in place so unchanged background polls keep object references', async () => {
+    const store = useContainerInspectorStore()
+    api.fetchContainers.mockResolvedValueOnce([
+      makeEnv({ id: 'm-1', world_id: undefined, kind: 'user_machine', state: 'offline' }),
+      makeEnv({ id: 'w-1', world_id: 'w-1', kind: 'container', state: 'running' }),
+    ])
+    await store.loadContainers()
+    const prevArr = store.containers
+    const prevMachine = store.containers[0]
+    const prevWorkspace = store.containers[1]
+
+    // Identical poll preserves array and element references.
+    api.fetchContainers.mockResolvedValueOnce([
+      makeEnv({ id: 'm-1', world_id: undefined, kind: 'user_machine', state: 'offline' }),
+      makeEnv({ id: 'w-1', world_id: 'w-1', kind: 'container', state: 'running' }),
+    ])
+    await store.loadContainers()
+    expect(store.containers).toBe(prevArr)
+    expect(store.containers[0]).toBe(prevMachine)
+    expect(store.containers[1]).toBe(prevWorkspace)
+
+    // State update patches only the affected environment in place.
+    api.fetchContainers.mockResolvedValueOnce([
+      makeEnv({ id: 'm-1', world_id: undefined, kind: 'user_machine', state: 'running' }),
+      makeEnv({ id: 'w-1', world_id: 'w-1', kind: 'container', state: 'running' }),
+    ])
+    await store.loadContainers()
+    expect(store.containers).toBe(prevArr)
+    expect(store.containers[0]).toBe(prevMachine)
+    expect(store.containers[1]).toBe(prevWorkspace)
+    expect(prevMachine?.state).toBe('running')
+  })
+
+  it('preserves all loaded pages when refreshing the same container directory in place', async () => {
+    const makeFile = (idx: number, size = 10) => ({
+      name: `file-${idx}.txt`,
+      path: `/work/file-${idx}.txt`,
+      is_dir: false,
+      size,
+      mod_time: 1700000000,
+      mode: '-rw-r--r--',
+    })
+    const page1 = Array.from({ length: 100 }, (_, i) => makeFile(i))
+    const page2 = Array.from({ length: 50 }, (_, i) => makeFile(100 + i))
+
+    api.fetchContainerFiles
+      .mockResolvedValueOnce({
+        current_path: '/work',
+        parent_path: '/',
+        entries: page1,
+        next_cursor: 'cursor-page-2',
+        truncated: false,
+      })
+      .mockResolvedValueOnce({
+        current_path: '/work',
+        parent_path: '/',
+        entries: page2,
+        next_cursor: '',
+        truncated: false,
+      })
+
+    const { store, loadFiles, loadMoreFiles } = useContainerInspector()
+    await loadFiles('m-1', '/work')
+    await loadMoreFiles()
+    expect(store.entries).toHaveLength(150)
+    const prevFirst = store.entries[0]
+    const prevLast = store.entries[149]
+
+    // Same-directory refresh fetches both pages and reconciles all 150 entries in place.
+    api.fetchContainerFiles
+      .mockResolvedValueOnce({
+        current_path: '/work',
+        parent_path: '/',
+        entries: page1.map((e, i) => (i === 0 ? { ...e, size: 99 } : { ...e })),
+        next_cursor: 'cursor-page-2',
+        truncated: false,
+      })
+      .mockResolvedValueOnce({
+        current_path: '/work',
+        parent_path: '/',
+        entries: page2.map((e) => ({ ...e })),
+        next_cursor: '',
+        truncated: false,
+      })
+
+    await loadFiles('m-1', '/work')
+    expect(api.fetchContainerFiles).toHaveBeenCalledTimes(4)
+    expect(store.entries).toHaveLength(150)
+    expect(store.entries[0]).toBe(prevFirst)
+    expect(store.entries[149]).toBe(prevLast)
+    expect(prevFirst?.size).toBe(99)
   })
 })

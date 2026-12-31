@@ -3,6 +3,7 @@ import { defineStore, storeToRefs } from 'pinia'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { onMachinesChanged } from '@/shared/lib/machineEvents'
+import { reconcileKeyedList } from '@/shared/lib/reconcileList'
 import { usePreviewRevocations } from '@/shared/stores/previewRevocations'
 import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
@@ -185,7 +186,9 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         try {
           const list = await fetchContainers()
           if (acc !== accountEpoch || epoch !== mutationEpoch) continue
-          containers.value = list
+          containers.value = reconcileKeyedList(containers.value, list, (c) =>
+            environmentTargetId(c)
+          )
           globalError.value = ''
           containersPrimed.value = true
         } catch (e) {

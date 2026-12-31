@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCoalescedSpaceRefresh, notifySpaceChanged, onSpaceChanged } from './spaceEvents'
+import {
+  createCoalescedSpaceRefresh,
+  isSpaceDirectoryAffected,
+  isSpaceSearchAffected,
+  notifySpaceChanged,
+  onSpaceChanged,
+} from './spaceEvents'
 
 describe('spaceEvents', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -248,5 +254,56 @@ describe('spaceEvents', () => {
     scheduler.flushIfPending()
     await vi.advanceTimersByTimeAsync(1000)
     expect(run).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('spaceEvents scope matching', () => {
+  it('matches root, exact dir, known-subfolder upsert skip, and subtree/move scopes accurately', () => {
+    const rootHas = (name: string) => name === '.agents' || name === 'Documents'
+
+    // Unscoped / wildcard events affect every directory.
+    expect(isSpaceDirectoryAffected('', {}, rootHas)).toBe(true)
+    expect(isSpaceDirectoryAffected('Documents', { paths: ['/'] })).toBe(true)
+
+    // Root direct entry (".") affects only root, never subdirectories.
+    expect(isSpaceDirectoryAffected('', { paths: ['.'] }, rootHas)).toBe(true)
+    expect(isSpaceDirectoryAffected('Documents', { paths: ['.'] })).toBe(false)
+
+    // Upsert inside an already-known subfolder skips ancestor root, refreshes target only.
+    expect(isSpaceDirectoryAffected('', { paths: ['.agents/memories'] }, rootHas)).toBe(false)
+    expect(isSpaceDirectoryAffected('Documents', { paths: ['.agents/memories'] })).toBe(false)
+    expect(isSpaceDirectoryAffected('.agents/memories', { paths: ['.agents/memories'] })).toBe(true)
+
+    // Upsert creating a brand-new top-level folder refreshes root because root does not list it yet.
+    expect(isSpaceDirectoryAffected('', { paths: ['Reports/q4'] }, rootHas)).toBe(true)
+
+    // Single-entry delete token ("Documents/.") affects Documents and ancestors that list Documents,
+    // but never affects expanded descendants ("Documents/sub") or ancestors that do not list it.
+    expect(isSpaceDirectoryAffected('Documents', { paths: ['Documents/.'] })).toBe(true)
+    expect(isSpaceDirectoryAffected('', { paths: ['Documents/.'] }, rootHas)).toBe(true)
+    expect(isSpaceDirectoryAffected('Documents/sub', { paths: ['Documents/.'] })).toBe(false)
+    expect(isSpaceDirectoryAffected('', { paths: ['Unknown/.'] }, rootHas)).toBe(false)
+
+    // Subtree/move scopes ("TargetParent/Archive/") always affect ancestor even when destination did not exist yet,
+    // plus the target itself and open descendants beneath it.
+    const parentHas = (name: string) => name === 'Existing'
+    expect(
+      isSpaceDirectoryAffected('TargetParent', { paths: ['TargetParent/Archive/'] }, parentHas)
+    ).toBe(true)
+    expect(
+      isSpaceDirectoryAffected('TargetParent/Archive/sub', { paths: ['TargetParent/Archive/'] })
+    ).toBe(true)
+    expect(
+      isSpaceDirectoryAffected('OtherParent', { paths: ['TargetParent/Archive/'] }, parentHas)
+    ).toBe(false)
+  })
+
+  it('matches scoped searches accurately for upsert, entry-delete, and subtree tokens', () => {
+    expect(isSpaceSearchAffected('', { paths: ['.agents/memories'] })).toBe(true)
+    expect(isSpaceSearchAffected('Projects', { paths: ['.agents/memories'] })).toBe(false)
+    expect(isSpaceSearchAffected('Projects', { paths: ['Projects/app'] })).toBe(true)
+    expect(isSpaceSearchAffected('Projects/app', { paths: ['Projects/'] })).toBe(true)
+    expect(isSpaceSearchAffected('Projects/app', { paths: ['Projects/.'] })).toBe(false)
+    expect(isSpaceSearchAffected('Projects/app', { paths: ['Projects'] })).toBe(false)
   })
 })

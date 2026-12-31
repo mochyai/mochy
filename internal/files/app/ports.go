@@ -105,6 +105,7 @@ type Store interface {
 	CountEntriesByObjects(owner kernel.OwnerID, objIDs []domain.ObjectID) (map[domain.ObjectID]int, error)
 	MoveEntryRow(owner kernel.OwnerID, src, dst domain.Path, expected domain.EntryToken, expectedFileID domain.FileID, newVersion int64, now time.Time) error
 	MoveFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error
+	MoveSubtree(owner kernel.OwnerID, srcDir, dstDir domain.Path, moves []EntryMove, now time.Time) error
 	UpdateObjectTarget(owner kernel.OwnerID, id domain.ObjectID, target domain.Path) error
 
 	InsertReferences(refs []domain.FileReference) error
@@ -156,6 +157,15 @@ type ObjectWrite struct {
 	Obj      domain.Object
 	Expected Version
 	IdemKey  string
+}
+
+// EntryMove describes one entry path relocation within a subtree move.
+type EntryMove struct {
+	Src            domain.Path
+	Dst            domain.Path
+	Expected       domain.EntryToken
+	ExpectedFileID domain.FileID
+	NewVersion     int64
 }
 
 // EntryWrite upserts Entry, or deletes the entry at (Owner, Path) when

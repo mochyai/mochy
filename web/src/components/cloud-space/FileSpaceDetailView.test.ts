@@ -370,5 +370,57 @@ describe('FileSpaceDetailView unsaved edit protection', () => {
     expect(w.vm.previewOpen).toBe(true)
     expect(inspectorStore.isEditing).toBe(true)
     expect(inspectorStore.draftText).toBe('still editing')
+
+    // Scoped push for an already-known subfolder does 0 requests for root, while a new folder scope refreshes.
+    const docsFolder = {
+      ...entryAlpha,
+      id: 'dir-docs',
+      file_id: '',
+      name: 'Documents',
+      path: 'Documents/',
+      is_dir: true,
+      size: 0,
+    }
+    entries = [docsFolder, entryAlpha, entryBeta, entryGamma, entryDelta]
+    notifySpaceChanged({ paths: ['Documents'] })
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(listRequests).toBe(4)
+
+    // Now Documents is in root: deeper writes under Documents/sub skip root entirely.
+    notifySpaceChanged({ paths: ['Documents/sub'] })
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(listRequests).toBe(4)
+
+    // In-place reconciliation preserves unchanged entry references when only one file changes size.
+    const cloudStore = (
+      await import('@/features/cloud-space/stores/cloudSpaceStore')
+    ).useCloudSpaceStore()
+    const prevAlphaRef = cloudStore.files.find((f) => f.id === entryAlpha.id)
+    const prevBetaRef = cloudStore.files.find((f) => f.id === entryBeta.id)
+    entries = [docsFolder, { ...entryAlpha, size: 99 }, entryBeta, entryGamma, entryDelta]
+    notifySpaceChanged({ paths: ['.'] })
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(listRequests).toBe(5)
+    expect(cloudStore.files.find((f) => f.id === entryAlpha.id)).toBe(prevAlphaRef)
+    expect(cloudStore.files.find((f) => f.id === entryBeta.id)).toBe(prevBetaRef)
+    expect(prevAlphaRef?.size).toBe(99)
+
+    // Navigating to another directory within the 300ms debounce cancels the pending refresh for the old directory.
+    notifySpaceChanged({ paths: ['.'] })
+    await vi.advanceTimersByTimeAsync(100)
+    await w.setProps({ activePath: 'Documents' })
+    await flushPromises()
+    expect(listRequests).toBe(6)
+    await vi.advanceTimersByTimeAsync(1000)
+    await flushPromises()
+    expect(listRequests).toBe(6)
+
+    // Scoped external bump targeting another directory does 0 requests for Documents.
+    bumpFileSpaceTree({ paths: ['Projects'] })
+    await flushPromises()
+    expect(listRequests).toBe(6)
   })
 })

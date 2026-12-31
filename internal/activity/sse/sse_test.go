@@ -373,3 +373,46 @@ func TestPostStreamValidationAndCaps(t *testing.T) {
 		t.Fatalf("nil watcher POST = %d, want 503", rec503.code)
 	}
 }
+
+func TestStreamPrefChangedPaths(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v := newView("alice")
+		v.put("t1", "a", "A")
+		rec := newRecorder()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := open(ctx, app.NewFollowFeed(v, v, realClock{}, app.DefaultCoalesce), rec)
+		synctest.Wait()
+
+		v.sigs <- app.Signal{
+			Topics: map[string][]string{"space": {"docs", "notes/"}},
+		}
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		v.sigs <- app.Signal{Topics: map[string][]string{"machines": nil}}
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		ev := rec.events()
+		if len(ev) != 4 {
+			t.Fatalf("got %d events, want 4: %q", len(ev), ev)
+		}
+		name1, p1 := parse(t, ev[2])
+		if name1 != sse.EventPref || p1["topic"] != "space" {
+			t.Fatalf("scoped frame = %q", ev[2])
+		}
+		paths, ok := p1["paths"].([]any)
+		if !ok || len(paths) != 2 || paths[0] != "docs" || paths[1] != "notes/" {
+			t.Fatalf("scoped paths = %#v, want [docs notes/]", p1["paths"])
+		}
+		name2, p2 := parse(t, ev[3])
+		if name2 != sse.EventPref || p2["topic"] != "machines" {
+			t.Fatalf("unscoped frame = %q", ev[3])
+		}
+		if _, hasPaths := p2["paths"]; hasPaths {
+			t.Fatalf("unscoped frame unexpectedly included paths: %q", ev[3])
+		}
+		cancel()
+		<-done
+	})
+}

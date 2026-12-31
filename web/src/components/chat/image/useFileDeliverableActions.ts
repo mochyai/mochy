@@ -577,7 +577,7 @@ export function useFileDeliverableActions(options: {
           if (fid) savedFileIds.set(key, fid)
           if (saved.path) savedPaths.set(key, saved.path)
           savedKeys.add(key)
-          bumpFileSpaceTree()
+          bumpFileSpaceTree({ paths: ['Downloads'] })
           return { ok: true, fileId: fid, path: saved.path, name: savedName }
         } catch (error) {
           if (signal.aborted) return { ok: false, aborted: true, message: '' }
@@ -625,7 +625,7 @@ export function useFileDeliverableActions(options: {
       if (fid) savedFileIds.set(key, fid)
       if (saved.path) savedPaths.set(key, saved.path)
       savedKeys.add(key)
-      bumpFileSpaceTree()
+      bumpFileSpaceTree({ paths: ['Downloads'] })
       quoteHost?.notify?.(
         t('deliverable.savedToSpaceNotice', { name: saved.name || filename }),
         'success'

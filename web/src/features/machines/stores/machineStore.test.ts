@@ -1216,5 +1216,50 @@ describe('useMachineStore', () => {
       expect(store.machines).toHaveLength(1)
       off()
     })
+
+    it('reconciles machine list and host in place so unchanged reloads preserve references', async () => {
+      api.fetchMachines.mockResolvedValueOnce([
+        machine({ id: 'm-1', name: 'Alpha', online: false }),
+        machine({ id: 'm-2', name: 'Beta', online: true }),
+      ])
+      api.fetchHostMachine.mockResolvedValueOnce({
+        pairing: true,
+        host: machine({ id: 'm-host', name: 'Studio', online: true }),
+      })
+      const store = useMachineStore()
+      await store.load()
+      await store.loadHost()
+      const prevArr = store.machines
+      const prevFirst = store.machines[0]
+      const prevSecond = store.machines[1]
+      const prevHost = store.host
+
+      // Identical reload keeps array, item, and host references intact.
+      api.fetchMachines.mockResolvedValueOnce([
+        machine({ id: 'm-1', name: 'Alpha', online: false }),
+        machine({ id: 'm-2', name: 'Beta', online: true }),
+      ])
+      api.fetchHostMachine.mockResolvedValueOnce({
+        pairing: true,
+        host: machine({ id: 'm-host', name: 'Studio', online: true }),
+      })
+      await store.load()
+      await store.loadHost()
+      expect(store.machines).toBe(prevArr)
+      expect(store.machines[0]).toBe(prevFirst)
+      expect(store.machines[1]).toBe(prevSecond)
+      expect(store.host).toBe(prevHost)
+
+      // Online flip mutates only the changed machine in place.
+      api.fetchMachines.mockResolvedValueOnce([
+        machine({ id: 'm-1', name: 'Alpha', online: true }),
+        machine({ id: 'm-2', name: 'Beta', online: true }),
+      ])
+      await store.load()
+      expect(store.machines).toBe(prevArr)
+      expect(store.machines[0]).toBe(prevFirst)
+      expect(store.machines[1]).toBe(prevSecond)
+      expect(prevFirst?.online).toBe(true)
+    })
   })
 })

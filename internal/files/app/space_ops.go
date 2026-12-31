@@ -304,6 +304,7 @@ func (s *Space) MoveTree(ctx context.Context, owner kernel.OwnerID, srcDir, dstD
 			return err
 		}
 		prefix := srcDir.String()
+		moves := make([]EntryMove, 0, len(entries))
 		for _, e := range entries {
 			if err := s.cfg.grants.CanWrite(a, owner, e.Path); err != nil {
 				return err
@@ -320,26 +321,29 @@ func (s *Space) MoveTree(ctx context.Context, owner kernel.OwnerID, srcDir, dstD
 			if newVer <= 1 {
 				newVer = 2
 			}
-			if err := st.MoveEntryRow(owner, e.Path, dstPath, e.Token, e.FileID, newVer, now); err != nil {
-				return err
-			}
+			moves = append(moves, EntryMove{
+				Src:            e.Path,
+				Dst:            dstPath,
+				Expected:       e.Token,
+				ExpectedFileID: e.FileID,
+				NewVersion:     newVer,
+			})
+		}
+		if err := st.MoveSubtree(owner, srcDir, dstDir, moves, now); err != nil {
+			return err
+		}
+		for i, e := range entries {
 			cnt, err := st.CountEntriesByObject(owner, e.ObjectID)
 			if err != nil {
 				return err
 			}
 			if cnt == 1 {
-				if err := st.UpdateObjectTarget(owner, e.ObjectID, dstPath); err != nil {
+				if err := st.UpdateObjectTarget(owner, e.ObjectID, moves[i].Dst); err != nil {
 					return err
 				}
 			}
-			count++
 		}
-		if err := st.MoveFolders(owner, srcDir, dstDir); err != nil {
-			return err
-		}
-		if err := st.PutFolder(owner, dstDir); err != nil {
-			return err
-		}
+		count = len(entries)
 		movedSessions, err := st.MoveSessionFolders(owner, srcDir, dstDir)
 		if err != nil {
 			return err

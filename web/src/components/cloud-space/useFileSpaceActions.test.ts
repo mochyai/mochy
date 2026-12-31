@@ -8,10 +8,11 @@ import {
   useInspectorPreviewStore,
   type PreviewFile,
 } from '@/features/file-preview'
-import { fileSpaceTreeRevision } from './fileSpaceState'
+import { fileSpaceLastBumpEvent, fileSpaceTreeRevision } from './fileSpaceState'
 import { useFileSpaceActions } from './useFileSpaceActions'
 
 const spaceApi = {
+  store: { currentPath: '' },
   moveEntry: vi.fn(),
   moveFolder: vi.fn(),
   getDeleteImpact: vi.fn(),
@@ -103,7 +104,9 @@ const createHarness = (opts?: {
 
 describe('useFileSpaceActions', () => {
   afterEach(() => {
+    spaceApi.store.currentPath = ''
     fileSpaceTreeRevision.value = 0
+    fileSpaceLastBumpEvent.value = {}
     invalidateCloudPreviewUrl()
     vi.restoreAllMocks()
   })
@@ -131,6 +134,7 @@ describe('useFileSpaceActions', () => {
     expect(actions.creatingFolder.value).toBe(false)
     expect(actions.newFolderOpen.value).toBe(false)
     expect(fileSpaceTreeRevision.value).toBe(1)
+    expect(fileSpaceLastBumpEvent.value).toEqual({ paths: ['.'] })
 
     spaceApi.createFolder.mockRejectedValueOnce(new Error('目录已存在'))
     actions.newFolderOpen.value = true

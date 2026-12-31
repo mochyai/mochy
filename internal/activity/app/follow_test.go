@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -180,7 +181,7 @@ func TestFollowFeedPrefAndResync(t *testing.T) {
 		mustProject(t, s, listed("o", "t", "x")...)
 		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
 		greeted(t, ch)
-		s.sigs <- Signal{Topics: []string{"agent.presets"}}
+		s.sigs <- Signal{Topics: map[string][]string{"agent.presets": nil}}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != "agent.presets" || p.Owner != "o" {
 			t.Fatalf("pref %+v", p)
 		}
@@ -228,14 +229,14 @@ func TestFollowFeedDropsAStalledClient(t *testing.T) {
 		stalled, live := ff.Watch(t.Context(), alice), ff.Watch(t.Context(), alice)
 		greeted(t, live)
 		for i := range clientBuffer {
-			s.sigs <- Signal{Topics: []string{fmt.Sprint(i)}}
+			s.sigs <- Signal{Topics: map[string][]string{fmt.Sprint(i): nil}}
 			recv(t, live)
 		}
 		for range clientBuffer {
 			<-stalled
 		}
 		closed(t, stalled)
-		s.sigs <- Signal{Topics: []string{"after"}}
+		s.sigs <- Signal{Topics: map[string][]string{"after": nil}}
 		if p := recv(t, live).PrefChanged; p == nil || p.Topic != "after" {
 			t.Fatalf("live client after the drop: %+v", p)
 		}
@@ -257,8 +258,8 @@ func TestFollowFeedTreeAndTopicsInSameBurst(t *testing.T) {
 		mustProject(t, s, domain.TitleSet{Branch: "b1", Title: "one"})
 		mustProject(t, s, domain.TitleSet{Branch: "b2", Title: "two"})
 		s.sigs <- Signal{Trees: []kernel.TreeID{"t1"}}
-		s.sigs <- Signal{Topics: []string{"space"}}
-		s.sigs <- Signal{Trees: []kernel.TreeID{"t2"}, Topics: []string{"machines", "space"}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
+		s.sigs <- Signal{Trees: []kernel.TreeID{"t2"}, Topics: map[string][]string{"machines": nil, "space": nil}}
 
 		p1 := recv(t, ch).PrefChanged
 		p2 := recv(t, ch).PrefChanged
@@ -290,7 +291,7 @@ func TestFollowFeedCoalescesTopicBursts(t *testing.T) {
 		greeted(t, ch)
 
 		for range 50 {
-			s.sigs <- Signal{Topics: []string{"space"}}
+			s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
 		}
 		p := recv(t, ch).PrefChanged
 		if p == nil || p.Topic != "space" || p.Owner != "o" {
@@ -299,7 +300,7 @@ func TestFollowFeedCoalescesTopicBursts(t *testing.T) {
 		quiet(t, ch)
 
 		// Client stays open and receives a later topic after the window ends.
-		s.sigs <- Signal{Topics: []string{"space"}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
 		p2 := recv(t, ch).PrefChanged
 		if p2 == nil || p2.Topic != "space" {
 			t.Fatalf("post-window pref = %+v, want space", p2)
@@ -320,15 +321,15 @@ func TestFollowFeedPureTopicWakeSkipsListViewReads(t *testing.T) {
 		stampsBefore := s.count("stamps")
 		treesBefore := s.count("trees")
 
-		s.sigs <- Signal{Topics: []string{"space"}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != "space" {
 			t.Fatalf("pref = %+v, want space", p)
 		}
 		quiet(t, ch)
 
 		// PrefTopicAll collapses other topics in the same burst without reading ListView.
-		s.sigs <- Signal{Topics: []string{"space"}}
-		s.sigs <- Signal{Topics: []string{PrefTopicAll, "machines"}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
+		s.sigs <- Signal{Topics: map[string][]string{PrefTopicAll: nil, "machines": nil}}
 		if p := recv(t, ch).PrefChanged; p == nil || p.Topic != PrefTopicAll {
 			t.Fatalf("collapsed pref = %+v, want *", p)
 		}
@@ -353,7 +354,7 @@ func TestFollowFeedResyncSupersedesBurstTopicsAndDiffsStamps(t *testing.T) {
 		stampsBefore := s.count("stamps")
 
 		mustProject(t, s, domain.TitleSet{Branch: "b2", Title: "lost-wake"})
-		s.sigs <- Signal{Topics: []string{"space"}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
 		s.sigs <- Signal{Trees: []kernel.TreeID{"t1"}}
 		s.sigs <- Signal{Resync: true}
 
@@ -365,6 +366,34 @@ func TestFollowFeedResyncSupersedesBurstTopicsAndDiffsStamps(t *testing.T) {
 		}
 		if s.count("stamps") != stampsBefore+1 {
 			t.Fatalf("stamps calls = %d, want %d", s.count("stamps"), stampsBefore+1)
+		}
+		quiet(t, ch)
+	})
+}
+
+func TestFollowFeedScopedTopicPaths(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newFakeStore()
+		mustProject(t, s, listed("o", "t", "b")...)
+		ch := NewFollowFeed(s, s, realClock{}, DefaultCoalesce).Watch(t.Context(), alice)
+		greeted(t, ch)
+
+		// Multiple scoped hints in one burst emit one frame with sorted deduped paths.
+		s.sigs <- Signal{Topics: map[string][]string{"space": {"docs"}}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": {".agents/memories", "docs"}}}
+		p := recv(t, ch).PrefChanged
+		if p == nil || p.Topic != "space" || !slices.Equal(p.Paths, []string{".agents/memories", "docs"}) {
+			t.Fatalf("scoped burst pref = %+v, want space [.agents/memories docs]", p)
+		}
+		quiet(t, ch)
+
+		// Mixing scoped and unscoped hints for the same topic collapses to nil paths.
+		s.sigs <- Signal{Topics: map[string][]string{"space": {"docs"}}}
+		s.sigs <- Signal{Topics: map[string][]string{"space": nil}}
+		p2 := recv(t, ch).PrefChanged
+		if p2 == nil || p2.Topic != "space" || len(p2.Paths) != 0 {
+			t.Fatalf("mixed scoped+unscoped pref = %+v, want space with empty paths", p2)
 		}
 		quiet(t, ch)
 	})
