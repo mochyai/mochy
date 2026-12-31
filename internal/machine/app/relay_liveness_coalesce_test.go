@@ -492,3 +492,167 @@ func TestRelayPrivateCallerLeaseLifecycle(t *testing.T) {
 		})
 	})
 }
+
+type countingGetCallTx struct {
+	app.Tx
+	onGet func(id domain.CallID)
+}
+
+func (tx countingGetCallTx) GetCall(ctx context.Context, id domain.CallID) (*domain.Call, int64, error) {
+	c, ver, err := tx.Tx.GetCall(ctx, id)
+	if err == nil && tx.onGet != nil {
+		tx.onGet(id)
+	}
+	return c, ver, err
+}
+
+// When an async coalesced frame hits domain.ErrBodyGap (unacked), the next
+// valid frame (whether non-End or End) must recover by replacing the dead
+// coalescer and processing the incoming frame instead of silently dropping it.
+// Also verifies that a trailing duplicate seq inside a coalesced batch never
+// regresses the committed Ack seq backwards.
+func TestCoalescedLogGapRecoveryAndMonotonicAck(t *testing.T) {
+	onEngines(t, func(t *testing.T, w *world) {
+		var (
+			getMu     sync.Mutex
+			getCounts = map[domain.CallID]int{}
+		)
+		a := w.service("holder", func(cfg *app.Config) {
+			bind := cfg.Bind
+			cfg.Bind = func(stx store.Tx) app.Tx {
+				return countingGetCallTx{
+					Tx: bind(stx),
+					onGet: func(cid domain.CallID) {
+						getMu.Lock()
+						getCounts[cid]++
+						getMu.Unlock()
+					},
+				}
+			}
+		})
+		getCount := func(cid domain.CallID) int {
+			getMu.Lock()
+			defer getMu.Unlock()
+			return getCounts[cid]
+		}
+		caller := w.process("caller")
+		id := w.local(a)
+		c := &conn{}
+		epoch := w.connect(a, id, c)
+		w.hold(a, id, epoch)
+
+		t.Run("recovers after async gap on non-End frame", func(t *testing.T) {
+			req := execReq("c-gap-recover", id)
+			done := streamAsync(t, caller, req)
+			waitSent(t, c, 1)
+
+			// Frame 1 commits and creates the call coalescer.
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "a", nil)); err != nil {
+				t.Fatalf("frame 1: %v", err)
+			}
+			beforeGapReads := getCount(req.CallID)
+
+			// Out-of-order frame 4 fails async coalesced flush with ErrBodyGap (unacked).
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "d", nil)); err != nil {
+				t.Fatalf("frame 4 submit: %v", err)
+			}
+			advanceCoalesceWindow(t, w.clock)
+			testkit.Eventually(t, "async gap flush judged", testkit.Patience, func() bool {
+				return getCount(req.CallID) > beforeGapReads
+			})
+
+			// Deliver missing seq 2, 3, and End 4: must recover and not drop seq 2.
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "b", nil)); err != nil {
+				t.Fatalf("frame 2 after gap: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "c", nil)); err != nil {
+				t.Fatalf("frame 3 after gap: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "d", completed())); err != nil {
+				t.Fatalf("frame 4 End after gap: %v", err)
+			}
+			got := <-done
+			if got.err != nil {
+				t.Fatalf("stream err = %v", got.err)
+			}
+			data, end := checkBody(t, got.chunks)
+			if data != "abcd" || end != domain.Completed() {
+				t.Fatalf("got %q %+v, want \"abcd\" Completed", data, end)
+			}
+		})
+
+		t.Run("recovers after async gap on End frame", func(t *testing.T) {
+			req := execReq("c-gap-recover-end", id)
+			done := streamAsync(t, caller, req)
+			waitSent(t, c, 2)
+
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "p", nil)); err != nil {
+				t.Fatalf("frame 1: %v", err)
+			}
+			beforeGapReads := getCount(req.CallID)
+
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 5, "gap", nil)); err != nil {
+				t.Fatalf("frame 5 submit: %v", err)
+			}
+			advanceCoalesceWindow(t, w.clock)
+			testkit.Eventually(t, "async gap flush judged", testkit.Patience, func() bool {
+				return getCount(req.CallID) > beforeGapReads
+			})
+
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "q", completed())); err != nil {
+				t.Fatalf("frame 2 End after gap: %v", err)
+			}
+			got := <-done
+			if got.err != nil {
+				t.Fatalf("stream err = %v", got.err)
+			}
+			data, end := checkBody(t, got.chunks)
+			if data != "pq" || end != domain.Completed() {
+				t.Fatalf("got %q %+v, want \"pq\" Completed", data, end)
+			}
+		})
+
+		t.Run("trailing duplicate in coalesced batch keeps monotonic ackSeq", func(t *testing.T) {
+			req := execReq("c-mono-ack", id)
+			done := streamAsync(t, caller, req)
+			waitSent(t, c, 3)
+
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "x", nil)); err != nil {
+				t.Fatalf("frame 1: %v", err)
+			}
+			_, _, beforeAcks, _ := c.snapshot()
+			baseAckCount := len(beforeAcks)
+
+			// Coalesce [Seq 2, Seq 3, Seq 2 (dup)] into one batch.
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "y", nil)); err != nil {
+				t.Fatalf("frame 2: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "z", nil)); err != nil {
+				t.Fatalf("frame 3: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "y", nil)); err != nil {
+				t.Fatalf("dup frame 2: %v", err)
+			}
+			advanceCoalesceWindow(t, w.clock)
+			waitAcks(t, c, baseAckCount+1)
+
+			_, _, acks, _ := c.snapshot()
+			lastAck := acks[len(acks)-1]
+			if lastAck.ID != req.CallID || lastAck.Seq != 3 || lastAck.Drop {
+				t.Fatalf("batch ack = %+v, want {ID:%s Seq:3 Drop:false}", lastAck, req.CallID)
+			}
+
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "", completed())); err != nil {
+				t.Fatalf("frame 4 End: %v", err)
+			}
+			got := <-done
+			if got.err != nil {
+				t.Fatalf("stream err = %v", got.err)
+			}
+			data, end := checkBody(t, got.chunks)
+			if data != "xyz" || end != domain.Completed() {
+				t.Fatalf("got %q %+v, want \"xyz\" Completed", data, end)
+			}
+		})
+	})
+}

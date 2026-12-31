@@ -77,7 +77,10 @@ func (s *Service) receiveLogFrame(ctx context.Context, conn Conn, f domain.Frame
 			return err
 		}
 		if err := co.Submit(pendingFrame{ctx: ctx, conn: conn, f: f}, true); err != nil {
-			if errors.Is(err, relayapp.ErrCoalescerClosed) {
+			if errors.Is(err, relayapp.ErrCoalescerClosed) || errors.Is(err, domain.ErrBodyGap) {
+				if cerr := co.Close(); cerr != nil && !errors.Is(cerr, domain.ErrBodyGap) {
+					slog.WarnContext(ctx, "machine: close body coalescer after gap", "machine_id", f.From, "call_id", f.CallID, "err", cerr)
+				}
 				_, ferr := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
 				return ferr
 			}
@@ -115,7 +118,7 @@ func (s *Service) receiveLogFrame(ctx context.Context, conn Conn, f domain.Frame
 	}
 	if err := co.Submit(pendingFrame{ctx: ctx, conn: conn, f: f}, false); err != nil {
 		s.dropCoalescer(key, co)
-		if errors.Is(err, relayapp.ErrCoalescerClosed) {
+		if errors.Is(err, relayapp.ErrCoalescerClosed) || errors.Is(err, domain.ErrBodyGap) {
 			_, ferr := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
 			return ferr
 		}
@@ -128,7 +131,7 @@ func (s *Service) submitImmediate(ctx context.Context, conn Conn, key coalescerK
 	done := make(chan flushResult, 1)
 	if err := co.Submit(pendingFrame{ctx: ctx, conn: conn, f: f, done: done}, true); err != nil {
 		s.dropCoalescer(key, co)
-		if errors.Is(err, relayapp.ErrCoalescerClosed) {
+		if errors.Is(err, relayapp.ErrCoalescerClosed) || errors.Is(err, domain.ErrBodyGap) {
 			_, ferr := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
 			return ferr
 		}
@@ -174,18 +177,28 @@ func (s *Service) newLogCoalescer(key coalescerKey) *relayapp.Coalescer[pendingF
 // strictly after commit confirmation.
 func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFrame) (ended bool, err error) {
 	first := batch[0].f
-	last := batch[len(batch)-1].f
+	maxSeq := first.Seq
+	for _, item := range batch[1:] {
+		if item.f.Seq > maxSeq {
+			maxSeq = item.f.Seq
+		}
+	}
 	var (
 		ackSeq     kernel.Seq
 		hasAck     bool
 		drop       bool
 		callerLost bool
 	)
+	recordAck := func(seq kernel.Seq) {
+		if !hasAck || seq > ackSeq {
+			ackSeq, hasAck = seq, true
+		}
+	}
 	judge := func(tx Tx) error {
 		ackSeq, hasAck, drop, callerLost, ended = 0, false, false, false, false
 		c, ver, err := tx.GetCall(ctx, first.CallID)
 		if errors.Is(err, ErrNotFound) {
-			ackSeq, hasAck, drop, ended = last.Seq, true, true, true
+			ackSeq, hasAck, drop, ended = maxSeq, true, true, true
 			return nil
 		}
 		if err != nil {
@@ -202,7 +215,7 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 			if !alive {
 				c.AbortCallerLost(s.clock.Now())
 				callerLost, drop, ended = true, true, true
-				ackSeq, hasAck = last.Seq, true
+				ackSeq, hasAck = maxSeq, true
 				tx.Emit(CallTopic(c.ID()))
 				return tx.SaveCall(c, ver)
 			}
@@ -216,7 +229,7 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 		for _, item := range batch {
 			f := item.f
 			if endedInBatch {
-				ackSeq, hasAck = f.Seq, true
+				recordAck(f.Seq)
 				continue
 			}
 			var v domain.Verdict
@@ -237,15 +250,16 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 			case domain.VerdictGap:
 				return domain.ErrBodyGap
 			case domain.VerdictDrop:
-				ackSeq, hasAck, drop, ended = last.Seq, true, true, true
+				ackSeq, hasAck, drop, ended = maxSeq, true, true, true
 				return nil
 			case domain.VerdictIgnoreAck:
-				ackSeq, hasAck, ended = f.Seq, true, true
+				recordAck(f.Seq)
+				ended = true
 				if c.Ended() && c.Outcome() == domain.Cancelled(domain.CancelCallerLost) {
 					drop = true
 				}
 			case domain.VerdictDupAck:
-				ackSeq, hasAck = f.Seq, true
+				recordAck(f.Seq)
 			case domain.VerdictAppend:
 				if len(toAppend) == 0 {
 					base = v.Base
@@ -258,7 +272,7 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 					return domain.ErrBodyGap
 				}
 				toAppend = append(toAppend, domain.BodyChunk{Seq: logSeq, Data: f.Data, End: f.End})
-				ackSeq, hasAck = f.Seq, true
+				recordAck(f.Seq)
 				if f.End != nil {
 					endedInBatch = true
 				}
