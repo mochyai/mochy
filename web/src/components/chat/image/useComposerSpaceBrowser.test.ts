@@ -50,6 +50,8 @@ const makeListResponse = (
   ...overrides,
 })
 
+const mountedWrappers = new Set<ReturnType<typeof mount>>()
+
 const mountBrowser = (init?: { open?: boolean; allowAnyFile?: boolean; maxImages?: number }) => {
   const open = ref(init?.open ?? true)
   const allowAnyFile = ref(init?.allowAnyFile ?? true)
@@ -66,6 +68,7 @@ const mountBrowser = (init?: { open?: boolean; allowAnyFile?: boolean; maxImages
     },
   })
   const wrapper = mount(Host)
+  mountedWrappers.add(wrapper)
   if (!captured) throw new Error('useComposerSpaceBrowser failed to initialize')
   return { wrapper, open, allowAnyFile, maxImages, browser: captured }
 }
@@ -78,6 +81,10 @@ describe('useComposerSpaceBrowser', () => {
   })
 
   afterEach(() => {
+    for (const wrapper of [...mountedWrappers]) {
+      wrapper.unmount()
+      mountedWrappers.delete(wrapper)
+    }
     vi.useRealTimers()
     notifyAccountReset()
     fileSpaceShowHidden.value = false
@@ -837,18 +844,24 @@ describe('useComposerSpaceBrowser', () => {
     await flushPromises()
 
     // Opening the browser must fetch fresh root rather than showing stale prefetched entries.
-    fetchCloudFilesMock.mockResolvedValueOnce(
-      makeListResponse([makeEntry({ name: 'fresh.txt', path: 'fresh.txt' })])
+    let resolveFresh!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolveFresh = resolve
+        })
     )
     open.value = true
     await nextTick()
     expect(browser.fileEntries.value).toEqual([])
+    resolveFresh(makeListResponse([makeEntry({ name: 'fresh.txt', path: 'fresh.txt' })]))
     await flushPromises()
     expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['fresh.txt'])
     wrapper.unmount()
   })
 
   it('invalidates module-level dirCache even when space-changed arrives while the picker component is unmounted', async () => {
+    vi.useFakeTimers()
     fetchCloudFilesMock.mockResolvedValueOnce(
       makeListResponse([makeEntry({ name: 'old.txt', path: 'old.txt' })])
     )
@@ -879,6 +892,7 @@ describe('useComposerSpaceBrowser', () => {
   })
 
   it('preserves already-loaded pagination pages (>100 items) during silent space-changed refresh', async () => {
+    vi.useFakeTimers()
     const page1 = Array.from({ length: 100 }, (_, i) =>
       makeEntry({
         id: `f-${i}`,

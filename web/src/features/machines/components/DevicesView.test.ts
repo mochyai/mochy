@@ -266,7 +266,7 @@ describe('DevicesView', () => {
       { sandbox: true, machines: [], shown: false },
       { sandbox: false, machines: [machine()], shown: false },
     ]) {
-      setActivePinia(createPinia())
+      resetPinia()
       api.fetchMachines.mockResolvedValue(machines)
       api.fetchDefaultMachine.mockResolvedValue({
         machineId: '',

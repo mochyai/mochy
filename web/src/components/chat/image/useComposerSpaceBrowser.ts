@@ -229,9 +229,7 @@ export function useComposerSpaceBrowser(options: {
         }
         offset += rawFiles.length
         nextTotal =
-          typeof res.total === 'number' && Number.isFinite(res.total)
-            ? res.total
-            : Math.max(offset, nextFiles.length)
+          typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
         if (rawFiles.length < PAGE_SIZE || offset >= nextTotal) break
       }
       if (!targetQuery) {

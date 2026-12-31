@@ -162,4 +162,66 @@ describe('PairDeviceModal', () => {
       off()
     }
   })
+
+  it('completes immediately when device arrives during confirmPair and closes after max poll timeout', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const paired = machine({ id: 'm-immediate', name: 'Immediate' })
+    api.confirmPair.mockImplementationOnce(async () => {
+      // Simulate device arriving in store right before startWaiting begins.
+      const { useMachineStore } = await import('@/features/machines/stores/machineStore')
+      useMachineStore().machines = [paired]
+      return { status: 'confirmed' }
+    })
+
+    wrapper = mount(PairDeviceModal, {
+      props: { isOpen: true },
+      global: {
+        stubs: {
+          BaseDialog: {
+            props: ['isOpen'],
+            template: '<div v-if="isOpen"><slot /></div>',
+          },
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper.get('#env-pair-code').setValue('ABCD-EFGH')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('#env-pair-name').setValue('Immediate')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('paired')).toEqual([[paired]])
+    wrapper.unmount()
+
+    // Timeout branch: 60 polls without new device closes modal and stops polling.
+    resetPinia()
+    api.fetchMachines.mockResolvedValue([])
+    api.confirmPair.mockResolvedValue({ status: 'confirmed' })
+    wrapper = mount(PairDeviceModal, {
+      props: { isOpen: true },
+      global: {
+        stubs: {
+          BaseDialog: {
+            props: ['isOpen'],
+            template: '<div v-if="isOpen"><slot /></div>',
+          },
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper.get('#env-pair-code').setValue('ABCD-EFGH')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('#env-pair-name').setValue('Timeout')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    for (let i = 0; i < 60; i += 1) {
+      await vi.advanceTimersByTimeAsync(3000)
+      await flushPromises()
+    }
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.emitted('paired')).toBeUndefined()
+  })
 })
