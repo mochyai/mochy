@@ -65,24 +65,21 @@ func resolveSharedCLIDir(stateDir string, getenv func(string) string) string {
 	return ""
 }
 
-// syncInitialCLIDir adopts the remembered CLI server URL into shell.json on
-// startup when no explicit or built-in server URL is configured yet.
-func syncInitialCLIDir(stateDir, cliDir, cfgWebURL, defWebURL string, st *shellState) {
-	if cliDir == "" || st == nil || st.WebURL != "" || cfgWebURL != "" || defWebURL != "" {
-		return
+// readInitialCLIServer returns the normalized server URL remembered in cliDir,
+// or "" if no valid pairing exists.
+func readInitialCLIServer(cliDir string) string {
+	if cliDir == "" {
+		return ""
 	}
 	cliCfg, _, _ := wsclient.LoadPairing(cliDir) // best-effort startup discovery; invalid CLI dir falls back to isolated dir
 	if cliCfg == nil || cliCfg.Server == "" {
-		return
+		return ""
 	}
 	normServer, err := wsclient.NormalizeServer(cliCfg.Server)
 	if err != nil {
-		return
+		return ""
 	}
-	st.WebURL = normServer
-	if serr := saveShellState(stateDir, st); serr != nil {
-		slog.Warn("desktop: save initial web url from cli dir", "err", serr)
-	}
+	return normServer
 }
 
 // pairingDirForServer returns the single authoritative wsclient pairing

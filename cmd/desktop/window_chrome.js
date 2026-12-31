@@ -23,6 +23,7 @@
   var S = INIT;
   var popOpen = false;
   var lastDark = null;
+  var lastThemePref = '';
   var lastPushedLocaleKey = '';
   var rafPos = 0;
   var dragStart = null;
@@ -188,12 +189,25 @@
     return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
 
+  function readPageThemePref() {
+    if (S.onCard || !S.expectedOrigin || window.location.origin !== S.expectedOrigin) return '';
+    try {
+      var stored = localStorage.getItem('eino_flow_ui:v1:theme');
+      if (stored === 'light' || stored === 'dark') return stored;
+    } catch (_) {}
+    return 'system';
+  }
+
   function syncTheme() {
     var dark = isDarkTheme();
+    var pref = readPageThemePref();
     if (host) host.setAttribute('data-dark', dark ? 'true' : 'false');
-    if (dark !== lastDark) {
+    if (dark !== lastDark || (pref && pref !== lastThemePref)) {
       lastDark = dark;
-      postAction({ action: 'sync-bg', dark: dark });
+      if (pref) lastThemePref = pref;
+      var payload = { action: 'sync-bg', dark: dark };
+      if (pref) payload.themePref = pref;
+      postAction(payload);
     }
   }
 
@@ -515,6 +529,7 @@
     document.addEventListener('DOMContentLoaded', mount, { once: true });
   }
   mount();
+  window.addEventListener('mochy:set-theme', syncTheme);
   window.addEventListener('mochy:set-locale', function (e) {
     if (S.onCard || !S.expectedOrigin || window.location.origin !== S.expectedOrigin) return;
     var d = (e && e.detail) || {};

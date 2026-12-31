@@ -314,7 +314,7 @@ func TestBootstrapShellEmptyVsPrePairedCLIDir(t *testing.T) {
 			t.Fatal(err)
 		}
 		if gotCLI != absOrClean(cliDir) || st.WebURL != "https://adopted.example.com" {
-			t.Fatalf("bootstrap pre-paired = (cli=%q url=%q)", gotCLI, st.WebURL)
+			t.Fatalf("bootstrap pre-paired = (cli=%q url=%q), want adopted server URL", gotCLI, st.WebURL)
 		}
 	})
 }

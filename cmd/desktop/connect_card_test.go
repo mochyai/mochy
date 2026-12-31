@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,10 +45,13 @@ func TestRenderConnectCardModes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"修改服务端地址", "https://custom.example.com", `id="btn-restore"`, `id="btn-cancel"`} {
+		for _, want := range []string{"修改服务端地址", "保存并连接", "https://custom.example.com", `id="btn-restore"`, `id="btn-cancel"`} {
 			if !strings.Contains(html, want) {
 				t.Errorf("edit card missing %q", want)
 			}
+		}
+		if strings.Contains(html, `class="desc"`) {
+			t.Errorf("edit card should not render explanatory subtitle")
 		}
 		if strings.Contains(html, `id="btn-local"`) {
 			t.Errorf("edit card should not render switch-local button")
@@ -69,7 +74,96 @@ func TestRenderConnectCardModes(t *testing.T) {
 		}
 	})
 
-	t.Run("auth waiting card", func(t *testing.T) {
+	t.Run("sign in card omits standalone mode and redundant copy", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			curURL string
+			defURL string
+			want   []string
+		}{
+			{
+				name:   "default server",
+				curURL: "https://mochy.example.com",
+				defURL: "https://mochy.example.com",
+				want:   []string{"glass-surface", "brand-tile", "brand-heading", "brand-wordmark", ">Mochy</span></h1>", "使用浏览器登录", "修改服务端地址…", `id="btn-start-auth"`, `id="btn-edit-server"`, `id="btn-lang-zh"`, `id="btn-lang-en"`, "start-auth", "set-locale"},
+			},
+			{
+				name:   "custom server",
+				curURL: "https://selfhost.example.org",
+				defURL: "https://mochy.example.com",
+				want:   []string{"glass-surface", "brand-tile", "brand-heading", "brand-wordmark", ">Mochy</span></h1>", "selfhost.example.org", "修改服务端地址…", `id="btn-start-auth"`, `id="btn-edit-server"`},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				html, err := renderConnectCard(connectCardData{
+					Mode:       cardModeSignIn,
+					Locale:     localeZhCN,
+					CurrentURL: tc.curURL,
+					DefaultURL: tc.defURL,
+					Nonce:      "nonce-welcome",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, want := range tc.want {
+					if !strings.Contains(html, want) {
+						t.Errorf("sign-in card missing %q", want)
+					}
+				}
+				if strings.Contains(html, `id="btn-local"`) || strings.Contains(html, "切换到本地独立模式") {
+					t.Error("sign-in card must not render standalone mode button")
+				}
+				if strings.Contains(html, `id="connect-form"`) {
+					t.Error("sign-in card should not render URL input form")
+				}
+				if strings.Contains(html, `class="desc"`) || strings.Contains(html, "服务端：") || strings.Contains(html, "连接自建服务端") || strings.Contains(html, "欢迎使用") {
+					t.Error("sign-in card should not render explanatory subtitle, server prefix, welcome ceremony, or custom-server wording")
+				}
+			})
+		}
+	})
+
+	t.Run("launch screen online and local", func(t *testing.T) {
+		onlineHTML, err := renderConnectCard(connectCardData{
+			Mode:       cardModeLaunch,
+			Locale:     localeZhCN,
+			CurrentURL: "https://custom.example.com",
+			DefaultURL: "https://default.example.com",
+			Nonce:      "nonce-launch-web",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"launch-stage", "launch-core", "launch-mark", "launch-wordmark", "launch-filament"} {
+			if !strings.Contains(onlineHTML, want) {
+				t.Errorf("online launch page missing %q", want)
+			}
+		}
+		for _, unwanted := range []string{`id="btn-edit-server"`, `id="btn-local"`, "custom.example.com", "launch-slow", "<script>"} {
+			if strings.Contains(onlineHTML, unwanted) {
+				t.Errorf("online launch page should stay pure brand splash without %q", unwanted)
+			}
+		}
+
+		localHTML, err := renderConnectCard(connectCardData{
+			Mode:   cardModeLaunch,
+			Locale: localeZhCN,
+			Nonce:  "nonce-launch-local",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"launch-stage", "launch-core", "launch-mark", "launch-wordmark", "launch-filament"} {
+			if !strings.Contains(localHTML, want) {
+				t.Errorf("local launch page missing %q", want)
+			}
+		}
+		if strings.Contains(localHTML, `id="btn-edit-server"`) || strings.Contains(localHTML, `id="btn-local"`) || strings.Contains(localHTML, "本地独立模式") {
+			t.Error("local launch page should stay pure brand splash without subtitle or links")
+		}
+	})
+
+	t.Run("auth waiting card omits standalone mode and offers back", func(t *testing.T) {
 		html, err := renderConnectCard(connectCardData{
 			Mode:       cardModeAuth,
 			Locale:     localeZhCN,
@@ -84,16 +178,17 @@ func TestRenderConnectCardModes(t *testing.T) {
 			"Touch ID",
 			`id="btn-reopen-auth"`,
 			`id="btn-in-window-auth"`,
-			`id="btn-edit-server"`,
-			`id="btn-local"`,
+			`id="btn-cancel-auth"`,
 			"reopen-auth",
 			"in-window-auth",
-			"edit-server",
-			"switch_local",
+			"cancel-auth",
 		} {
 			if !strings.Contains(html, want) {
 				t.Errorf("auth card missing %q", want)
 			}
+		}
+		if strings.Contains(html, `id="btn-local"`) || strings.Contains(html, "切换到本地独立模式") {
+			t.Error("auth card must not render standalone mode button")
 		}
 		if strings.Contains(html, `id="connect-form"`) {
 			t.Error("auth card should not render URL input form")
@@ -174,11 +269,22 @@ func TestParseCardActionValidation(t *testing.T) {
 	if _, ok := parseCardActionForOS("darwin", valid, "", darwinHost); ok {
 		t.Fatal("empty expected nonce must be rejected")
 	}
-	for _, action := range []string{"reopen-auth", "in-window-auth", "edit-server"} {
+	for _, action := range []string{"start-auth", "reopen-auth", "in-window-auth", "cancel-auth", "edit-server"} {
 		msg := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: action})
 		if act, ok := parseCardActionForOS("darwin", msg, nonce, darwinHost); !ok || act.Action != action {
 			t.Fatalf("auth card action %q rejected: (%+v, %v)", action, act, ok)
 		}
+	}
+	for _, loc := range []string{"zh-CN", "en"} {
+		draft := "https://draft.example.com"
+		msg := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "set-locale", Locale: loc, Draft: &draft})
+		if act, ok := parseCardActionForOS("darwin", msg, nonce, darwinHost); !ok || act.Action != "set-locale" || act.Locale != loc || act.Draft == nil || *act.Draft != draft {
+			t.Fatalf("set-locale %q rejected: (%+v, %v)", loc, act, ok)
+		}
+	}
+	badLocale := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "set-locale", Locale: "fr-FR"})
+	if _, ok := parseCardActionForOS("darwin", badLocale, nonce, darwinHost); ok {
+		t.Fatal("unsupported set-locale value must be rejected")
 	}
 	badAction := marshal(cardAction{Type: cardActionMessageType, Nonce: nonce, Action: "exec"})
 	if _, ok := parseCardActionForOS("darwin", badAction, nonce, darwinHost); ok {
@@ -187,5 +293,39 @@ func TestParseCardActionValidation(t *testing.T) {
 	wrongType := marshal(cardAction{Type: "mochy:host-open", Nonce: nonce, Action: "connect"})
 	if _, ok := parseCardActionForOS("darwin", wrongType, nonce, darwinHost); ok {
 		t.Fatal("non-card message type must be rejected")
+	}
+}
+
+func TestLaunchSplashMatchesWebIndexBootSplashAndTheme(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "index.html"))
+	if err != nil {
+		t.Fatalf("read web/index.html: %v", err)
+	}
+	webHTML := string(raw)
+	for _, want := range []string{
+		mochyMarkPath,
+		mochyWordmarkPath,
+		`--word-w: clamp(84px, calc(66px + 4.5vmin), 104px);`,
+		`--mark-w: calc(var(--word-w) * 0.94);`,
+	} {
+		if !strings.Contains(webHTML, want) {
+			t.Errorf("web/index.html boot splash drifted from host_page.go: missing %q", want)
+		}
+	}
+
+	darkLaunch, err := renderConnectCard(connectCardData{Mode: cardModeLaunch, Locale: localeZhCN, Theme: "dark"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(darkLaunch, `<html lang="zh-CN" data-theme="dark">`) || !strings.Contains(darkLaunch, `:root[data-theme="dark"]`) {
+		t.Fatalf("dark launch page missing data-theme=dark: %s", darkLaunch)
+	}
+	lightSignIn, err := renderConnectCard(connectCardData{Mode: cardModeSignIn, Locale: localeEn, Theme: "light", Nonce: "n1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lightSignIn, `<html lang="en" data-theme="light">`) {
+		t.Fatalf("light sign-in card missing data-theme=light: %s", lightSignIn)
 	}
 }

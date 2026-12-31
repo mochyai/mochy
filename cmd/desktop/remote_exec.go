@@ -75,6 +75,7 @@ type remoteExecManager struct {
 
 	pairCancel  context.CancelFunc
 	pairDone    chan struct{}
+	pairServer  string
 	pendingPair *pendingPairInfo
 }
 
@@ -108,6 +109,15 @@ func newRemoteExecManager(stateDir string, env func() localExecEnv, onStatus fun
 		})
 	}
 	return m
+}
+
+func (m *remoteExecManager) activeFor(server string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runCancel != nil && m.server == server {
+		return true
+	}
+	return m.pairCancel != nil && m.pairServer == server
 }
 
 func (m *remoteExecManager) active() int {

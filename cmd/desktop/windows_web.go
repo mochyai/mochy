@@ -37,12 +37,43 @@ func (w *windows) enterLocalPending(title string) {
 	w.mu.Unlock()
 }
 
-func (w *windows) setLocalReadyBackground(base string, ticket func() string, runs func(context.Context) (int, error)) {
+// prepareRestoreLocalView clears any active host card under w.mu and returns a
+// dispatch callback to navigate windows back to the running local server after
+// callers release their own locks.
+func (w *windows) prepareRestoreLocalView(title string) func() {
+	w.mu.Lock()
+	w.mode = modeLocal
+	w.clearHostPagesLocked()
+	w.windowTitle = title
+	w.mu.Unlock()
+	return func() { w.post(w.firstWindow) }
+}
+
+// prepareLocalReady records the ready local loopback target under w.mu and
+// returns a dispatch callback to open the local window (when !keepCard) and
+// start keep-awake after callers release their own locks.
+func (w *windows) prepareLocalReady(base string, ticket func() string, runs func(context.Context) (int, error), keepCard bool) func() {
 	w.mu.Lock()
 	w.mode = modeLocal
 	w.base, w.ticket, w.runs = base, ticket, runs
+	ensureWin := !w.launchDismissed
+	w.launchDismissed = false
+	if !keepCard {
+		w.clearHostPagesLocked()
+		w.pendingHardReload = false
+		loc := localeEn
+		if w.locale == localeZhCN {
+			loc = localeZhCN
+		}
+		w.windowTitle = windowTitleForLocale(loc, modeLocal, "", "", false, "")
+	}
 	w.mu.Unlock()
-	w.startKeepAwake()
+	return func() {
+		if !keepCard {
+			w.post(func() { w.firstWindowWithEnsure(ensureWin) })
+		}
+		w.startKeepAwake()
+	}
 }
 
 func (w *windows) clearLocalTarget() {
@@ -53,15 +84,6 @@ func (w *windows) clearLocalTarget() {
 		w.runs = nil
 	}
 	w.mu.Unlock()
-}
-
-func (w *windows) restoreLocalView(title string) {
-	w.mu.Lock()
-	w.mode = modeLocal
-	w.clearHostPagesLocked()
-	w.windowTitle = title
-	w.mu.Unlock()
-	w.post(w.firstWindow)
 }
 
 func (w *windows) applyOnMain(spec windowContentSpec) {
@@ -267,15 +289,51 @@ func (w *windows) execOnWebWindows(script string) {
 	})
 }
 
-// setWebCard enters ModeWeb displaying a setup or error connection card for
-// the validated serverURL (which may be "" on setup).
-func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title string, runs func(context.Context) (int, error)) {
+// restoreWaitingWindows reloads sibling windows whose /api/auth/login
+// navigations were paused while another window completed login, without
+// stealing focus from the active window.
+func (w *windows) restoreWaitingWindows(waiting []authWaitWindow) {
+	if len(waiting) == 0 || w.app == nil {
+		return
+	}
+	w.post(func() {
+		if !w.ready() {
+			return
+		}
+		w.mu.Lock()
+		inWeb := w.mode == modeWeb
+		card := w.card
+		w.mu.Unlock()
+		if !inWeb {
+			return
+		}
+		open := w.app.Window.GetAll()
+		for _, item := range waiting {
+			if item.win == nil || item.returnTo == "" || card.matchesWindow(item.win) {
+				continue
+			}
+			for _, candidate := range open {
+				if candidate == item.win {
+					w.navigateWindowURL(candidate, item.returnTo)
+					break
+				}
+			}
+		}
+	})
+}
+
+// setWebCard enters ModeWeb displaying a setup, launch, or error connection
+// card for the validated serverURL (which may be "" on setup).
+func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title string, runs func(context.Context) (int, error), ensureWindow bool) {
 	w.mu.Lock()
 	w.mode = modeWeb
 	w.webReady = true
 	w.webURL = serverURL
 	w.oneTime = oneTimeHostPage{}
 	w.card = newCardRenderState(cm, html, nonce, false, nil)
+	if cm == cardModeLaunch {
+		w.launchDismissed = false
+	}
 	cardURL := w.card.url
 	w.pendingHardReload = false
 	w.windowTitle = title
@@ -288,35 +346,60 @@ func (w *windows) setWebCard(serverURL string, cm cardMode, html, nonce, title s
 		return
 	}
 	w.post(func() {
+		if !w.cardStillActive(cardURL) {
+			return
+		}
 		w.applyOnMain(windowContentSpec{
 			title:        title,
 			pageURL:      func() string { return cardURL },
-			ensureWindow: true,
+			ensureWindow: ensureWindow,
 		})
 	})
+}
+
+func (w *windows) cardStillActive(cardURL string) bool {
+	w.mu.Lock()
+	ok := w.card.active && w.card.url == cardURL
+	w.mu.Unlock()
+	return ok
+}
+
+// prepareCardOverlay updates the active host card under w.mu without modifying
+// w.mode or w.webURL, returning a dispatch callback to apply the navigation on
+// the main thread after callers release their own locks.
+func (w *windows) prepareCardOverlay(cm cardMode, html, nonce, title string, single bool, target application.Window) func() {
+	w.mu.Lock()
+	w.card = newCardRenderState(cm, html, nonce, single, target)
+	if cm == cardModeLaunch {
+		w.launchDismissed = false
+	}
+	cardURL := w.card.url
+	w.windowTitle = title
+	w.mu.Unlock()
+	if w.app == nil {
+		return func() {}
+	}
+	return func() {
+		w.post(func() {
+			if !w.cardStillActive(cardURL) {
+				return
+			}
+			w.applyOnMain(windowContentSpec{
+				title:        title,
+				pageURL:      func() string { return cardURL },
+				singleTarget: single,
+				target:       target,
+				ensureWindow: true,
+				bindCardWin:  single,
+			})
+		})
+	}
 }
 
 // showCardOverlay displays or updates a connection card without modifying
 // w.mode or w.webURL (so unvalidated draft URLs never overwrite w.webURL).
 func (w *windows) showCardOverlay(cm cardMode, html, nonce, title string, single bool, target application.Window) {
-	w.mu.Lock()
-	w.card = newCardRenderState(cm, html, nonce, single, target)
-	cardURL := w.card.url
-	w.windowTitle = title
-	w.mu.Unlock()
-	if w.app == nil {
-		return
-	}
-	w.post(func() {
-		w.applyOnMain(windowContentSpec{
-			title:        title,
-			pageURL:      func() string { return cardURL },
-			singleTarget: single,
-			target:       target,
-			ensureWindow: true,
-			bindCardWin:  single,
-		})
-	})
+	w.prepareCardOverlay(cm, html, nonce, title, single, target)()
 }
 
 func (w *windows) browserURL() string {

@@ -15,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/mochyai/mochy/internal/host/hostui"
+	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
 const defaultAutoConfirmTTL = 10 * time.Minute
@@ -201,8 +202,9 @@ func autoConfirmPairScript(expectedOrigin, pairID, token, code string, ttlMs int
 })(%s, %s, %s, %d);`, originJSON, idJSON, payloadJSON, ttlMs), nil
 }
 
-// clearAutoConfirmPairScript stops any in-flight auto-confirm retry timer on
-// matching origins when Desktop cancels pairing (pause, mode/server switch, or quit).
+// clearAutoConfirmPairScript stops any in-flight auto-confirm or session-ready
+// retry timers on matching origins when Desktop cancels pairing (pause,
+// mode/server switch, or quit).
 func clearAutoConfirmPairScript(expectedOrigin string) (string, error) {
 	originJSON, err := json.Marshal(expectedOrigin)
 	if err != nil {
@@ -215,7 +217,129 @@ func clearAutoConfirmPairScript(expectedOrigin string) (string, error) {
     clearTimeout(window.__mochyAutoPairTimer);
     window.__mochyAutoPairTimer = 0;
   }
+  window.__mochySessionProbe = '';
+  if (window.__mochySessionProbeTimer) {
+    clearTimeout(window.__mochySessionProbeTimer);
+    window.__mochySessionProbeTimer = 0;
+  }
 })(%s);`, originJSON), nil
+}
+
+// sessionReadyProbeScript builds an origin-gated script injected only when
+// first-time automatic pairing is still pending for webURL. It posts
+// mochy:session-ready only after confirming either a no-auth (identity=local)
+// server or a 200 OK same-origin /api/auth/userinfo session. On 401 for
+// builtin password servers it polls until login completes inside the SPA; on
+// 401 for OIDC servers it stops immediately without triggering pairing.
+func sessionReadyProbeScript(expectedOrigin, capsURL, userinfoURL string, ttlMs int64) (string, error) {
+	if ttlMs <= 0 {
+		ttlMs = defaultAutoConfirmTTL.Milliseconds()
+	}
+	originJSON, err := json.Marshal(expectedOrigin)
+	if err != nil {
+		return "", err
+	}
+	capsJSON, err := json.Marshal(capsURL)
+	if err != nil {
+		return "", err
+	}
+	userinfoJSON, err := json.Marshal(userinfoURL)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`(function(expectedOrigin, capsURL, userinfoURL, ttlMs) {
+  if (window.location.origin !== expectedOrigin) return;
+  if (window.__mochySessionProbe === expectedOrigin) return;
+  if (window.__mochySessionProbeTimer) {
+    clearTimeout(window.__mochySessionProbeTimer);
+    window.__mochySessionProbeTimer = 0;
+  }
+  window.__mochySessionProbe = expectedOrigin;
+  var deadline = Date.now() + ttlMs;
+
+  `+desktopPostHelperJS+`
+
+  function clear() {
+    if (window.__mochySessionProbe === expectedOrigin) {
+      window.__mochySessionProbe = '';
+    }
+    if (window.__mochySessionProbeTimer) {
+      clearTimeout(window.__mochySessionProbeTimer);
+      window.__mochySessionProbeTimer = 0;
+    }
+  }
+
+  function schedule(fn) {
+    if (window.__mochySessionProbe !== expectedOrigin) return;
+    if (Date.now() >= deadline) {
+      clear();
+      return;
+    }
+    window.__mochySessionProbeTimer = setTimeout(fn, 1500);
+  }
+
+  function isJSON(resp) {
+    if (!resp || !resp.ok || resp.redirected) return false;
+    var ct = (resp.headers && resp.headers.get('content-type')) || '';
+    return ct.toLowerCase().indexOf('application/json') !== -1;
+  }
+
+  function checkUserInfo(identity) {
+    if (window.__mochySessionProbe !== expectedOrigin) return;
+    fetch(userinfoURL, { credentials: 'same-origin', redirect: 'error' }).then(function(resp) {
+      if (window.__mochySessionProbe !== expectedOrigin) return;
+      if (isJSON(resp)) {
+        return resp.json().then(function(u) {
+          if (window.__mochySessionProbe !== expectedOrigin) return;
+          if (u && typeof u.sub === 'string' && u.sub.length > 0) {
+            clear();
+            post({ type: 'mochy:session-ready' });
+            return;
+          }
+          clear();
+        }).catch(function() { clear(); });
+      }
+      if ((resp.status === 401 && identity === 'builtin') || resp.status >= 500) {
+        schedule(function() { checkUserInfo(identity); });
+        return;
+      }
+      clear();
+    }).catch(function() {
+      schedule(function() { checkUserInfo(identity); });
+    });
+  }
+
+  function checkCaps() {
+    if (window.__mochySessionProbe !== expectedOrigin) return;
+    fetch(capsURL, { credentials: 'same-origin', redirect: 'error' }).then(function(resp) {
+      if (window.__mochySessionProbe !== expectedOrigin) return;
+      if (resp.status >= 500) {
+        schedule(checkCaps);
+        return;
+      }
+      if (!isJSON(resp)) {
+        checkUserInfo('');
+        return;
+      }
+      return resp.json().then(function(caps) {
+        if (window.__mochySessionProbe !== expectedOrigin) return;
+        var identity = caps && typeof caps.identity === 'string' ? caps.identity : '';
+        if (identity === 'local') {
+          clear();
+          post({ type: 'mochy:session-ready' });
+          return;
+        }
+        checkUserInfo(identity);
+      }).catch(function() {
+        checkUserInfo('');
+      });
+    }).catch(function() {
+      schedule(checkCaps);
+    });
+  }
+
+  checkCaps();
+})(%s, %s, %s, %d);`, originJSON, capsJSON, userinfoJSON, ttlMs), nil
 }
 
 // machinesChangedScript notifies the frontend machineStore on matching origins
@@ -277,6 +401,15 @@ func (w *windows) navigationScripts(win application.Window) []string {
 	if w.ctrl != nil {
 		if pairScript := w.ctrl.pendingPairScript(webURL); pairScript != "" {
 			scripts = append(scripts, pairScript)
+		} else if w.ctrl.needsSessionReady(webURL) {
+			if probeScript, perr := sessionReadyProbeScript(
+				origin,
+				wsclient.APIURL(webURL, "/capabilities"),
+				wsclient.APIURL(webURL, "/auth/userinfo"),
+				defaultAutoConfirmTTL.Milliseconds(),
+			); perr == nil {
+				scripts = append(scripts, probeScript)
+			}
 		}
 	}
 	if hardReload {
@@ -368,12 +501,14 @@ func (w *windows) handleRawMessage(win application.Window, message string, origi
 		return
 	}
 	var onPairConfirmed func(pairID string)
+	var onSessionReady func(webURL string)
 	if w.ctrl != nil {
 		onPairConfirmed = func(pairID string) {
 			w.ctrl.handlePairConfirmed(pairID)
 		}
+		onSessionReady = w.ctrl.handleSessionReady
 	}
-	handleWebBridgeMessage(w.ctx, mode, webURL, w.ui, win, message, originInfo, onPairConfirmed)
+	handleWebBridgeMessage(w.ctx, mode, webURL, w.ui, win, message, originInfo, onPairConfirmed, onSessionReady)
 }
 
 func (w *windows) handleLoginNavMessageForOS(goos string, win application.Window, message string, originInfo *application.OriginInfo) bool {

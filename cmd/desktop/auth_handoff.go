@@ -29,22 +29,35 @@ const (
 	authCallbackTimeout = 10 * time.Minute
 )
 
-const authStatusCardHead = `<!doctype html>
+const authCallbackDoneCSS = `
+  .status-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 14px;
+    max-width: 320px;
+  }
+  .status-text { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .status-title { font-size: 16px; font-weight: 500; color: var(--ink); margin: 0; line-height: 1.4; }
+  .status-body { font-size: 13px; color: var(--ink-3); margin: 0; line-height: 1.45; }
+`
+
+var authCallbackDoneTmpl = template.Must(template.New("auth-callback-done").Parse(`<!doctype html>
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mochy</title>
-<style>
-  :root{color-scheme:light dark;--bg:#ededf1;--canvas:var(--bg);--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
-  @media(prefers-color-scheme:dark){:root{--bg:#0d0d0e;--canvas:var(--bg);--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
-  body{margin:0;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;padding:calc(24px + var(--desktop-top-strip, 0px)) 24px 24px}
-  .card{max-width:360px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center}
-  h1{margin:0 0 8px;font-size:18px}p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
-</style>
-</head>`
-
-var authCallbackDoneTmpl = template.Must(template.New("auth-callback-done").Parse(authStatusCardHead + `
+<style>` + hostPageBaseCSS + authCallbackDoneCSS + `</style>
+</head>
 <body>
-  <main class="card"><h1>{{.Title}}</h1><p>{{.Body}}</p></main>
+  <main class="status-stage">
+    <div class="brand-tile">{{.BrandMarkSVG}}</div>
+    <div class="status-text">
+      <h1 class="status-title">{{.Title}}</h1>
+      <p class="status-body">{{.Body}}</p>
+    </div>
+  </main>
   <script>try{window.close();}catch(_){}</script>
 </body>
 </html>`))
@@ -53,13 +66,15 @@ func authCallbackHTML(loc desktopLocale) string {
 	cp := copyForLocale(loc)
 	var b strings.Builder
 	if err := authCallbackDoneTmpl.Execute(&b, struct {
-		Lang  string
-		Title string
-		Body  string
+		Lang         string
+		BrandMarkSVG template.HTML
+		Title        string
+		Body         string
 	}{
-		Lang:  cp.Lang,
-		Title: cp.AuthDoneTitle,
-		Body:  cp.AuthDoneBody,
+		Lang:         cp.Lang,
+		BrandMarkSVG: template.HTML(mochyBrandMarkSVG),
+		Title:        cp.AuthDoneTitle,
+		Body:         cp.AuthDoneBody,
 	}); err != nil {
 		slog.Warn("desktop: render auth callback page", "err", err)
 	}
@@ -74,9 +89,11 @@ type authHandoffManager struct {
 	currentLocale   func() desktopLocale
 	openBrowser     func(context.Context, string) error
 	callbackTimeout time.Duration
-	onComplete      func(webURL, handoff, verifier string)
+	onComplete      func(attemptID uint64, webURL, handoff, verifier string)
 
 	mu              sync.Mutex
+	nextID          uint64
+	activeID        uint64
 	cancelFn        context.CancelFunc
 	done            chan struct{}
 	lastWebURL      string
@@ -94,7 +111,7 @@ func (m *authHandoffManager) locale() desktopLocale {
 func newAuthHandoffManager(
 	currentLocale func() desktopLocale,
 	openBrowser func(context.Context, string) error,
-	onComplete func(webURL, handoff, verifier string),
+	onComplete func(attemptID uint64, webURL, handoff, verifier string),
 ) *authHandoffManager {
 	return &authHandoffManager{
 		http:            &http.Client{Timeout: authStartTimeout},
@@ -108,6 +125,7 @@ func newAuthHandoffManager(
 
 func (m *authHandoffManager) cancel() {
 	m.mu.Lock()
+	m.activeID = 0
 	cancel := m.cancelFn
 	done := m.done
 	m.mu.Unlock()
@@ -119,11 +137,38 @@ func (m *authHandoffManager) cancel() {
 	}
 }
 
+func (m *authHandoffManager) consumeAttempt(id uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id == 0 || m.activeID != id {
+		return false
+	}
+	m.activeID = 0
+	return true
+}
+
+func (m *authHandoffManager) rememberTarget(webURL, returnTo, fallbackLoginURL string) {
+	if webURL == "" {
+		return
+	}
+	if returnTo == "" {
+		returnTo = webURL
+	}
+	fallbackLoginURL = resolveFallbackLoginURL(webURL, returnTo, fallbackLoginURL)
+	m.mu.Lock()
+	m.lastWebURL = webURL
+	m.lastReturnTo = returnTo
+	m.lastFallbackURL = fallbackLoginURL
+	m.mu.Unlock()
+}
+
 func (m *authHandoffManager) lastParams() (webURL, returnTo, fallbackURL string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.lastWebURL, m.lastReturnTo, m.lastFallbackURL
 }
+
+var errAuthServerUnreachable = errors.New("server unreachable")
 
 func generatePKCE() (verifier, challenge string, err error) {
 	var raw [32]byte
@@ -186,6 +231,28 @@ func matchLoginNavigationURL(webURL, rawNavURL string) (returnTo, loginURL strin
 
 func defaultFallbackLoginURL(webURL, returnTo string) string {
 	return wsclient.APIURL(webURL, "/auth/login") + "?return_to=" + url.QueryEscape(returnTo)
+}
+
+// resolveReturnToURL resolves a relative or same-origin absolute return_to URL
+// against webURL, falling back to webURL on invalid or off-origin inputs.
+func resolveReturnToURL(webURL, rawReturnTo string) string {
+	raw := strings.TrimSpace(rawReturnTo)
+	if raw == "" || webURL == "" {
+		return webURL
+	}
+	base, err := url.Parse(webURL)
+	if err != nil || base.Host == "" {
+		return webURL
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return webURL
+	}
+	u := base.ResolveReference(ref)
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || !sameOrigin(u.String(), webURL) {
+		return webURL
+	}
+	return u.String()
 }
 
 // resolveFallbackLoginURL resolves a relative or absolute fallback login URL
@@ -251,6 +318,9 @@ func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fal
 	attemptCtx, attemptCancel := context.WithTimeout(parent, m.callbackTimeout)
 	done := make(chan struct{})
 	m.mu.Lock()
+	m.nextID++
+	attemptID := m.nextID
+	m.activeID = attemptID
 	m.cancelFn = attemptCancel
 	m.done = done
 	m.lastWebURL = webURL
@@ -320,7 +390,7 @@ func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fal
 		// Deliver completion after closing done so controller.opMu -> cancel()
 		// cannot AB-BA deadlock with onComplete. Credentials stay out of URLs.
 		if completedHandoff != "" && m.onComplete != nil {
-			m.onComplete(webURL, completedHandoff, verifier)
+			m.onComplete(attemptID, webURL, completedHandoff, verifier)
 		}
 	}()
 
@@ -354,10 +424,13 @@ func (m *authHandoffManager) requestAuthorizeURL(parent context.Context, webURL 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := m.http.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errAuthServerUnreachable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
+			return "", fmt.Errorf("%w: status %d", errAuthServerUnreachable, resp.StatusCode)
+		}
 		return "", fmt.Errorf("status %d", resp.StatusCode)
 	}
 	var out struct {
@@ -373,45 +446,22 @@ func (m *authHandoffManager) requestAuthorizeURL(parent context.Context, webURL 
 	return u.String(), nil
 }
 
-var authCompleteFormTmpl = template.Must(template.New("auth-complete-form").Parse(authStatusCardHead + `
-<body>
-  <main class="card">
-    <h1>{{.Heading}}</h1>
-    <p>{{.Body}}</p>
-    <form id="auth-complete-form" method="POST" action="{{.ActionURL}}">
-      <input type="hidden" name="handoff" value="{{.Handoff}}">
-      <input type="hidden" name="verifier" value="{{.Verifier}}">
-      <noscript><button type="submit">{{.ContinueLabel}}</button></noscript>
-    </form>
-  </main>
-  <script>document.getElementById('auth-complete-form').submit();</script>
-</body>
-</html>`))
-
 // renderAuthCompleteFormForLocale renders a minimal one-time auto-submitting
 // POST form that sends handoff and verifier strictly in the request body.
-func renderAuthCompleteFormForLocale(loc desktopLocale, actionURL, handoff, verifier string) (string, error) {
+func renderAuthCompleteFormForLocale(loc desktopLocale, theme, actionURL, handoff, verifier string) (string, error) {
 	cp := copyForLocale(loc)
-	var b strings.Builder
-	err := authCompleteFormTmpl.Execute(&b, struct {
-		Lang          string
-		Heading       string
-		Body          string
-		ContinueLabel string
-		ActionURL     string
-		Handoff       string
-		Verifier      string
-	}{
+	html, err := renderLaunchPageHTML(launchPageView{
 		Lang:          cp.Lang,
-		Heading:       cp.AuthCompleting,
-		Body:          cp.AuthCompletingBody,
+		Theme:         theme,
+		Subtitle:      cp.AuthCompleting,
+		FormAction:    actionURL,
+		FormHandoff:   handoff,
+		FormVerifier:  verifier,
 		ContinueLabel: cp.Continue,
-		ActionURL:     actionURL,
-		Handoff:       handoff,
-		Verifier:      verifier,
+		InitScript:    template.JS(`document.getElementById('auth-complete-form').submit();`),
 	})
 	if err != nil {
 		return "", fmt.Errorf("render auth complete form: %w", err)
 	}
-	return b.String(), nil
+	return html, nil
 }

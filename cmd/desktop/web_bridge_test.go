@@ -113,29 +113,29 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 
 	openMsg := marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "https://docs.example.com/guide"})
 	// Rejected in local mode, with nil origin, subframe, or wrong origin.
-	if handleWebBridgeMessage(t.Context(), modeLocal, webURL, ui, nil, openMsg, goodOrigin, nil) {
+	if handleWebBridgeMessage(t.Context(), modeLocal, webURL, ui, nil, openMsg, goodOrigin, nil, nil) {
 		t.Fatal("must reject in local mode")
 	}
-	if handleWebBridgeMessage(t.Context(), modeWeb, webURL, ui, nil, openMsg, nil, nil) {
+	if handleWebBridgeMessage(t.Context(), modeWeb, webURL, ui, nil, openMsg, nil, nil, nil) {
 		t.Fatal("must reject nil originInfo")
 	}
-	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, nil) {
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, nil, nil) {
 		t.Fatal("must reject subframe on darwin")
 	}
-	if handleWebBridgeMessageForOS(t.Context(), "windows", modeWeb, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://outer.example.com"}, nil) {
+	if handleWebBridgeMessageForOS(t.Context(), "windows", modeWeb, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://mochy.example.com", TopOrigin: "https://outer.example.com"}, nil, nil) {
 		t.Fatal("must reject cross-origin top frame on windows")
 	}
-	if handleWebBridgeMessage(t.Context(), modeWeb, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://evil.example.com", IsMainFrame: true}, nil) {
+	if handleWebBridgeMessage(t.Context(), modeWeb, webURL, ui, nil, openMsg, &application.OriginInfo{Origin: "https://evil.example.com", IsMainFrame: true}, nil, nil) {
 		t.Fatal("must reject cross-origin")
 	}
 
 	// Accepted for matching main-frame origin on darwin.
-	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, openMsg, goodOrigin, nil) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, openMsg, goodOrigin, nil, nil) {
 		t.Fatal("expected valid open message to be handled on darwin")
 	}
 	// Non-http(s) URL is blocked by hostui.Screen even though message is handled.
 	badScheme := marshal(bridgeMessage{Type: bridgeMsgOpen, URL: "file:///etc/passwd"})
-	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, badScheme, goodOrigin, nil) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, badScheme, goodOrigin, nil, nil) {
 		t.Fatal("expected open message dispatch")
 	}
 	ui.mu.Lock()
@@ -146,12 +146,12 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 
 	// Notification dispatch delegates through hostui.Screen.
 	notifyMsg := marshal(bridgeMessage{Type: bridgeMsgNotify, Title: "Done", Body: "Finished", Tag: "t1", Path: "/chat/1"})
-	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, notifyMsg, goodOrigin, nil) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, notifyMsg, goodOrigin, nil, nil) {
 		t.Fatal("expected notify message to be handled")
 	}
 	// Path traversal / cross-site notification path is blocked by hostui.Screen.
 	badNotify := marshal(bridgeMessage{Type: bridgeMsgNotify, Title: "Bad", Path: "//evil.example/phish"})
-	handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, badNotify, goodOrigin, nil)
+	handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, badNotify, goodOrigin, nil, nil)
 	ui.mu.Lock()
 	if len(ui.notices) != 1 || ui.notices[0].Path != "/chat/1" || ui.notices[0].Title != "Done" {
 		t.Fatalf("notices = %+v, want 1 valid notice", ui.notices)
@@ -160,14 +160,14 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 
 	// Notification permission request runs asynchronously and invokes ui.
 	reqMsg := marshal(bridgeMessage{Type: bridgeMsgNotifyRequest, ID: "1"})
-	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, reqMsg, goodOrigin, nil) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, ui, nil, reqMsg, goodOrigin, nil, nil) {
 		t.Fatal("expected notify request to be handled")
 	}
 	<-ui.reqCh
 
 	// Hard-reload bridge message is accepted on matching origin.
 	reloadMsg := marshal(bridgeMessage{Type: bridgeMsgHardReload})
-	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, reloadMsg, goodOrigin, nil) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, reloadMsg, goodOrigin, nil, nil) {
 		t.Fatal("expected hard-reload message to be handled")
 	}
 
@@ -203,17 +203,51 @@ func TestHandleWebBridgeMessageOriginAndValidation(t *testing.T) {
 	var gotPairID string
 	onPair := func(id string) { gotPairID = id }
 	pairMsg := marshal(bridgeMessage{Type: bridgeMsgPairConfirmed, ID: "pair-77"})
-	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, pairMsg, &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, onPair) {
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, pairMsg, &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, onPair, nil) {
 		t.Fatal("cross-origin mochy:pair-confirmed must be rejected")
 	}
-	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, pairMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, onPair) {
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, pairMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, onPair, nil) {
 		t.Fatal("subframe mochy:pair-confirmed must be rejected on darwin")
 	}
-	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, pairMsg, goodOrigin, onPair) {
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, pairMsg, goodOrigin, onPair, nil) {
 		t.Fatal("main-frame mochy:pair-confirmed must be accepted")
 	}
 	if gotPairID != "pair-77" {
 		t.Fatalf("gotPairID = %q, want pair-77", gotPairID)
+	}
+
+	// mochy:session-ready shares the same main-frame/origin validation.
+	readyCh := make(chan string, 1)
+	onReady := func(u string) { readyCh <- u }
+	readyMsg := marshal(bridgeMessage{Type: bridgeMsgSessionReady})
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, readyMsg, &application.OriginInfo{Origin: "https://evil.example", IsMainFrame: true}, nil, onReady) {
+		t.Fatal("cross-origin mochy:session-ready must be rejected")
+	}
+	if handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, readyMsg, &application.OriginInfo{Origin: "https://mochy.example.com", IsMainFrame: false}, nil, onReady) {
+		t.Fatal("subframe mochy:session-ready must be rejected on darwin")
+	}
+	if !handleWebBridgeMessageForOS(t.Context(), "darwin", modeWeb, webURL, nil, nil, readyMsg, goodOrigin, nil, onReady) {
+		t.Fatal("main-frame mochy:session-ready must be accepted")
+	}
+	if gotReady := <-readyCh; gotReady != webURL {
+		t.Fatalf("gotReady = %q, want %q", gotReady, webURL)
+	}
+
+	// sessionReadyProbeScript rejects redirects/HTML login pages and retries 5xx.
+	probeJS, err := sessionReadyProbeScript("https://mochy.example.com", "https://mochy.example.com/api/capabilities", "https://mochy.example.com/api/auth/userinfo", 60000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`redirect: 'error'`,
+		`resp.redirected`,
+		`application/json`,
+		`typeof u.sub === 'string' && u.sub.length > 0`,
+		`resp.status >= 500`,
+	} {
+		if !strings.Contains(probeJS, want) {
+			t.Errorf("sessionReadyProbeScript missing %q", want)
+		}
 	}
 }
 

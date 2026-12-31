@@ -22,6 +22,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/machine/proto"
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
+	"github.com/mochyai/mochy/internal/testkit"
 )
 
 func TestAuthHandoffFullRoundTrip(t *testing.T) {
@@ -68,7 +69,7 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 			mu.Unlock()
 			return nil
 		},
-		func(webURL, handoff, verifier string) {
+		func(_ uint64, webURL, handoff, verifier string) {
 			completedCh <- completedPayload{webURL: webURL, handoff: handoff, verifier: verifier}
 		},
 	)
@@ -143,7 +144,7 @@ func TestAuthHandoffFullRoundTrip(t *testing.T) {
 func TestRenderAuthCompleteForm(t *testing.T) {
 	t.Parallel()
 	const action = "https://mochy.example.com/api/auth/desktop/complete"
-	html, err := renderAuthCompleteFormForLocale(localeZhCN, action, `hf"<&1`, `ver"<&2`)
+	html, err := renderAuthCompleteFormForLocale(localeZhCN, "", action, `hf"<&1`, `ver"<&2`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestAuthHandoffOldServerReturnsErrorAndClosesListener(t *testing.T) {
 	mgr := newAuthHandoffManager(
 		func() desktopLocale { return localeZhCN },
 		func(context.Context, string) error { t.Error("must not open browser on 404"); return nil },
-		func(string, string, string) { t.Error("must not complete on 404") },
+		func(uint64, string, string, string) { t.Error("must not complete on 404") },
 	)
 	if err := mgr.start(t.Context(), srv.URL, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat"); err == nil {
 		t.Fatal("expected error on 404 from /api/auth/desktop/start")
@@ -234,7 +235,8 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 	c.enterMode(modeWeb, srv.URL, true)
 
 	// 1. Start browser auth shows cardModeAuth via host page URL; reopen-auth mints fresh attempt.
-	c.startBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
+	c.presentLoginCard(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat")
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
 	w.mu.Lock()
 	if !w.card.active || w.card.mode != cardModeAuth || !strings.Contains(w.card.url, hostPagePathPrefix) {
 		w.mu.Unlock()
@@ -263,7 +265,8 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 	// where win.SetURL natively bypasses JS NavigateEvent) and is NOT cleared
 	// by an earlier page's async onNavigationFinished firing beforehand.
 	win := &fakeAppWindow{id: 11}
-	c.startBrowserAuth(win, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
+	c.presentLoginCard(win, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat")
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
 	c.permitInWindowNavForOS("windows", win, srv.URL)
 	c.mu.Lock()
@@ -312,7 +315,8 @@ func TestControllerAuthFlowReopenInWindowDeferredAckAndPairingReturnTo(t *testin
 		}
 	}
 	c.remote.beginPairing(t.Context(), srv.URL, nil, nil)
-	c.startBrowserAuth(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
+	c.presentLoginCard(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat")
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
 	mu.Lock()
 	lastRT := returnTos[len(returnTos)-1]
 	mu.Unlock()
@@ -358,7 +362,8 @@ func TestControllerBeginBrowserAuthStartErrorFallsBackInWindow(t *testing.T) {
 	c.enterMode(modeWeb, srvURL, true)
 
 	c.auth.listen = func() (net.Listener, error) { return nil, errors.New("listen failed") }
-	c.startBrowserAuth(nil, srvURL+"/chat", "/api/auth/login?return_to=%2Fchat", false)
+	c.presentLoginCard(nil, srvURL+"/chat", "/api/auth/login?return_to=%2Fchat")
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
 	w.mu.Lock()
 	cardActive := w.card.active
 	w.mu.Unlock()
@@ -414,10 +419,22 @@ func TestControllerRawLoginNavHandlingPerOS(t *testing.T) {
 	}
 	c.opMu.Unlock()
 
+	testkit.Eventually(t, "raw mochy:auth-login presents sign-in card without opening browser", testkit.Patience, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.card.active && w.card.mode == cardModeSignIn
+	})
+	select {
+	case raw := <-openedCh:
+		t.Fatalf("intercepted login nav must not auto-open browser before user click: %q", raw)
+	default:
+	}
+
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
 	select {
 	case <-openedCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("raw mochy:auth-login did not trigger browser auth after opMu released")
+		t.Fatal("start-auth did not trigger browser auth")
 	}
 
 	// Non-matching subpath/origin raw mochy:auth-login receives
@@ -571,20 +588,45 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatal("POST navigation must not be intercepted")
 	}
 
-	// Main-frame GET to /api/auth/login is cancelled and starts browser auth on winA.
+	// Main-frame GET to /api/auth/login is cancelled and lands calmly on
+	// cardModeSignIn on winA without opening the system browser.
 	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
 		t.Fatal("expected main-frame GET /api/auth/login to be intercepted")
 	}
+	testkit.Eventually(t, "winA shows cardModeSignIn", testkit.Patience, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.card.active && w.card.mode == cardModeSignIn && w.card.target == winA
+	})
+	mu.Lock()
+	beforeClickStarts := starts
+	mu.Unlock()
+	if beforeClickStarts != 0 || len(openedCh) != 0 {
+		t.Fatalf("intercept must not auto-launch browser before user click: starts=%d opened=%d", beforeClickStarts, len(openedCh))
+	}
+
+	// Duplicate automatic intercept from winB while cardModeSignIn is active
+	// must NOT overwrite c.authWin or launch the browser.
+	c.presentLoginCard(winB, srv.URL+"/chat", loginURL)
+	c.mu.Lock()
+	keptAuthWin := c.authWin
+	c.mu.Unlock()
+	if keptAuthWin != winA {
+		t.Fatalf("duplicate sign-in trigger from winB overwrote c.authWin: got %v, want winA", keptAuthWin)
+	}
+
+	// Explicit user click ("start-auth") initiates browser handoff.
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
 	select {
 	case <-openedCh:
 	case <-time.After(2 * time.Second):
-		t.Fatal("intercepted login navigation did not start browser auth")
+		t.Fatal("start-auth did not open browser")
 	}
 
-	// Duplicate automatic startBrowserAuth from winB while cardModeAuth is active
+	// Duplicate automatic login intercept from winB while cardModeAuth is active
 	// must NOT cancel the active loopback listener, open a second browser tab, or
 	// overwrite c.authWin (winA must stay the auth target).
-	c.startBrowserAuth(winB, srv.URL+"/chat", loginURL, false)
+	c.presentLoginCard(winB, srv.URL+"/chat", loginURL)
 	mu.Lock()
 	afterDup := starts
 	mu.Unlock()
@@ -592,10 +634,20 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatalf("duplicate automatic trigger started %d attempts, want 1", afterDup)
 	}
 	c.mu.Lock()
-	keptAuthWin := c.authWin
+	keptAuthWin = c.authWin
 	c.mu.Unlock()
 	if keptAuthWin != winA {
 		t.Fatalf("duplicate trigger from winB overwrote c.authWin: got %v, want winA", keptAuthWin)
+	}
+
+	// Explicit cancel-auth returns calmly to cardModeSignIn without opening browser.
+	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel-auth"})
+	w.mu.Lock()
+	afterCancelMode := w.card.mode
+	afterCancelActive := w.card.active
+	w.mu.Unlock()
+	if !afterCancelActive || afterCancelMode != cardModeSignIn {
+		t.Fatalf("after cancel-auth: active=%v mode=%q, want cardModeSignIn", afterCancelActive, afterCancelMode)
 	}
 
 	// Explicit reopen-auth forces a fresh attempt.
@@ -620,22 +672,27 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 	if !w.interceptLoginNavigation(winB, http.MethodGet, loginURL, true) {
 		t.Fatal("winB must not steal winA's one-shot in-window fallback permit")
 	}
-	select {
-	case <-openedCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("winB navigation did not start browser auth")
-	}
-	// Restore clean in-window permit for winA and verify case-insensitive URL match
-	// consumes the one-shot permit cleanly.
-	c.cancelAuthAndReload()
+	testkit.Eventually(t, "winB intercept lands on cardModeSignIn", testkit.Patience, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.card.active && w.card.mode == cardModeSignIn && w.card.target == winB
+	})
+	// Closing winB while another window remains open must clear controller's
+	// sign-in card state so subsequent intercepts on winA are not dropped.
+	w.handleWindowClosing(winB, false, 2, func() {}, func() {})
+	testkit.Eventually(t, "closing winB clears sign-in card state", testkit.Patience, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return !c.curCard.active && c.authWin == nil
+	})
 	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
-		t.Fatal("expected winA login interception")
+		t.Fatal("expected winA login interception after winB closed")
 	}
-	select {
-	case <-openedCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("winA login did not start browser auth")
-	}
+	testkit.Eventually(t, "winA re-intercept lands on cardModeSignIn", testkit.Patience, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.card.active && w.card.mode == cardModeSignIn && w.card.target == winA
+	})
 	c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "in-window-auth"})
 	c.permitInWindowNavForOS("darwin", winA, srv.URL)
 	upperLoginURL := strings.Replace(loginURL, "http://", "HTTP://", 1)
@@ -643,15 +700,15 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatal("permitted one-shot fallback URL on winA must be allowed through regardless of URL case")
 	}
 
-	// Subsequent login navigation on winA after consumed permit triggers browser auth again.
+	// Subsequent login navigation on winA after consumed permit lands on cardModeSignIn again.
 	if !w.interceptLoginNavigation(winA, http.MethodGet, loginURL, true) {
 		t.Fatal("subsequent login navigation after consumed permit must be intercepted again")
 	}
-	select {
-	case <-openedCh:
-	case <-time.After(2 * time.Second):
-		t.Fatal("re-armed login interception did not trigger browser auth")
-	}
+	testkit.Eventually(t, "re-armed login interception lands on cardModeSignIn", testkit.Patience, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.card.active && w.card.mode == cardModeSignIn
+	})
 
 	// ModeLocal never intercepts.
 	c.mu.Lock()
@@ -661,4 +718,334 @@ func TestInterceptLoginNavigationAndDuplicateSuppression(t *testing.T) {
 		t.Fatal("ModeLocal must not intercept login navigation")
 	}
 	c.shutdown()
+}
+
+func TestControllerFirstOpenWelcomeLaunchProbeCancelAndCardLocale(t *testing.T) {
+	t.Parallel()
+
+	t.Run("intercepted sign-in defers auto-pairing until auth completes, supports live locale and edit save-and-connect", func(t *testing.T) {
+		t.Parallel()
+		pairStarted := make(chan struct{}, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/auth/desktop/start" {
+				_ = json.NewEncoder(w).Encode(map[string]string{"authorize_url": "https://idp.example.com/auth"})
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		st := &shellState{Mode: modeWeb, WebURL: srv.URL, ExecutorEnabled: true}
+		c, w := newTestController(t, st, srv.URL)
+		var probedURLs []string
+		var probeMu sync.Mutex
+		c.probeFn = func(_ context.Context, u string) error {
+			probeMu.Lock()
+			probedURLs = append(probedURLs, u)
+			probeMu.Unlock()
+			return nil
+		}
+		c.remote.startPair = func(ctx context.Context, _ *http.Client, _ string, _ string) (*wsclient.StartedPair, error) {
+			select {
+			case pairStarted <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		openedCh := make(chan string, 1)
+		c.auth.openBrowser = func(_ context.Context, raw string) error {
+			openedCh <- raw
+			return nil
+		}
+
+		// Unified enterMode probes and opens webURL without starting auto-pair before session confirmation.
+		c.enterMode(modeWeb, srv.URL, true)
+		select {
+		case <-pairStarted:
+			t.Fatal("auto-pairing must not start before authenticated session or auth completion")
+		default:
+		}
+
+		// Intercepted login navigation lands on sign-in card with official wordmark heading.
+		c.presentLoginCard(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat")
+		w.mu.Lock()
+		cardModeGot := w.card.mode
+		cardActive := w.card.active
+		cardHTML := w.card.html
+		w.mu.Unlock()
+		if !cardActive || cardModeGot != cardModeSignIn || !strings.Contains(cardHTML, "brand-wordmark") || !strings.Contains(cardHTML, ">Mochy</span></h1>") {
+			t.Fatalf("sign-in card = (active=%v mode=%q), want sign-in card with Mochy wordmark heading", cardActive, cardModeGot)
+		}
+
+		// Live language switch reuses syncWebLocale, updates HTML, and persists shell.json.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "set-locale", Locale: "en"})
+		w.mu.Lock()
+		enHTML := w.card.html
+		w.mu.Unlock()
+		if !strings.Contains(enHTML, "Continue in Browser") || !strings.Contains(enHTML, "Change server URL…") {
+			t.Fatalf("set-locale en did not re-render sign-in card in English")
+		}
+		reloaded, err := loadOrInitShellState(c.stateDir, srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded.Locale != "en" {
+			t.Fatalf("shell.json locale after set-locale = %q, want en", reloaded.Locale)
+		}
+
+		// Editing server URL from sign-in card saves and connects immediately (unified Save & Connect).
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "edit-server"})
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "connect", URL: "https://selfhost.example.org"})
+		probeMu.Lock()
+		gotProbed := append([]string(nil), probedURLs...)
+		probeMu.Unlock()
+		if len(gotProbed) < 2 || gotProbed[len(gotProbed)-1] != "https://selfhost.example.org" {
+			t.Fatalf("editing URL from sign-in must probe and connect immediately; probed=%v", gotProbed)
+		}
+		reloaded, err = loadOrInitShellState(c.stateDir, srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded.WebURL != "https://selfhost.example.org" {
+			t.Fatalf("shell.json WebURL after edit = %q, want https://selfhost.example.org", reloaded.WebURL)
+		}
+
+		// Restore default server and return to sign-in via login interception.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "edit-server"})
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "restore_default"})
+		c.presentLoginCard(nil, srv.URL+"/chat", "/api/auth/login?return_to=%2Fchat")
+
+		// Clicking start-auth opens browser; cancel-auth returns cleanly to cardModeSignIn.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
+		select {
+		case <-openedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("start-auth did not open browser")
+		}
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel-auth"})
+		w.mu.Lock()
+		backMode := w.card.mode
+		backHTML := w.card.html
+		w.mu.Unlock()
+		if backMode != cardModeSignIn || !strings.Contains(backHTML, "Continue in Browser") {
+			t.Fatalf("cancel-auth returned mode=%q, want cardModeSignIn in English", backMode)
+		}
+		select {
+		case <-pairStarted:
+			t.Fatal("auto-pairing must not start before auth completion")
+		default:
+		}
+
+		// Clicking start-auth, cancelling via cancel-auth, and then receiving a
+		// stale callback for the cancelled attempt must leave the user on sign-in.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
+		select {
+		case <-openedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("second start-auth did not open browser")
+		}
+		c.auth.mu.Lock()
+		cancelledAttemptID := c.auth.activeID
+		c.auth.mu.Unlock()
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel-auth"})
+		c.handleAuthComplete(cancelledAttemptID, srv.URL, "hf-stale", "ver-stale")
+		w.mu.Lock()
+		stillSignIn := w.card.active && w.card.mode == cardModeSignIn
+		w.mu.Unlock()
+		if !stillSignIn {
+			t.Fatal("stale callback after cancel-auth must not complete login")
+		}
+
+		// Completing auth submits the completion form WITHOUT starting auto-pairing
+		// early; auto-pairing starts only after mochy:session-ready confirms login.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
+		select {
+		case <-openedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("third start-auth did not open browser")
+		}
+		c.auth.mu.Lock()
+		liveAttemptID := c.auth.activeID
+		c.auth.mu.Unlock()
+		c.handleAuthComplete(liveAttemptID, srv.URL, "hf-1", "ver-1")
+		select {
+		case <-pairStarted:
+			t.Fatal("auto-pairing must not start before mochy:session-ready confirms session")
+		default:
+		}
+		c.handleSessionReady(srv.URL)
+		select {
+		case <-pairStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("auto-pairing did not start after mochy:session-ready")
+		}
+		c.shutdown()
+	})
+
+	t.Run("single-window sign-in edit, cancel, newWindow focus, sibling recovery, and close cleanup", func(t *testing.T) {
+		t.Parallel()
+		const srvURL = "https://mochy.example.com"
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
+		c, w := newTestController(t, st, srvURL)
+		c.enterMode(modeWeb, srvURL, true)
+
+		winA := &fakeAppWindow{id: 88}
+		winB := &fakeAppWindow{id: 89}
+		c.presentLoginCard(winA, srvURL+"/chat", srvURL+"/api/auth/login?return_to=%2Fchat")
+		if got := w.newWindow(); got != winA || winA.shown != 1 || winA.focused != 1 {
+			t.Fatalf("newWindow during single-window sign-in = (win=%v shown=%d focused=%d), want winA focused once", got, winA.shown, winA.focused)
+		}
+
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "edit-server"})
+		w.mu.Lock()
+		editSingle, editTarget, editNonce := w.card.single, w.card.target, w.card.nonce
+		w.mu.Unlock()
+		if !editSingle || editTarget != winA {
+			t.Fatalf("edit-server from single-window sign-in = (single=%v target=%v), want (true, winA)", editSingle, editTarget)
+		}
+
+		// Sibling window B hitting /api/auth/login while winA is editing must NOT
+		// clobber winA's edit card, and must be queued for recovery on session-ready.
+		c.presentLoginCard(winB, "/chat/42", srvURL+"/api/auth/login?return_to=%2Fchat%2F42")
+		w.mu.Lock()
+		afterSiblingMode, afterSiblingNonce, afterSiblingTarget := w.card.mode, w.card.nonce, w.card.target
+		w.mu.Unlock()
+		if afterSiblingMode != cardModeEdit || afterSiblingNonce != editNonce || afterSiblingTarget != winA {
+			t.Fatalf("sibling login clobbered winA edit card: mode=%q nonce=%q target=%v", afterSiblingMode, afterSiblingNonce, afterSiblingTarget)
+		}
+		if !c.needsSessionReady(srvURL) {
+			t.Fatal("needsSessionReady must be true while sibling windows await auth recovery")
+		}
+		c.handleSessionReady(srvURL)
+		if c.needsSessionReady(srvURL) {
+			t.Fatal("handleSessionReady must drain waiting sibling windows")
+		}
+
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel"})
+		w.mu.Lock()
+		backMode, backSingle, backTarget := w.card.mode, w.card.single, w.card.target
+		w.mu.Unlock()
+		if backMode != cardModeSignIn || !backSingle || backTarget != winA {
+			t.Fatalf("cancel edit back to sign-in = (mode=%q single=%v target=%v), want (signin, true, winA)", backMode, backSingle, backTarget)
+		}
+
+		// Closing a single-window edit card while another window remains open must
+		// clear both windows.card and controller.curCard/authWin.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "edit-server"})
+		w.handleWindowClosing(winA, false, 2, func() {}, func() {})
+		testkit.Eventually(t, "closing single-window edit card clears controller card state", testkit.Patience, func() bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return !c.curCard.active && c.authWin == nil
+		})
+		c.shutdown()
+	})
+
+	t.Run("unreachable server on start-auth shows single-window error card", func(t *testing.T) {
+		t.Parallel()
+		closedSrv := httptest.NewServer(http.NotFoundHandler())
+		deadURL := closedSrv.URL
+		closedSrv.Close()
+
+		st := &shellState{Mode: modeWeb, WebURL: deadURL, ExecutorEnabled: true}
+		c, w := newTestController(t, st, deadURL)
+		c.probeFn = func(context.Context, string) error { return nil }
+		c.enterMode(modeWeb, deadURL, true)
+		winA := &fakeAppWindow{id: 91}
+		c.presentLoginCard(winA, deadURL+"/chat", "/api/auth/login?return_to=%2Fchat")
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "start-auth"})
+
+		w.mu.Lock()
+		gotActive := w.card.active
+		gotMode := w.card.mode
+		gotSingle := w.card.single
+		gotTarget := w.card.target
+		w.mu.Unlock()
+		if !gotActive || gotMode != cardModeError || !gotSingle || gotTarget != winA {
+			t.Fatalf("unreachable start-auth card = (active=%v mode=%q single=%v target=%v), want single-window cardModeError on winA", gotActive, gotMode, gotSingle, gotTarget)
+		}
+		// Retrying the same server URL from single-window error card recovers that window cleanly.
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "connect", URL: deadURL})
+		w.mu.Lock()
+		afterRetryActive := w.card.active
+		w.mu.Unlock()
+		if afterRetryActive {
+			t.Fatal("retrying single-window error card when probe succeeds must clear the card")
+		}
+		c.shutdown()
+	})
+
+	t.Run("daily launch shows launch screen immediately and cancels in-flight probe on edit-server", func(t *testing.T) {
+		t.Parallel()
+		const srvURL = "https://mochy.example.com"
+		st := &shellState{Mode: modeWeb, WebURL: srvURL, ExecutorEnabled: true, AutoPairPrompted: map[string]bool{srvURL: true}}
+		c, w := newTestController(t, st, srvURL)
+
+		probeStarted := make(chan struct{})
+		probeCanceled := make(chan struct{})
+		c.probeFn = func(ctx context.Context, _ string) error {
+			close(probeStarted)
+			<-ctx.Done()
+			close(probeCanceled)
+			return ctx.Err()
+		}
+
+		enterDone := make(chan struct{})
+		go func() {
+			defer close(enterDone)
+			c.enterMode(modeWeb, srvURL, true)
+		}()
+
+		<-probeStarted
+		w.mu.Lock()
+		launchActive := w.card.active
+		launchMode := w.card.mode
+		w.mu.Unlock()
+		if !launchActive || launchMode != cardModeLaunch {
+			t.Fatalf("during daily launch probe: active=%v mode=%q, want cardModeLaunch", launchActive, launchMode)
+		}
+
+		// Clicking "Online Mode" while already probing modeWeb must NOT cancel the in-flight probe.
+		c.requestSwitchMode(modeWeb)
+		select {
+		case <-probeCanceled:
+			t.Fatal("requestSwitchMode(modeWeb) while already in modeWeb must not cancel in-flight probe")
+		default:
+		}
+
+		// User clicks edit-server while probe is still in flight: probe must cancel immediately.
+		c.openEditServerCard()
+		select {
+		case <-probeCanceled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("openEditServerCard did not cancel in-flight probe")
+		}
+		<-enterDone
+		w.mu.Lock()
+		editMode := w.card.mode
+		w.mu.Unlock()
+		if editMode != cardModeEdit {
+			t.Fatalf("card mode after openEditServerCard = %q, want cardModeEdit", editMode)
+		}
+
+		// Cancelling the edit card opened from cardModeLaunch must re-run enterWebLocked (probe + connect).
+		reprobed := false
+		c.probeFn = func(context.Context, string) error {
+			reprobed = true
+			return nil
+		}
+		c.handleCardAction(cardAction{Type: cardActionMessageType, Action: "cancel"})
+		if !reprobed {
+			t.Fatal("cancelling edit card opened from launch screen did not re-probe server")
+		}
+		w.mu.Lock()
+		afterCancelActive := w.card.active
+		afterCancelURL := w.webURL
+		w.mu.Unlock()
+		if afterCancelActive || afterCancelURL != srvURL {
+			t.Fatalf("after cancelling edit from launch: cardActive=%v webURL=%q, want (false, %q)", afterCancelActive, afterCancelURL, srvURL)
+		}
+		c.shutdown()
+	})
 }
