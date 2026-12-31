@@ -404,6 +404,7 @@ type memSpace struct {
 	spaceIDErr        error
 	seq               int64
 	data              map[string][]byte
+	folders           map[string]bool
 	hashes            map[string]cachedSpaceHash
 	tokens            map[string]filesdomain.EntryToken
 	mtimes            map[string]time.Time
@@ -427,10 +428,20 @@ func newMemSpace() *memSpace {
 	return &memSpace{
 		spaceID: "space-1",
 		data:    map[string][]byte{},
+		folders: map[string]bool{},
 		tokens:  map[string]filesdomain.EntryToken{},
 		mtimes:  map[string]time.Time{},
 		getErr:  map[string]error{},
 	}
+}
+
+func (s *memSpace) makeFolder(p string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.folders == nil {
+		s.folders = map[string]bool{}
+	}
+	s.folders[strings.Trim(p, "/")] = true
 }
 
 func (s *memSpace) nextToken() filesdomain.EntryToken {
@@ -498,6 +509,69 @@ func (s *memSpace) view(p string) filesdomain.EntryView {
 	}
 	return filesdomain.EntryView{Owner: owner, Path: fp, Token: tok, Size: int64(len(b)),
 		Hash: hash, MediaType: "text/plain", Modified: mod}
+}
+
+func (s *memSpace) Browse(_ context.Context, o kernel.OwnerID, dir filesdomain.Path, q string) (filesdomain.Browsed, error) {
+	if o != owner {
+		return filesdomain.Browsed{}, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prefix := ""
+	if !dir.IsRoot() {
+		prefix = dir.String() + "/"
+	}
+	if q != "" {
+		var hits []filesdomain.EntryView
+		for k := range s.data {
+			fp, err := filesdomain.ParsePath(k)
+			if err == nil && fp.Within(dir) && fp != dir && filesdomain.NameMatches(fp, q) {
+				hits = append(hits, s.view(k))
+			}
+		}
+		return filesdomain.Browse(nil, hits), nil
+	}
+	dirSet := map[string]bool{}
+	var entries []filesdomain.EntryView
+	for k := range s.data {
+		if prefix != "" && !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(k, prefix)
+		if rest == "" {
+			continue
+		}
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			dirSet[prefix+rest[:idx]] = true
+		} else {
+			entries = append(entries, s.view(k))
+		}
+	}
+	for f := range s.folders {
+		if f == "" {
+			continue
+		}
+		if prefix != "" && !strings.HasPrefix(f, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(f, prefix)
+		if rest == "" {
+			continue
+		}
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			dirSet[prefix+rest[:idx]] = true
+		} else {
+			dirSet[f] = true
+		}
+	}
+	dirs := make([]filesdomain.Path, 0, len(dirSet))
+	for d := range dirSet {
+		dp, err := filesdomain.ParseDir(d)
+		if err == nil {
+			dirs = append(dirs, dp)
+		}
+	}
+	return filesdomain.Browse(dirs, entries), nil
 }
 
 func (s *memSpace) Walk(_ context.Context, o kernel.OwnerID, p filesdomain.Path, fn func(filesdomain.EntryView) error) error {

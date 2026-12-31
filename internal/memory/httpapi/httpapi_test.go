@@ -50,6 +50,10 @@ func (f *fakeFileTree) Root() memoryapp.RootSpec {
 	return memoryapp.RootSpec{DisplayRoot: "space:/.agents/memories", Space: toolrt.PathSpaceCloud, Prefix: memorydomain.CloudRoot}
 }
 
+func (f *fakeFileTree) EnsureRoot(ctx context.Context, _ kernel.OwnerID) error {
+	return ctx.Err()
+}
+
 func (f *fakeFileTree) List(ctx context.Context, o kernel.OwnerID) (map[string]memorydomain.ListedFile, error) {
 	if err := f.db.Read(ctx, func(context.Context, store.Snapshot) error { return nil }); err != nil {
 		return nil, err

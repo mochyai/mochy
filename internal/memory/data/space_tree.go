@@ -43,6 +43,10 @@ func (t *SpaceTree) Root() app.RootSpec {
 	}
 }
 
+func (t *SpaceTree) EnsureRoot(ctx context.Context, _ kernel.OwnerID) error {
+	return ctx.Err()
+}
+
 func actor(o kernel.OwnerID) filesdomain.Actor { return filesdomain.Actor{Owner: o} }
 
 func entryPath(p string) (filesdomain.Path, error) {

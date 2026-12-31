@@ -11,7 +11,7 @@ import (
 )
 
 const cursorCols = `owner, scope_id, branch_id, inherited_parent_branch, inherited_up_to_seq,
-	branch_up_to_seq, due_at, closed, reset_epoch`
+	branch_up_to_seq, due_at, closed, tainted, reset_epoch`
 
 func scanCursor(sc interface{ Scan(...any) error }) (domain.Cursor, error) {
 	var (
@@ -22,7 +22,7 @@ func scanCursor(sc interface{ Scan(...any) error }) (domain.Cursor, error) {
 	)
 	err := sc.Scan(
 		&owner, &c.ScopeID, &branch, &parent, &c.InheritedUpToSeq,
-		&c.BranchUpToSeq, &c.DueAt, &c.Closed, &c.ResetEpoch,
+		&c.BranchUpToSeq, &c.DueAt, &c.Closed, &c.Tainted, &c.ResetEpoch,
 	)
 	if err != nil {
 		return domain.Cursor{}, err

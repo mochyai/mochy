@@ -46,14 +46,15 @@ Unless there is a specific reason, such as an explicit user request, do not rely
 
 IMPORTANT: Avoid using this tool to run ` + "`find`" + `, ` + "`grep`" + `, ` + "`cat`" + `, ` + "`head`" + `, ` + "`tail`" + `, ` + "`sed`" + `, ` + "`awk`" + `, or ` + "`echo`" + ` commands, unless explicitly instructed or after you have verified that a dedicated tool cannot accomplish your task. Instead, use the appropriate dedicated tool as this will provide a much better experience for the user:
 
- - Directory layout & file search: Use Tree or Glob (NOT ls or find)
+ - Directory listing: Use Tree (NOT ls)
+ - File search by name: Use Glob (NOT find)
  - Content search: Prefer Grep over shell grep or rg
  - Read files: Use Read (NOT cat/head/tail)
  - Edit files: Use Edit (NOT sed/awk)
  - Write files: Use Write (NOT echo >/cat <<EOF)
 
 # Instructions
- - Before creating new directories or files, verify the parent directory exists and is the intended location (e.g. with Tree).
+ - Before creating new directories or files, verify the parent directory exists and is the intended location.
  - Always quote file paths that contain spaces with double quotes in your command (e.g., cd "path with spaces/file.txt")
  - Prefer workdir or absolute paths over ` + "`cd`" + `.
  - When issuing multiple commands:

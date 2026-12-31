@@ -218,7 +218,7 @@ Priority 3 — Prune clutter and deduplicate:
 - Never edit a card solely to refresh updated_at or make cosmetic tweaks.
 
 Tools and safety rules:
-- Use Read, Write, Edit, Delete, and Glob inside the memory root only.
+- Use Read, Write, Edit, Delete, and Glob inside the memory root only; Write creates missing parent directories automatically.
 - Always Read full card contents before editing, splitting, migrating, or deleting any card; never delete blindly from one-line inventory descriptions.
 - Never write, edit, or delete %[2]s or %[4]s<section>/%[5]s: summaries are system-generated and read-only.
 - Never write a URI in frontmatter: links and sources follow the card format guide below.

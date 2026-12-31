@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	convdata "github.com/mochyai/mochy/internal/conversation/data"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
@@ -20,7 +21,7 @@ import (
 	workdata "github.com/mochyai/mochy/internal/work/data"
 )
 
-var migrations = []store.Migrations{memorydata.Migrations(), workdata.Migrations()}
+var migrations = []store.Migrations{convdata.Migrations(), memorydata.Migrations(), workdata.Migrations()}
 
 func runMatrix(t *testing.T, fn func(t *testing.T, db store.DB), opts ...matrix.Option) {
 	matrix.Run(t, migrations, fn, opts...)
@@ -73,6 +74,10 @@ func (c *clouds) Root() app.RootSpec {
 		Prefix:      domain.CloudRoot,
 		FoldCase:    false,
 	}
+}
+
+func (c *clouds) EnsureRoot(ctx context.Context, o kernel.OwnerID) error {
+	return c.of(o).EnsureRoot(ctx, o)
 }
 
 func (c *clouds) List(ctx context.Context, o kernel.OwnerID) (map[string]domain.ListedFile, error) {
@@ -419,6 +424,10 @@ func (c *cloud) Read(_ context.Context, _ kernel.OwnerID, p string) ([]byte, str
 		return nil, "", fs.ErrNotExist
 	}
 	return b, c.tokens[p], nil
+}
+
+func (c *cloud) EnsureRoot(ctx context.Context, _ kernel.OwnerID) error {
+	return ctx.Err()
 }
 
 func (c *cloud) ReadMeta(ctx context.Context, o kernel.OwnerID, p string) (app.ReadResult, error) {

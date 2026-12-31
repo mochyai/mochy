@@ -321,3 +321,37 @@ func TestLockAfterListCacheAndExternalDirRemoval(t *testing.T) {
 		t.Fatalf("reborn file = (%q, %v), want (\"reborn\", nil)", got, err)
 	}
 }
+
+func TestEnsureDirCreatesIdempotentAndRecreates(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	memDir := filepath.Join(base, "memories")
+	lockDir := filepath.Join(base, "locks")
+	r, err := localroot.Open(memDir, lockDir, nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer r.Close()
+
+	if _, err := os.Stat(memDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("memDir unexpectedly exists before EnsureDir: %v", err)
+	}
+	if err := r.EnsureDir(); err != nil {
+		t.Fatalf("EnsureDir first: %v", err)
+	}
+	if st, err := os.Stat(memDir); err != nil || !st.IsDir() {
+		t.Fatalf("memDir after EnsureDir = (%v, %v), want dir", st, err)
+	}
+	if err := r.EnsureDir(); err != nil {
+		t.Fatalf("EnsureDir idempotent: %v", err)
+	}
+	if err := os.RemoveAll(memDir); err != nil {
+		t.Fatalf("RemoveAll memDir: %v", err)
+	}
+	if err := r.EnsureDir(); err != nil {
+		t.Fatalf("EnsureDir recreate: %v", err)
+	}
+	if st, err := os.Stat(memDir); err != nil || !st.IsDir() {
+		t.Fatalf("memDir after recreate = (%v, %v), want dir", st, err)
+	}
+}

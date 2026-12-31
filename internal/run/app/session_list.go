@@ -116,6 +116,20 @@ func validSeqRangeCursor(r seqRangeCursor) bool {
 	return r.Seq >= r.FromSeq && r.Seq <= r.ToSeq
 }
 
+// DecodeSeqRangeCursor decodes a ReadSession sequence-range continuation
+// cursor for (owner, session), returning the range's initial FromSeq, the
+// page's actual resume start Seq, and the range's target ToSeq.
+func DecodeSeqRangeCursor(raw string, owner kernel.OwnerID, session kernel.BranchID) (fromSeq, pageStartSeq, toSeq kernel.Seq, ok bool) {
+	if raw == "" || session == "" {
+		return 0, 0, 0, false
+	}
+	c, err := decodeCursor(raw, owner, session)
+	if err != nil || c.Range == nil {
+		return 0, 0, 0, false
+	}
+	return c.Range.FromSeq, c.Range.Seq, c.Range.ToSeq, true
+}
+
 type ListSessionOptions struct {
 	Caller kernel.BranchID `json:"-"`
 	Mode   string

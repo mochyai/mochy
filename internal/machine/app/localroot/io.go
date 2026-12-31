@@ -20,6 +20,20 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 )
 
+// EnsureDir creates the managed root directory (0o700) if missing, acquires
+// the configured lockfile, and verifies the directory opens cleanly via os.Root.
+func (r *Root) EnsureDir() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := exclusiveScope{r: r}
+	defer s.close()
+	_, _, err := s.open(true, true)
+	return err
+}
+
 // List enumerates all regular non-hidden files inside the managed directory.
 // If the directory does not exist yet, it returns an empty map without
 // creating the directory.

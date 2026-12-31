@@ -66,16 +66,29 @@ func memoryCard(t *testing.T, id, title, body string) string {
 	return string(raw)
 }
 
-// librarianWrite is a librarian reply writing content at path via Write,
-// then its final reply.
-func librarianWrite(t *testing.T, fullPath, content, episode string) []fakeoai.Reply {
+// librarianReadAndWrite is a librarian reply that pulls the assigned source
+// branch via ReadSession and writes content at path via Write, then replies.
+func librarianReadAndWrite(t *testing.T, branch, fullPath, content, episode string) []fakeoai.Reply {
 	t.Helper()
-	args, err := json.Marshal(map[string]string{"file_path": fullPath, "content": content})
+	readArgs, err := json.Marshal(map[string]any{
+		"session_id":     branch,
+		"from_seq":       2,
+		"includeContext": true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []fakeoai.Reply{{ToolCalls: []fakeoai.ToolCall{{ID: "call_write", Name: "Write", Arguments: string(args)}}},
-		fakeoai.Text(episode)}
+	writeArgs, err := json.Marshal(map[string]string{"file_path": fullPath, "content": content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []fakeoai.Reply{
+		{ToolCalls: []fakeoai.ToolCall{
+			{ID: "call_read_session", Name: "ReadSession", Arguments: string(readArgs)},
+			{ID: "call_write", Name: "Write", Arguments: string(writeArgs)},
+		}},
+		fakeoai.Text(episode),
+	}
 }
 
 // makeCursorDueNow backdates the source cursor so the fixed-window
@@ -145,13 +158,13 @@ func TestMemoryLibrarianExtractsOnWorker(t *testing.T) {
 		relPath := memorydomain.GlobalCardsPrefix + "indent.md"
 		cloudPath := "space:/" + memorydomain.CloudRoot + "/" + relPath
 		up := fakeoai.New(t, fakeoai.Text("noted"))
-		up.Enqueue(librarianWrite(t, cloudPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
-			"Saved indentation preference card.")...)
 		p := newWireProcWith(t, db, memoryOn())
 		p.start()
 		p.configure(up)
 		p.call(http.MethodPut, "/api/memory/settings", map[string]any{"enabled": true, "model": p.model.ID}, http.StatusOK, nil)
 		branch := converse(t, p, "mem", p.agent, "I always indent with tabs.")
+		up.Enqueue(librarianReadAndWrite(t, branch, cloudPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
+			"Saved indentation preference card.")...)
 		makeCursorDueNow(t, p, db, branch)
 
 		testkit.EventuallyNoError(t, "the librarian run to settle", testkit.Patience, func() error {
@@ -203,8 +216,6 @@ func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
 		relPath := memorydomain.GlobalCardsPrefix + "tabs.md"
 		cloudPath := "space:/" + memorydomain.CloudRoot + "/" + relPath
 		up := fakeoai.New(t, fakeoai.Text("noted"))
-		up.Enqueue(librarianWrite(t, cloudPath, memoryCard(t, "c-tabs", "Tabs", "The user indents with tabs."),
-			"The user stated an indentation preference.")...)
 		p := newWireProcWith(t, db, memoryOn())
 		p.start()
 		p.configure(up)
@@ -227,6 +238,8 @@ func TestMemoryModelChosenByNameRunsTheLibrarian(t *testing.T) {
 			t.Fatalf("saved model = %q, want the name as chosen", got.Model)
 		}
 		branch := converse(t, p, "name", p.agent, "I always indent with tabs.")
+		up.Enqueue(librarianReadAndWrite(t, branch, cloudPath, memoryCard(t, "c-tabs", "Tabs", "The user indents with tabs."),
+			"The user stated an indentation preference.")...)
 		makeCursorDueNow(t, p, db, branch)
 		testkit.EventuallyNoError(t, "the librarian run to settle", testkit.Patience, func() error {
 			m, err := readMemoryProgress(db, branch)
@@ -276,8 +289,6 @@ func TestMemoryLocalDirFileFirstAndAuthGuard(t *testing.T) {
 		cfg.Enabled = true
 		cfg.ConsolidationModel = "Fake"
 		up := fakeoai.New(t, fakeoai.Text("local reply"))
-		up.Enqueue(librarianWrite(t, diskPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
-			"Saved indentation preference card.")...)
 		p := newWireProcPlan(t, db, Options{Memory: cfg, MemoryLockDir: lockDir, DisableCloudSpace: true}, localMemoryPlan(t, memDir))
 		p.start()
 		p.configure(up)
@@ -292,6 +303,8 @@ func TestMemoryLocalDirFileFirstAndAuthGuard(t *testing.T) {
 			"instructions": "test", "model": p.model.ID, "mode": "agent", "tool_groups": []string{}, "skills": []string{}}},
 			http.StatusCreated, nil)
 		branch := converse(t, p, "local-1", "no-mem-tools", "I always indent with tabs.")
+		up.Enqueue(librarianReadAndWrite(t, branch, diskPath, memoryCard(t, "c-indent", "Indentation", "The user indents with tabs."),
+			"Saved indentation preference card.")...)
 		makeCursorDueNow(t, p, db, branch)
 
 		body := string(up.ChatRequests()[0].Body)

@@ -115,6 +115,10 @@ func (s *Service) ContributeEpoch(ctx context.Context, req loopapp.EpochReq) ([]
 		}
 		req.ExpectedResetEpoch = st.ExpectedResetEpoch
 	}
+	if err := s.d.Tree.EnsureRoot(ctx, req.Owner); err != nil {
+		s.d.Log.WarnContext(ctx, "memory: ensure root before epoch read; skipping memory injection", "owner", req.Owner, "err", err)
+		return nil, nil
+	}
 	var recent domain.RecentSessions
 	if slices.Contains(req.Tools, toolReadSessionName) {
 		var rerr error
@@ -276,7 +280,7 @@ func (s *Service) onUnreadableRunEnded(ctx context.Context, tx store.Tx, e rundo
 		return nil
 	}
 	e.Succeeded = false
-	return s.onMaintenanceEndedLocked(ctx, tx, repos, st, e)
+	return s.onMaintenanceEndedLocked(ctx, tx, repos, st, e, domain.MaintenanceLedger{})
 }
 
 func (s *Service) onForegroundEnded(ctx context.Context, tx store.Tx, e rundomain.RunEnded) error {
@@ -359,10 +363,20 @@ func (s *Service) onForegroundEnded(ctx context.Context, tx store.Tx, e rundomai
 
 // onMaintenanceEnded settles the librarian run e inside its RunEnded Tx. Only
 // the run still holding the slot under the current reset_epoch commits: a
-// reset clears the slot, so an overtaken run moves no cursor. On success the
-// source cursor advances to the slot's target; on failure the owner backs off.
+// reset clears the slot, so an overtaken run moves no cursor. The hidden
+// branch's committed tool ledger is read before LockScope to preserve lock
+// ordering and verify actual completion before advancing cursors or adopting
+// manual edits.
 func (s *Service) onMaintenanceEnded(ctx context.Context, tx store.Tx, e rundomain.RunEnded) error {
 	const scope = domain.DefaultScopeID
+	var ledger domain.MaintenanceLedger
+	if e.Succeeded {
+		var err error
+		ledger, err = s.readMaintenanceLedgerTx(ctx, tx, e.Owner, e.Branch)
+		if err != nil {
+			return err
+		}
+	}
 	repos := s.d.Bind(tx)
 	if err := repos.V2.LockScope(e.Owner, scope); err != nil {
 		return err
@@ -371,10 +385,10 @@ func (s *Service) onMaintenanceEnded(ctx context.Context, tx store.Tx, e rundoma
 	if err != nil {
 		return err
 	}
-	return s.onMaintenanceEndedLocked(ctx, tx, repos, st, e)
+	return s.onMaintenanceEndedLocked(ctx, tx, repos, st, e, ledger)
 }
 
-func (s *Service) onMaintenanceEndedLocked(ctx context.Context, tx store.Tx, repos Repos, st domain.MemoryState, e rundomain.RunEnded) error {
+func (s *Service) onMaintenanceEndedLocked(ctx context.Context, tx store.Tx, repos Repos, st domain.MemoryState, e rundomain.RunEnded, ledger domain.MaintenanceLedger) error {
 	const scope = domain.DefaultScopeID
 	now := s.d.Clock.Now()
 	holder := holdsSlot(st, e.Run)
@@ -389,6 +403,21 @@ func (s *Service) onMaintenanceEndedLocked(ctx context.Context, tx store.Tx, rep
 			return err
 		}
 		isGarden = gs.ActiveRunID != "" && gs.ActiveRunID == e.Run
+		if e.Succeeded {
+			var targetFromSeq kernel.Seq
+			if !isGarden && st.Active.Branch != "" && st.Active.ToSeq > 0 {
+				cur, _, cerr := repos.V2.GetCursor(e.Owner, scope, st.Active.Branch)
+				if cerr != nil {
+					return cerr
+				}
+				targetFromSeq = max(cur.BranchUpToSeq+1, 2)
+			}
+			if ok, reason := s.verifyMaintenanceLedger(st, e.Run, isGarden, targetFromSeq, st.Active.ToSeq, ledger); !ok {
+				s.d.Log.WarnContext(ctx, "memory: maintenance run incomplete; withholding settlement",
+					"owner", e.Owner, "run", e.Run, "garden", isGarden, "reason", reason)
+				e.Succeeded = false
+			}
+		}
 	}
 	switch {
 	case holder && e.Succeeded:

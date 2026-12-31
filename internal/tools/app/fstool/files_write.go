@@ -89,7 +89,7 @@ func writeDesc(hasSpace bool) string {
 	return "Writes a file to " + target + `
 
 Usage:
-- This tool will overwrite the existing file if there is one at the provided path.
+- Creates the file and any missing parent directories, or overwrites the existing file.
 - If the last Read of an existing file was truncated, or if the file changed on disk since your last baseline in context, Write fails; Read it again (or use Edit) first.
 - Prefer the Edit tool for modifying existing files — it only sends the diff. Only use this tool to create new files or for complete rewrites.
 - NEVER create documentation files (*.md) or README files unless explicitly requested by the User.

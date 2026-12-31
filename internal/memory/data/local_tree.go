@@ -43,6 +43,13 @@ func (t *LocalTree) rootDir() string {
 	return t.RootH.CanonicalDir()
 }
 
+func (t *LocalTree) EnsureRoot(ctx context.Context, _ kernel.OwnerID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return localErr("", t.RootH.EnsureDir())
+}
+
 func localErr(p string, err error) error {
 	switch {
 	case errors.Is(err, localroot.ErrConflict), errors.Is(err, localroot.ErrResetBusy):

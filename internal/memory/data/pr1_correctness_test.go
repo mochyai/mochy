@@ -532,7 +532,7 @@ func TestRefreshComputesSupersedesPerSectionIndependently(t *testing.T) {
 func TestCrossRunManualEditOversizeTruncateAndRollbackCompat(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f, _ := fenceConvFx(t, db)
 		editPutCards(f, domain.GlobalCardsPrefix, "alpha")
 		editRefresh(f, domain.GlobalSectionID)
 		base := editSummary(f, domain.GlobalSummaryRelPath)
@@ -664,7 +664,9 @@ func TestCrossRunManualEditOversizeTruncateAndRollbackCompat(t *testing.T) {
 			_, err := r.V2.TryAcquireActiveRun(f.owner, domain.DefaultScopeID, overRun, domain.ActiveTarget{}, handed, 0)
 			return err
 		})
-		must(t, "oversized run end", fenceEnd(f, fenceLibrarian(f, overRun, true)))
+		eOver := fenceLibrarian(f, overRun, true)
+		f.seedHiddenBranch(eOver.Branch, readFileLedgerNodes(f.clouds.Root(), domain.GlobalSummaryRelPath))
+		must(t, "oversized run end", fenceEnd(f, eOver))
 		if st := f.state(); st.LastTokens[domain.GlobalSummaryRelPath] != overTok || !st.HandedEdits[domain.GlobalSummaryRelPath].IsAdopted(overTok) {
 			t.Fatalf("oversized edit did not adopt: %+v", st)
 		}
