@@ -281,6 +281,15 @@ func (s *Service) startLocal(ctx context.Context, req InvokeRequest, m *domain.M
 		if err := tx.CheckLease(leaseRef(m.ID(), route.Epoch)); err != nil {
 			return err
 		}
+		if req.Caller != (kernel.LeaseRef{}) {
+			alive, err := tx.CheckCaller(req.Caller)
+			if err != nil {
+				return err
+			}
+			if !alive {
+				return domain.ErrCallerLost
+			}
+		}
 		c, _, err := domain.NewCall(req.CallID, m, route, req.Op, req.Caller, nil, req.Deadline)
 		if err != nil {
 			return err
@@ -320,6 +329,15 @@ func (s *Service) startRemote(ctx context.Context, req InvokeRequest, m *domain.
 		sealed = domain.SealedHeaders(raw)
 	}
 	err := s.do(ctx, func(tx Tx) error {
+		if req.Caller != (kernel.LeaseRef{}) {
+			alive, err := tx.CheckCaller(req.Caller)
+			if err != nil {
+				return err
+			}
+			if !alive {
+				return domain.ErrCallerLost
+			}
+		}
 		c, _, err := domain.NewCall(req.CallID, m, route, req.Op, req.Caller, sealed, req.Deadline)
 		if err != nil {
 			return err

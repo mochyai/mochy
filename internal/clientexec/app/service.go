@@ -22,9 +22,9 @@ import (
 const (
 	// holdResyncInterval is the fallback wakeup cadence for holder loops to
 	// claim pending calls, forward cancels, and abort calls whose caller died.
-	holdResyncInterval = 2 * time.Second
+	holdResyncInterval = 5 * time.Second
 	// remoteStreamResync bounds wait time on a remote call if a hint is lost.
-	remoteStreamResync = 2 * time.Second
+	remoteStreamResync = 5 * time.Second
 	// cleanupTimeout bounds detached post-cancel / post-disconnect DB writes.
 	cleanupTimeout = 5 * time.Second
 	// maxLocalQueueBytes caps buffered unread bytes per local stream so a single
@@ -72,9 +72,6 @@ func New(cfg Config) (*Service, error) {
 		table:   relayapp.NewTable[domain.ExecutorID, *localSession](),
 	}, nil
 }
-
-// DB returns the underlying store handle used for lease liveness checks.
-func (s *Service) DB() store.DB { return s.db }
 
 // MaxConcurrency returns the per-connection concurrency limit advertised on ready.
 func (s *Service) MaxConcurrency() int { return s.maxConc }
@@ -157,14 +154,17 @@ func (s *Service) Attach(ctx context.Context, owner kernel.OwnerID, instance dom
 		maxConc:    s.maxConc,
 		active:     map[domain.CallID]*callSink{},
 	}
-	_, _, draining := s.table.PutIfOpen(execID, sess.Epoch, ls, held, wake, release)
-	if draining {
+	installed, _, _, draining := s.table.PutIfOpen(execID, sess.Epoch, ls, held, wake, release)
+	if draining || !installed {
 		cleanCtx, cleanCancel := relayapp.DetachedContext(ctx, s.clock, cleanupTimeout)
 		defer cleanCancel()
 		if derr := s.store.DetachSession(cleanCtx, owner, execID, sess.LeaseRef(), s.clock.Now()); derr != nil {
 			s.log.WarnContext(cleanCtx, "clientexec: detach session during drain", "executor_id", execID, "err", derr)
 		}
-		return domain.Session{}, domain.ErrDraining
+		if draining {
+			return domain.Session{}, domain.ErrDraining
+		}
+		return domain.Session{}, domain.ErrExecutorClosed
 	}
 	return sess, nil
 }
@@ -271,7 +271,7 @@ func (s *Service) holdTick(ctx context.Context, ls *localSession) error {
 		return store.ErrLeaseLost
 	}
 
-	sessionLive, _, err := s.store.VerifyLocalAdmit(ctx, ls.owner, ls.id, ls.epoch, kernel.LeaseRef{}, s.clock.Now())
+	sessionLive, hasPending, err := s.store.CheckHold(ctx, ls.owner, ls.id, ls.epoch, s.clock.Now())
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.WarnContext(ctx, "clientexec: verify session liveness", "executor_id", ls.id, "err", err)
@@ -325,12 +325,16 @@ func (s *Service) holdTick(ctx context.Context, ls *localSession) error {
 				if sink := s.takeCall(ls.id, cid); sink != nil {
 					sink.abortRemote()
 					ls.conn.CancelCall(cid)
-					if ferr := s.store.FinishCall(ctx, cid, ls.id, ls.leaseRef(), 0, nil, domain.OutcomeCancelled, "canceled", "call canceled", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+					if ferr := s.store.FinishCall(ctx, cid, ls.leaseRef(), 0, nil, domain.OutcomeCancelled, "canceled", "call canceled", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 						s.log.WarnContext(ctx, "clientexec: finish canceled remote call", "call_id", cid, "err", ferr)
 					}
 				}
 			}
 		}
+	}
+
+	if !hasPending {
+		return nil
 	}
 
 	ls.mu.Lock()
@@ -373,7 +377,7 @@ func (s *Service) abortDeadCallerCalls(ctx context.Context, ls *localSession, de
 		ls.conn.CancelCall(sink.callID)
 		if sink.remote {
 			sink.abortRemote()
-			if ferr := s.store.FinishCall(ctx, sink.callID, ls.id, ls.leaseRef(), 0, nil, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+			if ferr := s.store.FinishCall(ctx, sink.callID, ls.leaseRef(), 0, nil, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 				s.log.WarnContext(ctx, "clientexec: finish caller-lost remote call", "call_id", sink.callID, "err", ferr)
 			}
 		} else {
@@ -390,7 +394,7 @@ func (s *Service) abortDeadCallerCalls(ctx context.Context, ls *localSession, de
 func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, stored domain.StoredCall) {
 	hdr, err := s.sealer.Open(string(stored.ID), []byte(stored.SealedHeaders))
 	if err != nil {
-		if ferr := s.store.FinishCall(ctx, stored.ID, ls.id, ls.leaseRef(), 0, nil, domain.OutcomeFailed, "decrypt_failed", "failed to open request headers", s.clock.Now()); ferr != nil {
+		if ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), 0, nil, domain.OutcomeFailed, "decrypt_failed", "failed to open request headers", s.clock.Now()); ferr != nil {
 			s.log.WarnContext(ctx, "clientexec: finish unseal error", "call_id", stored.ID, "err", ferr)
 		}
 		return
@@ -402,7 +406,7 @@ func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, sto
 	if ls.closed || len(ls.active) >= ls.maxConc {
 		ls.mu.Unlock()
 		sink.abortRemote()
-		if ferr := s.store.FinishCall(ctx, stored.ID, ls.id, ls.leaseRef(), 0, nil, domain.OutcomeFailed, "executor_busy", "browser executor busy", s.clock.Now()); ferr != nil {
+		if ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), 0, nil, domain.OutcomeFailed, "executor_busy", "browser executor busy", s.clock.Now()); ferr != nil {
 			s.log.WarnContext(ctx, "clientexec: finish busy remote call", "call_id", stored.ID, "err", ferr)
 		}
 		return
@@ -426,7 +430,7 @@ func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, sto
 	if _, err := ls.conn.SendCall(callCtx, stored.ID, spec); err != nil {
 		s.removeCall(ls, stored.ID)
 		sink.abortRemote()
-		if ferr := s.store.FinishCall(ctx, stored.ID, ls.id, ls.leaseRef(), 0, nil, domain.OutcomeExecutorLost, "executor_disconnected", err.Error(), s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+		if ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), 0, nil, domain.OutcomeExecutorLost, "executor_disconnected", err.Error(), s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 			s.log.WarnContext(ctx, "clientexec: finish failed send remote call", "call_id", stored.ID, "err", ferr)
 		}
 	}

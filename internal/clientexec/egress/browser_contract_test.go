@@ -104,6 +104,16 @@ func TestBrowserSenderPathTraversalAndForbiddenHeaders(t *testing.T) {
 		sender := clientegress.NewBrowserSender(svc, wallclock.Clock{})
 		target := egress.Target{Location: egress.LocationBrowser, Owner: owner}
 
+		// Empty r.Bound must be strictly refused before send (no defaulting to r.URL).
+		_, err = sender.Send(t.Context(), target, egress.Request{
+			Method: http.MethodPost,
+			URL:    "https://api.example.com/v1/messages",
+		})
+		var emptyBoundErr *egress.Error
+		if !errors.As(err, &emptyBoundErr) || emptyBoundErr.Reason != egress.ReasonInvalidRequest || emptyBoundErr.MaybeSent {
+			t.Fatalf("Send(empty Bound) = %v, want ReasonInvalidRequest MaybeSent=false", err)
+		}
+
 		// Path traversal via raw ".." and percent-encoded "%2e%2e" must be refused before send.
 		for _, badURL := range []string{
 			"https://api.example.com/v1/../admin",

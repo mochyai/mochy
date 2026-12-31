@@ -37,7 +37,7 @@ type callSink struct {
 	// local fast path state (unused for store-backed remote calls)
 	headOnce   sync.Once
 	headCh     chan headResult
-	queue      *relayapp.ByteQueue
+	queue      *byteQueue
 	cancelConn func()
 
 	// store-backed remote relay sink
@@ -60,7 +60,7 @@ func newLocalSink(callID domain.CallID, execID domain.ExecutorID, caller kernel.
 		execID:     execID,
 		caller:     caller,
 		headCh:     make(chan headResult, 1),
-		queue:      relayapp.NewByteQueue(maxLocalQueueBytes),
+		queue:      newByteQueue(maxLocalQueueBytes),
 		cancelConn: cancelConn,
 	}
 }
@@ -140,7 +140,7 @@ func (c *callSink) deliverEnd() {
 			Sent:    true,
 		}}
 	})
-	c.queue.Finish()
+	c.queue.Close()
 }
 
 func (c *callSink) deliverBrowserError(code, message string) {
@@ -248,7 +248,7 @@ func (c *callSink) flushRemoteBatch(batch []remoteItem) error {
 			finalChunks = chunks
 		}
 		if err := c.svc.store.FinishCall(
-			ctx, c.callID, c.execID, c.ls.leaseRef(), seq, finalChunks,
+			ctx, c.callID, c.ls.leaseRef(), seq, finalChunks,
 			endIt.outcome, endIt.errCode, endIt.errMsg, c.svc.clock.Now(),
 		); err != nil {
 			return c.failClosed(err)
@@ -301,7 +301,7 @@ func (c *callSink) failClosed(writeErr error) error {
 		cleanCtx, cleanCancel := relayapp.DetachedContext(c.callCtx, c.svc.clock, cleanupTimeout)
 		defer cleanCancel()
 		if ferr := c.svc.store.FinishCall(
-			cleanCtx, c.callID, c.execID, c.ls.leaseRef(), 0, nil,
+			cleanCtx, c.callID, c.ls.leaseRef(), 0, nil,
 			domain.OutcomeFailed, "relay_write_failed", writeErr.Error(), c.svc.clock.Now(),
 		); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 			c.svc.log.WarnContext(cleanCtx, "clientexec: record fail-closed error", "call_id", c.callID, "err", ferr)

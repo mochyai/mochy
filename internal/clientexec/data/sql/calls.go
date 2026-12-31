@@ -209,6 +209,44 @@ func (s *Store) CancelRequestedCalls(ctx context.Context, ids []domain.CallID) (
 	return out, err
 }
 
+// lockWritableCallTx locks the call row on PG, verifies it is still open and
+// not canceled, and checks caller liveness. When the call is already terminal,
+// canceled, or caller-lost, it settles if needed and returns ok=false.
+func (s *Store) lockWritableCallTx(tx store.Tx, id domain.CallID, caller kernel.LeaseRef, now time.Time) (ver int64, callerLost bool, canceled bool, ok bool, err error) {
+	var stateInt, cancelReq int64
+	err = query.Of(tx).QueryRow(`
+		SELECT state, cancel_requested, version
+		FROM clientexec_calls
+		WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+		string(id)).Scan(&stateInt, &cancelReq, &ver)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, false, true, false, nil
+	}
+	if err != nil {
+		return 0, false, false, false, err
+	}
+	if domain.CallState(stateInt).Terminal() {
+		return ver, false, true, false, nil
+	}
+	if cancelReq != 0 {
+		if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
+			return 0, false, false, false, err
+		}
+		return ver, false, true, false, nil
+	}
+	alive, err := relayapp.CheckCallerTx(tx, s.db, caller)
+	if err != nil {
+		return 0, false, false, false, err
+	}
+	if !alive {
+		if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
+			return 0, false, false, false, err
+		}
+		return ver, true, false, false, nil
+	}
+	return ver, false, false, true, nil
+}
+
 func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, caller kernel.LeaseRef, status int, header http.Header, now time.Time) (bool, bool, error) {
 	raw, err := json.Marshal(header)
 	if err != nil {
@@ -219,44 +257,15 @@ func (s *Store) WriteResponseHead(ctx context.Context, id domain.CallID, holderR
 		canceled   bool
 	)
 	err = s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		q := query.Of(tx)
-		var stateInt, cancelReq, ver int64
-		err := q.QueryRow(`
-			SELECT state, cancel_requested, version
-			FROM clientexec_calls
-			WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
-			string(id)).Scan(&stateInt, &cancelReq, &ver)
-		if errors.Is(err, store.ErrNotFound) {
-			tx.OnCommit(func() { canceled = true })
-			return nil
-		}
+		ver, lost, canc, writable, err := s.lockWritableCallTx(tx, id, caller, now)
 		if err != nil {
 			return err
 		}
-		state := domain.CallState(stateInt)
-		if state.Terminal() {
-			tx.OnCommit(func() { canceled = true })
+		if !writable {
+			tx.OnCommit(func() { callerLost, canceled = lost, canc })
 			return nil
 		}
-		if cancelReq != 0 {
-			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
-				return err
-			}
-			tx.OnCommit(func() { canceled = true })
-			return nil
-		}
-		alive, err := relayapp.CheckCallerTx(tx, s.db, caller)
-		if err != nil {
-			return err
-		}
-		if !alive {
-			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
-				return err
-			}
-			tx.OnCommit(func() { callerLost = true })
-			return nil
-		}
-		res, err := q.Exec(`
+		res, err := query.Of(tx).Exec(`
 			UPDATE clientexec_calls
 			SET state = ?, status_code = ?, resp_headers_json = ?, version = version + 1
 			WHERE id = ? AND state = ? AND version = ?
@@ -290,40 +299,12 @@ func (s *Store) AppendChunks(ctx context.Context, id domain.CallID, holderRef ke
 		canceled   bool
 	)
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		q := query.Of(tx)
-		var stateInt, cancelReq, ver int64
-		err := q.QueryRow(`
-			SELECT state, cancel_requested, version
-			FROM clientexec_calls
-			WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
-			string(id)).Scan(&stateInt, &cancelReq, &ver)
-		if errors.Is(err, store.ErrNotFound) {
-			tx.OnCommit(func() { canceled = true })
-			return nil
-		}
+		_, lost, canc, writable, err := s.lockWritableCallTx(tx, id, caller, now)
 		if err != nil {
 			return err
 		}
-		if domain.CallState(stateInt).Terminal() {
-			tx.OnCommit(func() { canceled = true })
-			return nil
-		}
-		if cancelReq != 0 {
-			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCancelled, "canceled", "call canceled", now.UnixMilli(), ver); err != nil {
-				return err
-			}
-			tx.OnCommit(func() { canceled = true })
-			return nil
-		}
-		alive, err := relayapp.CheckCallerTx(tx, s.db, caller)
-		if err != nil {
-			return err
-		}
-		if !alive {
-			if _, err := s.endOpenCallTx(tx, id, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", now.UnixMilli(), ver); err != nil {
-				return err
-			}
-			tx.OnCommit(func() { callerLost = true })
+		if !writable {
+			tx.OnCommit(func() { callerLost, canceled = lost, canc })
 			return nil
 		}
 		res := s.db.Logs().Append(tx, bodyTable, []store.AppendItem{{
@@ -344,11 +325,7 @@ func (s *Store) AppendChunks(ctx context.Context, id domain.CallID, holderRef ke
 	return nextSeq, callerLost, canceled, err
 }
 
-func (s *Store) FinishCall(ctx context.Context, id domain.CallID, execID domain.ExecutorID, holderRef kernel.LeaseRef, expectedSeq kernel.Seq, finalChunks [][]byte, outcome domain.CallOutcome, errCode, errMsg string, now time.Time) error {
-	var opts []store.TxOption
-	if holderRef.Key != "" {
-		opts = append(opts, store.Fenced(holderRef))
-	}
+func (s *Store) FinishCall(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, expectedSeq kernel.Seq, finalChunks [][]byte, outcome domain.CallOutcome, errCode, errMsg string, now time.Time) error {
 	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
 		var stateInt, ver int64
@@ -394,12 +371,6 @@ func (s *Store) FinishCall(ctx context.Context, id domain.CallID, execID domain.
 		if n == 0 {
 			return nil
 		}
-		if err := s.db.Hints().Publish(tx, callTopic(id), []byte("ended")); err != nil {
-			return err
-		}
-		if outcome == domain.OutcomeCancelled && execID != "" {
-			return s.db.Hints().Publish(tx, execTopic(execID), []byte("cancel:"+string(id)))
-		}
-		return nil
-	}, opts...)
+		return s.db.Hints().Publish(tx, callTopic(id), []byte("ended"))
+	}, store.Fenced(holderRef))
 }

@@ -15,19 +15,22 @@ const (
 	defaultCoalesceMaxBytes = int64(64 << 10)
 )
 
-// ErrCoalescerClosed is returned by Submit after Close has been called cleanly.
+// ErrCoalescerClosed is returned by Submit/SubmitAndWait after Close has been
+// called cleanly.
 var ErrCoalescerClosed = errors.New("relay: coalescer closed")
 
 type coalescerItem[T any] struct {
 	item      T
 	size      int64
 	immediate bool
+	done      chan error
 }
 
 // Coalescer batches per-call writes on a single ordered writer goroutine.
 // The first submitted item and any item marked immediate flush without waiting
 // for the coalescing window; subsequent items coalesce up to window, maxItems,
-// or maxBytes. Any flush error latches and fails closed for all future calls.
+// or maxBytes. Any flush error latches and fails closed for all future calls,
+// delivering the error to every waiting SubmitAndWait caller.
 type Coalescer[T any] struct {
 	clk           kernel.Clock
 	window        time.Duration
@@ -101,6 +104,21 @@ func NewCoalescer[T any](clk kernel.Clock, window time.Duration, maxItems int, m
 // Submit blocks if the bounded queue is full and fails closed once a flush
 // error has latched or the coalescer is closed.
 func (c *Coalescer[T]) Submit(item T, immediate bool) error {
+	return c.enqueue(item, immediate, nil)
+}
+
+// SubmitAndWait enqueues item with immediate=true and blocks until its batch
+// flushes (or a prior batch fails closed, returning the latched error without
+// deadlocking).
+func (c *Coalescer[T]) SubmitAndWait(item T) error {
+	done := make(chan error, 1)
+	if err := c.enqueue(item, true, done); err != nil {
+		return err
+	}
+	return <-done
+}
+
+func (c *Coalescer[T]) enqueue(item T, immediate bool, done chan error) error {
 	sz := max(c.sizeOf(item), 0)
 	c.mu.Lock()
 	for {
@@ -118,7 +136,7 @@ func (c *Coalescer[T]) Submit(item T, immediate bool) error {
 		}
 		c.cond.Wait()
 	}
-	c.pending = append(c.pending, coalescerItem[T]{item: item, size: sz, immediate: immediate})
+	c.pending = append(c.pending, coalescerItem[T]{item: item, size: sz, immediate: immediate, done: done})
 	c.pendingBytes += sz
 	if immediate {
 		c.immediateCount++
@@ -160,20 +178,31 @@ func (c *Coalescer[T]) signalWake() {
 func (c *Coalescer[T]) run() {
 	defer close(c.done)
 	for {
-		batch, ok := c.nextBatch()
+		batch, waiters, ok := c.nextBatch()
 		if !ok {
 			return
 		}
-		if err := c.flush(batch); err != nil {
+		err := c.flush(batch)
+		for _, ch := range waiters {
+			ch <- err
+		}
+		if err != nil {
 			c.mu.Lock()
 			if c.err == nil {
 				c.err = err
 			}
+			latched := c.err
+			dropped := c.pending
 			c.pending = nil
 			c.pendingBytes = 0
 			c.immediateCount = 0
 			c.cond.Broadcast()
 			c.mu.Unlock()
+			for _, it := range dropped {
+				if it.done != nil {
+					it.done <- latched
+				}
+			}
 			return
 		}
 	}
@@ -187,21 +216,28 @@ func (c *Coalescer[T]) shouldFlushLocked() bool {
 		len(c.pending) >= c.maxItems || c.pendingBytes >= c.maxBytes
 }
 
-func (c *Coalescer[T]) nextBatch() ([]T, bool) {
+func (c *Coalescer[T]) nextBatch() ([]T, []chan error, bool) {
 	c.mu.Lock()
 	for {
 		if c.err != nil {
+			latched := c.err
+			dropped := c.pending
 			c.pending = nil
 			c.pendingBytes = 0
 			c.immediateCount = 0
 			c.cond.Broadcast()
 			c.mu.Unlock()
-			return nil, false
+			for _, it := range dropped {
+				if it.done != nil {
+					it.done <- latched
+				}
+			}
+			return nil, nil, false
 		}
 		if len(c.pending) == 0 {
 			if c.closed {
 				c.mu.Unlock()
-				return nil, false
+				return nil, nil, false
 			}
 			c.mu.Unlock()
 			<-c.wake
@@ -214,9 +250,9 @@ func (c *Coalescer[T]) nextBatch() ([]T, bool) {
 			c.mu.Lock()
 			continue
 		}
-		batch := c.takeBatchLocked()
+		batch, waiters := c.takeBatchLocked()
 		c.mu.Unlock()
-		return batch, true
+		return batch, waiters, true
 	}
 }
 
@@ -241,7 +277,7 @@ func (c *Coalescer[T]) waitWindow() {
 	}
 }
 
-func (c *Coalescer[T]) takeBatchLocked() []T {
+func (c *Coalescer[T]) takeBatchLocked() ([]T, []chan error) {
 	var (
 		count int
 		bytes int64
@@ -255,10 +291,14 @@ func (c *Coalescer[T]) takeBatchLocked() []T {
 		count++
 	}
 	batch := make([]T, count)
+	var waiters []chan error
 	for i := range count {
 		batch[i] = c.pending[i].item
 		if c.pending[i].immediate {
 			c.immediateCount--
+		}
+		if c.pending[i].done != nil {
+			waiters = append(waiters, c.pending[i].done)
 		}
 	}
 	rem := len(c.pending) - count
@@ -273,5 +313,5 @@ func (c *Coalescer[T]) takeBatchLocked() []T {
 	c.firstDone = true
 	c.windowExpired = false
 	c.cond.Broadcast()
-	return batch
+	return batch, waiters
 }

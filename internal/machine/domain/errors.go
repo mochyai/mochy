@@ -27,6 +27,7 @@ var (
 	ErrMachineOffline        = errors.New("machine: machine offline")
 	ErrCapabilityMissing     = errors.New("machine: capability missing")
 	ErrCallerInvalid         = errors.New("machine: caller invalid")
+	ErrCallerLost            = errors.New("machine: caller lease lost")
 	// ErrCallClosed is used inside the domain to judge idempotence only.
 	ErrCallClosed   = errors.New("machine: call closed")
 	ErrBaseFixed    = errors.New("machine: base fixed")

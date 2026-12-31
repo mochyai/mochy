@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"sync/atomic"
 
 	"github.com/mochyai/mochy/internal/clientexec/domain"
@@ -16,7 +17,10 @@ const bodyPageLimit = 128
 
 // Relay executes spec through one of owner's active browser executors, using
 // the zero-write local in-process WebSocket fast path when connected to this
-// replica and falling back to the AEAD-sealed store relay otherwise.
+// replica and falling back to the AEAD-sealed store relay otherwise. When
+// spec.Caller is zero and spec.RequestID is set, Relay holds a private caller
+// lease for the lifetime of the request and response body (also released on
+// ctx cancellation if the caller never iterates Body).
 func (s *Service) Relay(ctx context.Context, owner kernel.OwnerID, spec domain.CallSpec) (*Relayed, error) {
 	if owner == "" {
 		return nil, &domain.RelayError{Code: "no_executor", Message: "missing owner", NoExecutor: true}
@@ -41,12 +45,48 @@ func (s *Service) Relay(ctx context.Context, owner kernel.OwnerID, spec domain.C
 	}
 	callID := domain.CallID(rawID)
 
-	res, triedLocal, sawBusy, err := s.tryLocalRelay(ctx, owner, callID, spec)
+	var releaseCaller func()
+	if spec.Caller == (kernel.LeaseRef{}) && spec.RequestID != "" {
+		ref, rel, herr := relayapp.HoldPrivateCaller(ctx, s.db, s.clock, spec.RequestID)
+		if herr != nil {
+			return nil, herr
+		}
+		spec.Caller = ref
+		stopAfter := context.AfterFunc(ctx, rel)
+		releaseCaller = func() {
+			stopAfter()
+			rel()
+		}
+	}
+
+	res, rerr := s.relayOnce(ctx, owner, callID, spec)
+	if rerr != nil {
+		if releaseCaller != nil {
+			releaseCaller()
+		}
+		return nil, rerr
+	}
+	if releaseCaller != nil {
+		origBody := res.Body
+		res.Body = func(yield func([]byte, error) bool) {
+			defer releaseCaller()
+			for chunk, err := range origBody {
+				if !yield(chunk, err) {
+					return
+				}
+			}
+		}
+	}
+	return res, nil
+}
+
+func (s *Service) relayOnce(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
+	res, triedLocal, sawBusy, excluded, err := s.tryLocalRelay(ctx, owner, callID, spec)
 	if triedLocal || err != nil {
 		return res, err
 	}
 
-	remoteRes, rerr := s.relayRemote(ctx, owner, callID, spec)
+	remoteRes, rerr := s.relayRemote(ctx, owner, callID, spec, excluded)
 	if rerr != nil && sawBusy {
 		var re *domain.RelayError
 		if errors.As(rerr, &re) && re.NoExecutor {
@@ -56,28 +96,36 @@ func (s *Service) Relay(ctx context.Context, owner kernel.OwnerID, spec domain.C
 	return remoteRes, rerr
 }
 
-func (s *Service) tryLocalRelay(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec) (res *Relayed, handled bool, sawBusy bool, err error) {
+func (s *Service) tryLocalRelay(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec) (res *Relayed, handled bool, sawBusy bool, excluded map[domain.ExecutorID]bool, err error) {
 	locals := s.localSessionsFor(owner)
+	exclude := func(id domain.ExecutorID) {
+		if excluded == nil {
+			excluded = map[domain.ExecutorID]bool{}
+		}
+		excluded[id] = true
+	}
 	for _, ls := range locals {
 		ls.mu.Lock()
 		closed := ls.closed
 		busy := len(ls.active) >= ls.maxConc
 		ls.mu.Unlock()
 		if closed {
+			exclude(ls.id)
 			continue
 		}
 		if busy {
 			sawBusy = true
+			exclude(ls.id)
 			continue
 		}
 
 		// Authoritative single read-only snapshot (0 SQL writes, 0 Call/Body rows).
 		sessionLive, callerLive, verr := s.store.VerifyLocalAdmit(ctx, owner, ls.id, ls.epoch, spec.Caller, s.clock.Now())
 		if verr != nil {
-			return nil, true, sawBusy, verr
+			return nil, true, sawBusy, excluded, verr
 		}
 		if !callerLive {
-			return nil, true, sawBusy, &domain.RelayError{
+			return nil, true, sawBusy, excluded, &domain.RelayError{
 				Code:       "caller_lost",
 				Message:    "caller lease lost",
 				Sent:       false,
@@ -86,19 +134,23 @@ func (s *Service) tryLocalRelay(ctx context.Context, owner kernel.OwnerID, callI
 		}
 		if !sessionLive {
 			ls.conn.Close()
+			exclude(ls.id)
 			continue
 		}
 		r, lerr := s.relayLocal(ctx, ls, callID, spec)
 		if lerr != nil {
 			var re *domain.RelayError
-			if errors.As(lerr, &re) && re.Busy {
-				sawBusy = true
+			if errors.As(lerr, &re) && (re.Busy || re.NoExecutor) {
+				if re.Busy {
+					sawBusy = true
+				}
+				exclude(ls.id)
 				continue
 			}
 		}
-		return r, true, sawBusy, lerr
+		return r, true, sawBusy, excluded, lerr
 	}
-	return nil, false, sawBusy, nil
+	return nil, false, sawBusy, excluded, nil
 }
 
 func (s *Service) relayLocal(ctx context.Context, ls *localSession, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
@@ -194,7 +246,7 @@ func (s *Service) relayLocal(ctx context.Context, ls *localSession, callID domai
 					}
 				}
 				if qerr != nil {
-					if errors.Is(qerr, relayapp.ErrByteQueueOverflow) {
+					if errors.Is(qerr, errByteQueueOverflow) {
 						qerr = &domain.RelayError{
 							Code:    "buffer_overflow",
 							Message: "local response stream buffer exceeded",
@@ -226,13 +278,19 @@ func (s *Service) relayLocal(ctx context.Context, ls *localSession, callID domai
 	return &Relayed{Status: head.Status, Header: head.Header, Body: body}, nil
 }
 
-func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec) (*Relayed, error) {
+func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID domain.CallID, spec domain.CallSpec, excluded map[domain.ExecutorID]bool) (*Relayed, error) {
 	now := s.clock.Now()
 	sessions, err := s.store.ActiveSessions(ctx, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	if len(sessions) == 0 {
+	var candidates []domain.Session
+	for _, cand := range sessions {
+		if !excluded[cand.ExecutorID] {
+			candidates = append(candidates, cand)
+		}
+	}
+	if len(candidates) == 0 {
 		return nil, &domain.RelayError{Code: "no_executor", Message: "no active browser executor", NoExecutor: true}
 	}
 	sealed, err := s.sealer.Seal(string(callID), spec.Header)
@@ -244,7 +302,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 	// Subscribe to callTopic and liveness hints BEFORE EnqueueCall so no
 	// immediate completion or holder crash notification is missed.
 	wake, unsubCall := s.store.WatchCall(ctx, callID)
-	livenessWake, unsubLive := s.watchLiveness(ctx)
+	livenessWake, unsubLive := s.store.WatchLiveness(ctx)
 	unsub := func() {
 		unsubCall()
 		unsubLive()
@@ -252,7 +310,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 
 	var chosen domain.Session
 	enqueued := false
-	for _, cand := range sessions {
+	for _, cand := range candidates {
 		stored := domain.StoredCall{
 			ID:            callID,
 			ExecutorID:    cand.ExecutorID,
@@ -297,7 +355,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 		termErr   error
 	)
 	for {
-		call, chunks, holderLive, rerr := s.store.ReadCallPage(ctx, callID, 0, bodyPageLimit)
+		call, chunks, rerr := s.readRemotePage(ctx, callID, 0)
 		if rerr != nil {
 			sw.Stop()
 			unsub()
@@ -305,12 +363,6 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 				return nil, s.attributeRelayTimeout(ctx, callID, false, spec.TimeoutCause, context.Cause(ctx))
 			}
 			return nil, rerr
-		}
-		if !call.State.Terminal() && !holderLive {
-			settled, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now())
-			if serr == nil {
-				call = settled
-			}
 		}
 		if call.StatusCode > 0 {
 			head = domain.ResponseHead{Status: call.StatusCode, Header: call.RespHeader}
@@ -330,21 +382,15 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 			return nil, &domain.RelayError{Code: "protocol_error", Message: "response ended before status head", Sent: call.Dispatched}
 		}
 
-		switch sw.Wait(ctx, wake, livenessWake) {
-		case relayapp.WaitCtxDone:
+		if !s.waitRemoteStep(ctx, sw, wake, livenessWake, callID, chosen.ExecutorID) {
 			sw.Stop()
 			unsub()
 			return nil, s.attributeRelayTimeout(ctx, callID, false, spec.TimeoutCause, context.Cause(ctx))
-		case relayapp.WaitDeadline:
-			if _, serr := s.store.SettleOverdueCall(ctx, callID, s.clock.Now()); serr != nil && ctx.Err() == nil {
-				s.log.WarnContext(ctx, "clientexec: settle overdue call", "call_id", callID, "err", serr)
-			}
-		case relayapp.WaitWoken, relayapp.WaitExtra, relayapp.WaitResync:
 		}
 	}
 
 	execID := chosen.ExecutorID
-	body := func(yield func([]byte, error) bool) {
+	body := iter.Seq2[[]byte, error](func(yield func([]byte, error) bool) {
 		defer func() {
 			sw.Stop()
 			unsub()
@@ -369,7 +415,7 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 			return
 		}
 		for {
-			call, chunks, holderLive, rerr := s.store.ReadCallPage(ctx, callID, lastSeq, bodyPageLimit)
+			call, chunks, rerr := s.readRemotePage(ctx, callID, lastSeq)
 			if rerr != nil {
 				if ctx.Err() != nil {
 					yield(nil, s.attributeRelayTimeout(ctx, callID, true, spec.TimeoutCause, context.Cause(ctx)))
@@ -377,12 +423,6 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 				}
 				yield(nil, rerr)
 				return
-			}
-			if !call.State.Terminal() && !holderLive {
-				settled, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now())
-				if serr == nil {
-					call = settled
-				}
 			}
 			for _, ch := range chunks {
 				lastSeq = ch.Seq
@@ -405,34 +445,44 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 				}
 				return
 			}
-			switch sw.Wait(ctx, wake, livenessWake) {
-			case relayapp.WaitCtxDone:
+			if !s.waitRemoteStep(ctx, sw, wake, livenessWake, callID, execID) {
 				yield(nil, s.attributeRelayTimeout(ctx, callID, true, spec.TimeoutCause, context.Cause(ctx)))
 				return
-			case relayapp.WaitDeadline:
-				if _, serr := s.store.SettleOverdueCall(ctx, callID, s.clock.Now()); serr != nil && ctx.Err() == nil {
-					s.log.WarnContext(ctx, "clientexec: settle overdue streaming call", "call_id", callID, "executor_id", execID, "err", serr)
-				}
-			case relayapp.WaitWoken, relayapp.WaitExtra, relayapp.WaitResync:
 			}
 		}
-	}
+	})
 	return &Relayed{Status: head.Status, Header: head.Header, Body: body}, nil
 }
 
-func (s *Service) watchLiveness(ctx context.Context) (<-chan struct{}, func()) {
-	subCtx, cancel := context.WithCancel(ctx)
-	hints := s.db.Hints().Subscribe(subCtx, store.LivenessTopic)
-	wake := make(chan struct{}, 1)
-	go func() {
-		for range hints {
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
+// readRemotePage reads one page of body chunks plus the call row and, when the
+// holder replica is no longer live, immediately settles the open call.
+func (s *Service) readRemotePage(ctx context.Context, callID domain.CallID, afterSeq kernel.Seq) (domain.StoredCall, []domain.ResponseChunk, error) {
+	call, chunks, holderLive, err := s.store.ReadCallPage(ctx, callID, afterSeq, bodyPageLimit)
+	if err != nil {
+		return domain.StoredCall{}, nil, err
+	}
+	if !call.State.Terminal() && !holderLive {
+		settled, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now())
+		if serr == nil {
+			call = settled
 		}
-	}()
-	return wake, cancel
+	}
+	return call, chunks, nil
+}
+
+// waitRemoteStep waits for the next hint/resync/deadline tick, settling an
+// overdue call on WaitDeadline. It returns false only when ctx is done.
+func (s *Service) waitRemoteStep(ctx context.Context, sw *relayapp.StreamWaiter, wake, livenessWake <-chan struct{}, callID domain.CallID, execID domain.ExecutorID) bool {
+	switch sw.Wait(ctx, wake, livenessWake) {
+	case relayapp.WaitCtxDone:
+		return false
+	case relayapp.WaitDeadline:
+		if _, serr := s.store.SettleOverdueCall(ctx, callID, s.clock.Now()); serr != nil && ctx.Err() == nil {
+			s.log.WarnContext(ctx, "clientexec: settle overdue call", "call_id", callID, "executor_id", execID, "err", serr)
+		}
+	case relayapp.WaitWoken, relayapp.WaitExtra, relayapp.WaitResync:
+	}
+	return true
 }
 
 func (s *Service) cancelRemoteDetached(ctx context.Context, callID domain.CallID) {

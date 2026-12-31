@@ -213,6 +213,7 @@ func (s *Service) abortDeadCallers(ctx context.Context, id kernel.MachineID) err
 			continue
 		}
 		if aborted {
+			s.conns.closeCallCoalescer(id, w.id)
 			if err := c.SendCancel(ctx, w.id); err != nil && !errors.Is(err, ErrConnClosed) {
 				errs = append(errs, err)
 			}
@@ -247,8 +248,14 @@ func (s *Service) CancelCall(ctx context.Context, id domain.CallID) error {
 		}
 		return tx.SaveCall(c, ver)
 	})
-	if err != nil || !send {
+	if err != nil {
 		return err
+	}
+	if machine != "" {
+		s.conns.closeCallCoalescer(machine, id)
+	}
+	if !send {
+		return nil
 	}
 	return s.sendCancel(ctx, machine, id)
 }

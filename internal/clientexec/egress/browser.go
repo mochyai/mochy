@@ -13,7 +13,6 @@ import (
 	"github.com/mochyai/mochy/internal/egress"
 	"github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
-	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
 // BrowserSender sends model HTTP requests through an active browser executor
@@ -73,25 +72,13 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	if err := domain.ValidateRequest(r); err != nil {
 		return nil, err
 	}
-	if r.Bound == "" {
-		r.Bound = r.URL
-	}
 	if err := s.guard.Check(r); err != nil {
 		return nil, err
 	}
 
-	var (
-		caller        kernel.LeaseRef
-		releaseCaller func()
-	)
+	var caller kernel.LeaseRef
 	if t.Caller != nil {
 		caller = *t.Caller
-	} else {
-		var err error
-		caller, releaseCaller, err = relayapp.HoldPrivateCaller(ctx, s.svc.DB(), s.clock, r.ID)
-		if err != nil {
-			return nil, &domain.Error{Kind: domain.KindInterrupted, MaybeSent: false, Err: err}
-		}
 	}
 
 	h := domain.CleanHeader(r.Header)
@@ -109,6 +96,7 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 	}
 
 	res, err := s.svc.Relay(ctx, t.Owner, clientdomain.CallSpec{
+		RequestID:      r.ID,
 		Method:         r.Method,
 		URL:            r.URL,
 		AllowedBaseURL: r.Bound,
@@ -119,20 +107,17 @@ func (s *BrowserSender) Send(ctx context.Context, t egress.Target, r egress.Requ
 		TimeoutCause:   obs.TimeoutCause(),
 	})
 	if err != nil {
-		if releaseCaller != nil {
-			releaseCaller()
-		}
-		return nil, browserFailure(ctx, err)
+		return nil, browserFailure(err)
 	}
 	obs.RecordHead(s.clock.Now())
 	return &egress.Response{
 		Status: res.Status,
 		Header: domain.CleanHeader(res.Header),
-		Body:   relayBody(ctx, res.Body, releaseCaller),
+		Body:   relayBody(res.Body),
 	}, nil
 }
 
-func browserFailure(ctx context.Context, err error) error {
+func browserFailure(err error) error {
 	var re *clientdomain.RelayError
 	if errors.As(err, &re) {
 		switch {
@@ -156,26 +141,16 @@ func browserFailure(ctx context.Context, err error) error {
 			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Reason: domain.ReasonExecutorLost, Err: err}
 		case re.Timeout:
 			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Reason: domain.ReasonDispatchTimeout, Err: err}
-		case ctx.Err() != nil:
-			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
-		default:
-			return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 		}
-	}
-	if ctx.Err() != nil {
-		return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 	}
 	return &domain.Error{Kind: domain.KindInterrupted, MaybeSent: true, Err: err}
 }
 
-func relayBody(ctx context.Context, body iter.Seq2[[]byte, error], release func()) iter.Seq2[[]byte, error] {
+func relayBody(body iter.Seq2[[]byte, error]) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
-		if release != nil {
-			defer release()
-		}
 		for chunk, err := range body {
 			if err != nil {
-				yield(nil, browserFailure(ctx, err))
+				yield(nil, browserFailure(err))
 				return
 			}
 			if !yield(chunk, nil) {

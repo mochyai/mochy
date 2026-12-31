@@ -43,9 +43,9 @@ func TestTablePutSupersedeStaleDropAndDrain(t *testing.T) {
 	defer cancel1()
 	wake1 := make(chan struct{}, 1)
 
-	replaced, hasReplaced := tbl.Put("m1", 2, "conn-2", held1, wake1, func() { rel1.Add(1) })
-	if hasReplaced || replaced != "" {
-		t.Fatalf("first Put = (%q, %v), want (\"\", false)", replaced, hasReplaced)
+	installed, evicted, hasEvicted := tbl.Put("m1", 2, "conn-2", held1, wake1, func() { rel1.Add(1) })
+	if !installed || hasEvicted || evicted != "" {
+		t.Fatalf("first Put = (%v, %q, %v), want (true, \"\", false)", installed, evicted, hasEvicted)
 	}
 	if got := tbl.Count(); got != 1 {
 		t.Fatalf("Count = %d, want 1", got)
@@ -62,12 +62,12 @@ func TestTablePutSupersedeStaleDropAndDrain(t *testing.T) {
 		t.Fatal("HeldCtx matched wrong epoch")
 	}
 
-	// Stale epoch is rejected: incoming release runs and incoming conn is returned.
+	// Stale epoch is rejected: incoming release runs and installed is false.
 	heldStale, cancelStale := context.WithCancel(t.Context())
 	defer cancelStale()
-	replaced, hasReplaced = tbl.Put("m1", 1, "conn-1", heldStale, nil, func() { relStale.Add(1) })
-	if !hasReplaced || replaced != "conn-1" {
-		t.Fatalf("stale Put = (%q, %v), want (conn-1, true)", replaced, hasReplaced)
+	installed, evicted, hasEvicted = tbl.Put("m1", 1, "conn-1", heldStale, nil, func() { relStale.Add(1) })
+	if installed || hasEvicted || evicted != "" {
+		t.Fatalf("stale Put = (%v, %q, %v), want (false, \"\", false)", installed, evicted, hasEvicted)
 	}
 	if relStale.Load() != 1 {
 		t.Fatalf("stale release count = %d, want 1", relStale.Load())
@@ -79,9 +79,9 @@ func TestTablePutSupersedeStaleDropAndDrain(t *testing.T) {
 	// Newer epoch supersedes existing entry: old held is canceled with ErrLeaseLost and released once.
 	held2, cancel2 := context.WithCancel(t.Context())
 	defer cancel2()
-	replaced, hasReplaced = tbl.Put("m1", 3, "conn-3", held2, nil, func() { rel2.Add(1) })
-	if !hasReplaced || replaced != "conn-2" {
-		t.Fatalf("supersede Put = (%q, %v), want (conn-2, true)", replaced, hasReplaced)
+	installed, evicted, hasEvicted = tbl.Put("m1", 3, "conn-3", held2, nil, func() { rel2.Add(1) })
+	if !installed || !hasEvicted || evicted != "conn-2" {
+		t.Fatalf("supersede Put = (%v, %q, %v), want (true, conn-2, true)", installed, evicted, hasEvicted)
 	}
 	if rel1.Load() != 1 {
 		t.Fatalf("old release count = %d, want 1", rel1.Load())
@@ -116,17 +116,17 @@ func TestTablePutSupersedeStaleDropAndDrain(t *testing.T) {
 		t.Fatal("Draining should start false")
 	}
 	var relOpen, relDrain atomic.Int32
-	_, hasReplaced, draining := tbl.PutIfOpen("m2", 1, "conn-open", t.Context(), nil, func() { relOpen.Add(1) })
-	if hasReplaced || draining || tbl.Count() != 1 {
-		t.Fatalf("PutIfOpen before drain = (%v, %v) count=%d", hasReplaced, draining, tbl.Count())
+	installed, _, hasEvicted, draining := tbl.PutIfOpen("m2", 1, "conn-open", t.Context(), nil, func() { relOpen.Add(1) })
+	if !installed || hasEvicted || draining || tbl.Count() != 1 {
+		t.Fatalf("PutIfOpen before drain = (%v, %v, %v) count=%d", installed, hasEvicted, draining, tbl.Count())
 	}
 	tbl.StartDrain()
 	if !tbl.Draining() {
 		t.Fatal("Draining should be true after StartDrain")
 	}
-	replaced, hasReplaced, draining = tbl.PutIfOpen("m3", 1, "conn-drain", t.Context(), nil, func() { relDrain.Add(1) })
-	if !draining || hasReplaced || replaced != "" {
-		t.Fatalf("PutIfOpen during drain = (%q, %v, %v), want (\"\", false, true)", replaced, hasReplaced, draining)
+	installed, evicted, hasEvicted, draining = tbl.PutIfOpen("m3", 1, "conn-drain", t.Context(), nil, func() { relDrain.Add(1) })
+	if installed || !draining || hasEvicted || evicted != "" {
+		t.Fatalf("PutIfOpen during drain = (%v, %q, %v, %v), want (false, \"\", false, true)", installed, evicted, hasEvicted, draining)
 	}
 	if relDrain.Load() != 1 || tbl.Count() != 1 {
 		t.Fatalf("PutIfOpen during drain: relDrain=%d count=%d", relDrain.Load(), tbl.Count())

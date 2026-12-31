@@ -133,7 +133,7 @@ func TestStoreMatrix(t *testing.T) {
 		if err != nil || callerLost || canceled || seq != 2 {
 			t.Fatalf("AppendChunks = seq=%d lost=%v canceled=%v err=%v", seq, callerLost, canceled, err)
 		}
-		if err := st.FinishCall(ctx, call.ID, execID, sess.LeaseRef(), seq, [][]byte{[]byte("part-3")}, domain.OutcomeOK, "", "", now); err != nil {
+		if err := st.FinishCall(ctx, call.ID, sess.LeaseRef(), seq, [][]byte{[]byte("part-3")}, domain.OutcomeOK, "", "", now); err != nil {
 			t.Fatalf("FinishCall: %v", err)
 		}
 		got, chunks, holderLive, err := st.ReadCallPage(ctx, call.ID, 0, 16)
@@ -548,7 +548,7 @@ func TestWriteHeadAndFinishCallConcurrentCancelPG(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start2
-			if ferr := st.FinishCall(ctx, callID, execID, sess.LeaseRef(), 0, [][]byte{[]byte("tail")}, domain.OutcomeOK, "", "", now); ferr != nil {
+			if ferr := st.FinishCall(ctx, callID, sess.LeaseRef(), 0, [][]byte{[]byte("tail")}, domain.OutcomeOK, "", "", now); ferr != nil {
 				t.Errorf("iter %d FinishCall: %v", iter, ferr)
 			}
 		}()

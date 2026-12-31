@@ -10,6 +10,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
+	relayapp "github.com/mochyai/mochy/internal/relay/app"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -42,6 +43,12 @@ func (s *Service) Connect(ctx context.Context, c Conn, t domain.Transport, n dom
 	if v != hello.Version {
 		return 0, fmt.Errorf("%w: hello %d.%d not in range", domain.ErrProtocolUnsupported, hello.Version.Major, hello.Version.Minor)
 	}
+	if s.conns.table.Draining() {
+		if cerr := c.Close(CloseReconnect); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+			slog.WarnContext(ctx, "machine: close connection during drain", "machine_id", hello.Machine, "err", cerr)
+		}
+		return 0, ErrLeaseLost
+	}
 	bg := context.WithoutCancel(ctx)
 	wake, unsubscribe := s.wake.Subscribe(bg, MachineTopic(hello.Machine))
 	held, release := s.holds.Hold(bg, domain.LeaseKey(hello.Machine))
@@ -51,8 +58,28 @@ func (s *Service) Connect(ctx context.Context, c Conn, t domain.Transport, n dom
 		done()
 		return 0, err
 	}
-	if old := s.conns.put(hello.Machine, epoch, c, held, wake, done); old != nil {
-		_ = old.Close(CloseSuperseded)
+	installed, evicted, draining := s.conns.putIfOpen(hello.Machine, epoch, c, held, wake, done)
+	if !installed {
+		if draining {
+			dctx, dcancel := relayapp.DetachedContext(ctx, s.clock, cancelTimeout)
+			defer dcancel()
+			if derr := s.Disconnect(dctx, hello.Machine, epoch); derr != nil {
+				slog.WarnContext(dctx, "machine: release lease on draining connect", "machine_id", hello.Machine, "err", derr)
+			}
+			if cerr := c.Close(CloseReconnect); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+				slog.WarnContext(ctx, "machine: close connection during drain", "machine_id", hello.Machine, "err", cerr)
+			}
+			return 0, ErrLeaseLost
+		}
+		if cerr := c.Close(CloseSuperseded); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+			slog.WarnContext(ctx, "machine: close superseded connection", "machine_id", hello.Machine, "err", cerr)
+		}
+		return epoch, nil
+	}
+	if evicted != nil {
+		if cerr := evicted.Close(CloseSuperseded); cerr != nil && !errors.Is(cerr, ErrConnClosed) {
+			slog.WarnContext(ctx, "machine: close evicted connection", "machine_id", hello.Machine, "err", cerr)
+		}
 	}
 	return epoch, nil
 }

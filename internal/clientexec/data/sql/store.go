@@ -275,21 +275,11 @@ func (s *Store) RevokeSession(ctx context.Context, owner kernel.OwnerID, id doma
 	)
 	if err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
 		found = false
-		var (
-			gotEpoch int64
-			err      error
-		)
-		if instance != "" {
-			err = query.Of(snap).QueryRow(`
-				SELECT epoch FROM clientexec_sessions
-				WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
-			`, string(id), string(owner), string(instance)).Scan(&gotEpoch)
-		} else {
-			err = query.Of(snap).QueryRow(`
-				SELECT epoch FROM clientexec_sessions
-				WHERE executor_id = ? AND owner_id = ?
-			`, string(id), string(owner)).Scan(&gotEpoch)
-		}
+		var gotEpoch int64
+		err := query.Of(snap).QueryRow(`
+			SELECT epoch FROM clientexec_sessions
+			WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
+		`, string(id), string(owner), string(instance)).Scan(&gotEpoch)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
@@ -354,22 +344,10 @@ func (s *Store) RevokeSession(ctx context.Context, owner kernel.OwnerID, id doma
 }
 
 func deleteMatchingSessionTx(tx store.Tx, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID) (int64, error) {
-	q := query.Of(tx)
-	var (
-		res query.Result
-		err error
-	)
-	if instance != "" {
-		res, err = q.Exec(`
-			DELETE FROM clientexec_sessions
-			WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
-		`, string(id), string(owner), string(instance))
-	} else {
-		res, err = q.Exec(`
-			DELETE FROM clientexec_sessions
-			WHERE executor_id = ? AND owner_id = ?
-		`, string(id), string(owner))
-	}
+	res, err := query.Of(tx).Exec(`
+		DELETE FROM clientexec_sessions
+		WHERE executor_id = ? AND owner_id = ? AND instance_id = ?
+	`, string(id), string(owner), string(instance))
 	if err != nil {
 		return 0, err
 	}
@@ -445,24 +423,10 @@ func (s *Store) VerifyLocalAdmit(ctx context.Context, owner kernel.OwnerID, id d
 	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
 		sessionLive = false
 		callerLive = caller.Key == ""
-		var (
-			gotOwner        string
-			gotEpoch, expMs int64
-		)
-		rowOK := true
-		err := query.Of(snap).QueryRow(`
-			SELECT owner_id, epoch, expires_at_ms
-			FROM clientexec_sessions
-			WHERE executor_id = ?
-		`, string(id)).Scan(&gotOwner, &gotEpoch, &expMs)
-		if errors.Is(err, store.ErrNotFound) {
-			rowOK = false
-		} else if err != nil {
+		rowOK, err := sessionRowMatchesSnap(snap, owner, id, epoch, now)
+		if err != nil {
 			return err
-		} else {
-			rowOK = kernel.OwnerID(gotOwner) == owner && gotEpoch == epoch && expMs > now.UnixMilli()
 		}
-
 		keys := []string{domain.LeaseKey(id)}
 		if caller.Key != "" {
 			keys = append(keys, caller.Key)
@@ -482,6 +446,69 @@ func (s *Store) VerifyLocalAdmit(ctx context.Context, owner kernel.OwnerID, id d
 		return nil
 	})
 	return sessionLive, callerLive, err
+}
+
+// CheckHold verifies session liveness and checks whether any queued calls are
+// waiting for (id, epoch) inside a single read-only snapshot, avoiding write
+// transactions on idle tabs.
+func (s *Store) CheckHold(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, epoch int64, now time.Time) (bool, bool, error) {
+	var (
+		sessionLive bool
+		hasPending  bool
+	)
+	err := s.db.Read(ctx, func(_ context.Context, snap store.Snapshot) error {
+		sessionLive = false
+		hasPending = false
+		rowOK, err := sessionRowMatchesSnap(snap, owner, id, epoch, now)
+		if err != nil {
+			return err
+		}
+		if rowOK {
+			byKey, err := leaseMap(snap, s.db, []string{domain.LeaseKey(id)})
+			if err != nil {
+				return err
+			}
+			info, ok := byKey[domain.LeaseKey(id)]
+			sessionLive = ok && info.Live && info.Ref.Gen == epoch
+		}
+		if !sessionLive {
+			return nil
+		}
+		var one int64
+		err = query.Of(snap).QueryRow(`
+			SELECT 1 FROM clientexec_calls
+			WHERE executor_id = ? AND epoch = ? AND state = ?
+			LIMIT 1
+		`, string(id), epoch, int64(domain.CallQueued)).Scan(&one)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		hasPending = true
+		return nil
+	})
+	return sessionLive, hasPending, err
+}
+
+func sessionRowMatchesSnap(snap store.Snapshot, owner kernel.OwnerID, id domain.ExecutorID, epoch int64, now time.Time) (bool, error) {
+	var (
+		gotOwner        string
+		gotEpoch, expMs int64
+	)
+	err := query.Of(snap).QueryRow(`
+		SELECT owner_id, epoch, expires_at_ms
+		FROM clientexec_sessions
+		WHERE executor_id = ?
+	`, string(id)).Scan(&gotOwner, &gotEpoch, &expMs)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return kernel.OwnerID(gotOwner) == owner && gotEpoch == epoch && expMs > now.UnixMilli(), nil
 }
 
 func (s *Store) PurgeExpired(ctx context.Context, now, callCutoff time.Time) error {
@@ -652,6 +679,10 @@ func (s *Store) WatchExec(ctx context.Context, id domain.ExecutorID) (<-chan str
 
 func (s *Store) WatchCall(ctx context.Context, id domain.CallID) (<-chan struct{}, func()) {
 	return s.watch(ctx, callTopic(id))
+}
+
+func (s *Store) WatchLiveness(ctx context.Context) (<-chan struct{}, func()) {
+	return s.watch(ctx, store.LivenessTopic)
 }
 
 func (s *Store) watch(ctx context.Context, topic string) (<-chan struct{}, func()) {

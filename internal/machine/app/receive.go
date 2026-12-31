@@ -23,16 +23,10 @@ type coalescerKey struct {
 	callID  domain.CallID
 }
 
-type flushResult struct {
-	ended bool
-	err   error
-}
-
 type pendingFrame struct {
-	ctx  context.Context
-	conn Conn
-	f    domain.Frame
-	done chan flushResult
+	conn   Conn
+	f      domain.Frame
+	gapErr *error
 }
 
 // ReceiveFrame handles one body frame from conn, the connection of
@@ -40,14 +34,15 @@ type pendingFrame struct {
 // waiter in this process goes to memory while this process still holds the
 // machine's connection at f.Epoch; anything else is stored before the Ack.
 // Contiguous frames going to the DB body log are coalesced per call while the
-// first frame (Seq == 1) and terminal frames (End != nil) flush immediately;
-// daemon Acks are sent strictly after commit confirmation. When the holder
-// lease is lost nothing is stored or acked, and the daemon resends to the new
-// holder. A gap returns domain.ErrBodyGap unacked, and an oversized chunk
-// returns domain.ErrBodyTooLarge unacked. A call row that changed under the
-// frame (a cancel, a settle), in memory or stored, is read again once and the
-// frame judged against it; closing the connection for that would make the
-// daemon redial for a frame this process can store.
+// first two non-empty frames (e.g. RelayHead and first body chunk), Seq 1, and
+// terminal frames (End != nil) flush immediately; daemon Acks are sent
+// strictly after commit confirmation. When the holder lease is lost nothing is
+// stored or acked, and the daemon resends to the new holder. A gap returns
+// domain.ErrBodyGap unacked, and an oversized chunk returns
+// domain.ErrBodyTooLarge unacked. A call row that changed under the frame (a
+// cancel, a settle), in memory or stored, is read again once and the frame
+// judged against it; closing the connection for that would make the daemon
+// redial for a frame this process can store.
 func (s *Service) ReceiveFrame(ctx context.Context, conn Conn, f domain.Frame) error {
 	if w, ok := s.conns.waiter(f.CallID); ok && w.machine == f.From && f.Epoch >= w.epoch {
 		held, _, holding := s.conns.heldCtx(f.From, f.Epoch)
@@ -73,53 +68,64 @@ func (s *Service) receiveLogFrame(ctx context.Context, conn Conn, f domain.Frame
 	if f.End != nil {
 		co, existed := s.conns.takeCoalescer(key)
 		if !existed {
-			_, err := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
+			_, _, err := s.flushBatch(ctx, conn, []pendingFrame{{conn: conn, f: f}})
 			return err
 		}
-		if err := co.Submit(pendingFrame{ctx: ctx, conn: conn, f: f}, true); err != nil {
-			if errors.Is(err, relayapp.ErrCoalescerClosed) || errors.Is(err, domain.ErrBodyGap) {
-				if cerr := co.Close(); cerr != nil && !errors.Is(cerr, domain.ErrBodyGap) {
-					slog.WarnContext(ctx, "machine: close body coalescer after gap", "machine_id", f.From, "call_id", f.CallID, "err", cerr)
-				}
-				_, ferr := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
+		var gapErr error
+		err := co.SubmitAndWait(pendingFrame{conn: conn, f: f, gapErr: &gapErr})
+		cerr := co.Close()
+		if err != nil {
+			if errors.Is(err, relayapp.ErrCoalescerClosed) {
+				_, _, ferr := s.flushBatch(ctx, conn, []pendingFrame{{conn: conn, f: f}})
 				return ferr
 			}
-			if cerr := co.Close(); cerr != nil && !errors.Is(cerr, err) {
-				return errors.Join(err, cerr)
-			}
 			return err
 		}
-		return co.Close()
+		if gapErr != nil {
+			return gapErr
+		}
+		return cerr
 	}
-	if !s.heldHere(f.From, f.Epoch) {
+
+	held, _, holding := s.conns.heldCtx(f.From, f.Epoch)
+	if !holding || held.Err() != nil {
 		if co, existed := s.conns.takeCoalescer(key); existed {
 			if err := co.Close(); err != nil {
 				return err
 			}
 		}
-		_, err := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
+		_, _, err := s.flushBatch(ctx, conn, []pendingFrame{{conn: conn, f: f}})
 		return err
 	}
+
 	if f.Seq == 1 {
 		if old, existed := s.conns.takeCoalescer(key); existed {
 			if err := old.Close(); err != nil {
 				return err
 			}
 		}
-		co := s.newLogCoalescer(key)
-		s.conns.setCoalescer(key, co, len(f.Data) == 0)
-		return s.submitImmediate(ctx, conn, key, co, f)
 	}
-	co, created, seq1Empty := s.conns.getOrCreateCoalescer(key, func() *relayapp.Coalescer[pendingFrame] {
-		return s.newLogCoalescer(key)
+
+	entry, created := s.conns.getOrCreateCoalescer(key, func(e *coalescerEntry) *relayapp.Coalescer[pendingFrame] {
+		return s.newLogCoalescer(key, held, e)
 	})
-	if created || (f.Seq == 2 && seq1Empty) {
-		return s.submitImmediate(ctx, conn, key, co, f)
+	if created || f.Seq == 1 || entry.nonEmptyFlushed.Load() < 2 {
+		var gapErr error
+		err := entry.co.SubmitAndWait(pendingFrame{conn: conn, f: f, gapErr: &gapErr})
+		if err != nil {
+			s.dropCoalescer(key, entry.co)
+			if errors.Is(err, relayapp.ErrCoalescerClosed) {
+				_, _, ferr := s.flushBatch(ctx, conn, []pendingFrame{{conn: conn, f: f}})
+				return ferr
+			}
+			return err
+		}
+		return gapErr
 	}
-	if err := co.Submit(pendingFrame{ctx: ctx, conn: conn, f: f}, false); err != nil {
-		s.dropCoalescer(key, co)
-		if errors.Is(err, relayapp.ErrCoalescerClosed) || errors.Is(err, domain.ErrBodyGap) {
-			_, ferr := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
+	if err := entry.co.Submit(pendingFrame{conn: conn, f: f}, false); err != nil {
+		s.dropCoalescer(key, entry.co)
+		if errors.Is(err, relayapp.ErrCoalescerClosed) {
+			_, _, ferr := s.flushBatch(ctx, conn, []pendingFrame{{conn: conn, f: f}})
 			return ferr
 		}
 		return err
@@ -127,32 +133,20 @@ func (s *Service) receiveLogFrame(ctx context.Context, conn Conn, f domain.Frame
 	return nil
 }
 
-func (s *Service) submitImmediate(ctx context.Context, conn Conn, key coalescerKey, co *relayapp.Coalescer[pendingFrame], f domain.Frame) error {
-	done := make(chan flushResult, 1)
-	if err := co.Submit(pendingFrame{ctx: ctx, conn: conn, f: f, done: done}, true); err != nil {
-		s.dropCoalescer(key, co)
-		if errors.Is(err, relayapp.ErrCoalescerClosed) || errors.Is(err, domain.ErrBodyGap) {
-			_, ferr := s.flushBatch(ctx, conn, []pendingFrame{{ctx: ctx, conn: conn, f: f}})
-			return ferr
-		}
-		return err
-	}
-	res := <-done
-	if res.err != nil || res.ended {
-		s.dropCoalescer(key, co)
-	}
-	return res.err
-}
-
 func (s *Service) dropCoalescer(key coalescerKey, co *relayapp.Coalescer[pendingFrame]) {
 	s.conns.deleteCoalescerIf(key, co)
-	if err := co.Close(); err != nil && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, domain.ErrBodyGap) && !errors.Is(err, domain.ErrBodyTooLarge) {
+	closeCoalescer(key, co)
+}
+
+func closeCoalescer(key coalescerKey, co *relayapp.Coalescer[pendingFrame]) {
+	if err := co.Close(); err != nil && !errors.Is(err, ErrLeaseLost) && !errors.Is(err, domain.ErrBodyTooLarge) {
 		slog.Warn("machine: close body coalescer", "machine_id", key.machine, "call_id", key.callID, "err", err)
 	}
 }
 
-func (s *Service) newLogCoalescer(key coalescerKey) *relayapp.Coalescer[pendingFrame] {
-	return relayapp.NewCoalescer(
+func (s *Service) newLogCoalescer(key coalescerKey, held context.Context, entry *coalescerEntry) *relayapp.Coalescer[pendingFrame] {
+	var co *relayapp.Coalescer[pendingFrame]
+	co = relayapp.NewCoalescer(
 		s.clock,
 		logCoalesceWindow,
 		logCoalesceMaxItems,
@@ -160,25 +154,45 @@ func (s *Service) newLogCoalescer(key coalescerKey) *relayapp.Coalescer[pendingF
 		func(pf pendingFrame) int64 { return int64(len(pf.f.Data)) },
 		func(batch []pendingFrame) error {
 			last := batch[len(batch)-1]
-			ended, err := s.flushBatch(last.ctx, last.conn, batch)
-			res := flushResult{ended: ended, err: err}
-			for _, item := range batch {
-				if item.done != nil {
-					item.done <- res
-				}
+			ended, nonEmpty, err := s.flushBatch(held, last.conn, batch)
+			if err != nil && held.Err() != nil {
+				err = ErrLeaseLost
 			}
-			return err
+			if errors.Is(err, domain.ErrBodyGap) {
+				// Recoverable gap: report to any waiting submitter without
+				// Acking and keep the coalescer alive for the daemon's resend.
+				for _, item := range batch {
+					if item.gapErr != nil {
+						*item.gapErr = err
+					}
+				}
+				return nil
+			}
+			if err != nil {
+				s.conns.deleteCoalescerIf(key, co)
+				return err
+			}
+			if nonEmpty > 0 {
+				entry.nonEmptyFlushed.Add(int32(nonEmpty))
+			}
+			if ended && s.conns.deleteCoalescerIf(key, co) {
+				go closeCoalescer(key, co)
+			}
+			return nil
 		},
 	)
+	return co
 }
 
 // flushBatch classifies and stores a contiguous batch of frames for one
 // (machine, epoch, callID) in a single transaction, and sends the daemon Ack
 // strictly after commit confirmation.
-func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFrame) (ended bool, err error) {
+func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFrame) (ended bool, nonEmptyAppended int, err error) {
 	first := batch[0].f
+	frames := make([]domain.Frame, len(batch))
 	maxSeq := first.Seq
-	for _, item := range batch[1:] {
+	for i, item := range batch {
+		frames[i] = item.f
 		if item.f.Seq > maxSeq {
 			maxSeq = item.f.Seq
 		}
@@ -195,7 +209,7 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 		}
 	}
 	judge := func(tx Tx) error {
-		ackSeq, hasAck, drop, callerLost, ended = 0, false, false, false, false
+		ackSeq, hasAck, drop, callerLost, ended, nonEmptyAppended = 0, false, false, false, false, 0
 		c, ver, err := tx.GetCall(ctx, first.CallID)
 		if errors.Is(err, ErrNotFound) {
 			ackSeq, hasAck, drop, ended = maxSeq, true, true, true
@@ -222,30 +236,10 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 		}
 		head := c.BodyHead()
 		base := c.BaseOffset()
-		var (
-			toAppend     []domain.BodyChunk
-			endedInBatch bool
-		)
-		for _, item := range batch {
-			f := item.f
-			if endedInBatch {
-				recordAck(f.Seq)
-				continue
-			}
-			var v domain.Verdict
-			if len(toAppend) == 0 {
-				v = domain.Classify(c, head, false, f)
-			} else {
-				next := domain.DaemonSeq(base, head+kernel.Seq(len(toAppend))) + 1
-				switch {
-				case f.Seq < next:
-					v = domain.Verdict{Kind: domain.VerdictDupAck}
-				case f.Seq > next:
-					v = domain.Verdict{Kind: domain.VerdictGap}
-				default:
-					v = domain.Verdict{Kind: domain.VerdictAppend, Base: base}
-				}
-			}
+		verdicts := domain.ClassifyBatch(c, head, frames)
+		var toAppend []domain.BodyChunk
+		for i, v := range verdicts {
+			f := frames[i]
 			switch v.Kind {
 			case domain.VerdictGap:
 				return domain.ErrBodyGap
@@ -272,10 +266,10 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 					return domain.ErrBodyGap
 				}
 				toAppend = append(toAppend, domain.BodyChunk{Seq: logSeq, Data: f.Data, End: f.End})
-				recordAck(f.Seq)
-				if f.End != nil {
-					endedInBatch = true
+				if len(f.Data) > 0 {
+					nonEmptyAppended++
 				}
+				recordAck(f.Seq)
 			}
 		}
 		if len(toAppend) == 0 {
@@ -288,7 +282,7 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 		return nil
 	}
 	if err := s.doJudging(ctx, judge); err != nil {
-		return false, err
+		return false, 0, err
 	}
 	if hasAck {
 		err = conn.Ack(ctx, first.CallID, ackSeq, drop)
@@ -296,7 +290,7 @@ func (s *Service) flushBatch(ctx context.Context, conn Conn, batch []pendingFram
 	if callerLost {
 		err = errors.Join(err, conn.SendCancel(ctx, first.CallID))
 	}
-	return ended, err
+	return ended, nonEmptyAppended, err
 }
 
 // doJudging runs fn, and once more when the call row it saved changed under

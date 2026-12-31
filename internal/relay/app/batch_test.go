@@ -201,3 +201,58 @@ func TestCoalescerPreservesOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCoalescerSubmitAndWaitFailsWithoutDeadlockOnPriorBatchError(t *testing.T) {
+	t.Parallel()
+	clk := logicalclock.New(time.Unix(1000, 0))
+
+	boom := errors.New("prior batch failed")
+	inFlush := make(chan struct{})
+	releaseFlush := make(chan struct{})
+	var calls atomic.Int32
+
+	c := relayapp.NewCoalescer(clk, 0, 2, 100, func(s string) int64 {
+		return int64(len(s))
+	}, func(_ []string) error {
+		if calls.Add(1) == 1 {
+			close(inFlush)
+			<-releaseFlush
+			return boom
+		}
+		return nil
+	})
+
+	// Item 1 enters the blocked first flush.
+	if err := c.Submit("first", false); err != nil {
+		t.Fatal(err)
+	}
+	<-inFlush
+
+	// Enqueue a waiting caller while batch 1 is still in flight.
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- c.SubmitAndWait("second")
+	}()
+	// Ensure a second waiter queued behind it also unblocks cleanly.
+	waitDone2 := make(chan error, 1)
+	go func() {
+		waitDone2 <- c.SubmitAndWait("third")
+	}()
+
+	close(releaseFlush)
+
+	for i, ch := range []chan error{waitDone, waitDone2} {
+		if err := <-ch; !errors.Is(err, boom) {
+			t.Fatalf("waiter %d err = %v, want boom", i+1, err)
+		}
+	}
+	if err := c.SubmitAndWait("after-err"); !errors.Is(err, boom) {
+		t.Fatalf("SubmitAndWait after error = %v, want boom", err)
+	}
+	if err := c.Close(); !errors.Is(err, boom) {
+		t.Fatalf("Close = %v, want boom", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("flush calls = %d, want 1", got)
+	}
+}

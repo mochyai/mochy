@@ -133,6 +133,7 @@ func (s Session) LeaseRef() kernel.LeaseRef {
 
 // CallSpec describes a single upstream HTTP call executed by a browser tab.
 type CallSpec struct {
+	RequestID      kernel.RequestID
 	Method         string
 	URL            string
 	AllowedBaseURL string

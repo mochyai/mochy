@@ -1,17 +1,15 @@
-package app_test
+package app
 
 import (
 	"bytes"
 	"errors"
 	"sync"
 	"testing"
-
-	relayapp "github.com/mochyai/mochy/internal/relay/app"
 )
 
-func TestByteQueueFIFOCopyAndFinish(t *testing.T) {
+func TestByteQueueFIFOCopyAndClose(t *testing.T) {
 	t.Parallel()
-	q := relayapp.NewByteQueue(16)
+	q := newByteQueue(16)
 
 	if _, _, _, ok := q.Pop(); ok {
 		t.Fatal("empty open queue should return ok=false")
@@ -32,10 +30,10 @@ func TestByteQueueFIFOCopyAndFinish(t *testing.T) {
 	if overflow || !accepted {
 		t.Fatalf("Push(world) = (%v, %v), want (false, true)", overflow, accepted)
 	}
-	q.Finish()
+	q.Close()
 
 	if overflow, accepted := q.Push([]byte("late")); overflow || accepted {
-		t.Fatalf("Push after Finish = (%v, %v), want (false, false)", overflow, accepted)
+		t.Fatalf("Push after Close = (%v, %v), want (false, false)", overflow, accepted)
 	}
 
 	data, done, err, ok := q.Pop()
@@ -54,7 +52,7 @@ func TestByteQueueFIFOCopyAndFinish(t *testing.T) {
 
 func TestByteQueueDrainsBeforeFailAndPreservesErrOnClose(t *testing.T) {
 	t.Parallel()
-	q := relayapp.NewByteQueue(64)
+	q := newByteQueue(64)
 	q.Push([]byte("a"))
 	q.Push([]byte("b"))
 	boom := errors.New("stream broke")
@@ -75,7 +73,7 @@ func TestByteQueueDrainsBeforeFailAndPreservesErrOnClose(t *testing.T) {
 
 func TestByteQueueOverflowClosesAndWakes(t *testing.T) {
 	t.Parallel()
-	q := relayapp.NewByteQueue(10)
+	q := newByteQueue(10)
 	if overflow, accepted := q.Push([]byte("123456")); overflow || !accepted {
 		t.Fatalf("Push 6B = (%v, %v), want (false, true)", overflow, accepted)
 	}
@@ -90,24 +88,22 @@ func TestByteQueueOverflowClosesAndWakes(t *testing.T) {
 		t.Fatal("expected Notify after overflow")
 	}
 
-	// Queue is now closed; even a small push is rejected without overflow.
 	if overflow, accepted := q.Push([]byte("x")); overflow || accepted {
 		t.Fatalf("Push after overflow = (%v, %v), want (false, false)", overflow, accepted)
 	}
-	// Prior chunk still drains before terminal ErrByteQueueOverflow.
 	data, done, err, ok := q.Pop()
 	if !ok || done || err != nil || string(data) != "123456" {
 		t.Fatalf("Pop 1 = (%q, %v, %v, %v)", data, done, err, ok)
 	}
 	data, done, err, ok = q.Pop()
-	if !ok || !done || !errors.Is(err, relayapp.ErrByteQueueOverflow) || data != nil {
-		t.Fatalf("Pop 2 = (%q, %v, %v, %v), want (nil, true, ErrByteQueueOverflow, true)", data, done, err, ok)
+	if !ok || !done || !errors.Is(err, errByteQueueOverflow) || data != nil {
+		t.Fatalf("Pop 2 = (%q, %v, %v, %v), want (nil, true, errByteQueueOverflow, true)", data, done, err, ok)
 	}
 }
 
 func TestByteQueueConcurrentProducerConsumer(t *testing.T) {
 	t.Parallel()
-	q := relayapp.NewByteQueue(1 << 20)
+	q := newByteQueue(1 << 20)
 	var want bytes.Buffer
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -119,7 +115,7 @@ func TestByteQueueConcurrentProducerConsumer(t *testing.T) {
 				return
 			}
 		}
-		q.Finish()
+		q.Close()
 	})
 
 	var got bytes.Buffer

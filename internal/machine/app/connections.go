@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/domain"
@@ -13,8 +14,8 @@ import (
 )
 
 type coalescerEntry struct {
-	co        *relayapp.Coalescer[pendingFrame]
-	seq1Empty bool
+	co              *relayapp.Coalescer[pendingFrame]
+	nonEmptyFlushed atomic.Int32
 }
 
 // Connections is the in-process table of daemon connections this process
@@ -39,26 +40,22 @@ func newConnections() *Connections {
 // StartDrain marks this process's connection table as draining.
 func (t *Connections) StartDrain() { t.table.StartDrain() }
 
-// Draining reports whether StartDrain has been called.
-func (t *Connections) Draining() bool { return t.table.Draining() }
-
-// put records conn as the holder of epoch, Held by held and done and woken
-// by wake, and returns the connection it replaces, which the caller
-// closes. The replaced entry's Hold, or this one's when it lost, ends.
-func (t *Connections) put(id kernel.MachineID, epoch domain.Epoch, c Conn, held context.Context, wake <-chan struct{}, done func()) Conn {
-	replaced, hasReplaced := t.table.Put(id, int64(epoch), c, held, wake, done)
-	if !hasReplaced {
-		return nil
+// putIfOpen records c as the holder of epoch when this process is not draining
+// and no newer epoch is already held. It returns whether c was installed, any
+// evicted prior connection for the caller to close, and whether drain rejected
+// the connection.
+func (t *Connections) putIfOpen(id kernel.MachineID, epoch domain.Epoch, c Conn, held context.Context, wake <-chan struct{}, done func()) (installed bool, evicted Conn, draining bool) {
+	var hasEvicted bool
+	installed, evicted, hasEvicted, draining = t.table.PutIfOpen(id, int64(epoch), c, held, wake, done)
+	if !installed {
+		return false, nil, draining
 	}
-	if _, curEpoch, ok := t.table.Get(id); ok && curEpoch > int64(epoch) {
-		return c
+	if hasEvicted {
+		t.abortEphemeralBefore(id, epoch)
+		t.closeCoalescersBefore(id, epoch)
+		return true, evicted, false
 	}
-	t.abortEphemeralBefore(id, epoch)
-	t.closeCoalescersBefore(id, epoch)
-	if replaced != c {
-		return replaced
-	}
-	return nil
+	return true, nil, false
 }
 
 // heldCtx is the Hold ctx and the machine-topic wakeups of id's connection
@@ -112,23 +109,16 @@ func (t *Connections) abortEphemeralBefore(id kernel.MachineID, epoch domain.Epo
 	}
 }
 
-func (t *Connections) setCoalescer(key coalescerKey, co *relayapp.Coalescer[pendingFrame], seq1Empty bool) {
-	t.mu.Lock()
-	t.coalescers[key] = &coalescerEntry{co: co, seq1Empty: seq1Empty}
-	t.mu.Unlock()
-}
-
-func (t *Connections) getOrCreateCoalescer(key coalescerKey, build func() *relayapp.Coalescer[pendingFrame]) (*relayapp.Coalescer[pendingFrame], bool, bool) {
+func (t *Connections) getOrCreateCoalescer(key coalescerKey, build func(*coalescerEntry) *relayapp.Coalescer[pendingFrame]) (*coalescerEntry, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if e, ok := t.coalescers[key]; ok {
-		seq1Empty := e.seq1Empty
-		e.seq1Empty = false
-		return e.co, false, seq1Empty
+		return e, false
 	}
-	co := build()
-	t.coalescers[key] = &coalescerEntry{co: co}
-	return co, true, false
+	e := &coalescerEntry{}
+	e.co = build(e)
+	t.coalescers[key] = e
+	return e, true
 }
 
 func (t *Connections) takeCoalescer(key coalescerKey) (*relayapp.Coalescer[pendingFrame], bool) {
@@ -152,6 +142,19 @@ func (t *Connections) deleteCoalescerIf(key coalescerKey, target *relayapp.Coale
 		return true
 	}
 	return false
+}
+
+func (t *Connections) closeCallCoalescer(id kernel.MachineID, cid domain.CallID) {
+	t.mu.Lock()
+	var list []*relayapp.Coalescer[pendingFrame]
+	for k, e := range t.coalescers {
+		if k.machine == id && k.callID == cid {
+			list = append(list, e.co)
+			delete(t.coalescers, k)
+		}
+	}
+	t.mu.Unlock()
+	closeCoalescerList(id, list)
 }
 
 func (t *Connections) closeCoalescers(id kernel.MachineID, epoch domain.Epoch) {

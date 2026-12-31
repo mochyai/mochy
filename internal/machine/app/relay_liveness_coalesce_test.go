@@ -250,57 +250,61 @@ func TestCoalescedLogBatchCommitsTogetherAndAcksStrictlyAfterCommit(t *testing.T
 		done := streamAsync(t, b, req)
 		waitSent(t, c, 1)
 
-		// Frame 1 flushes immediately (0ms TTFT) and acks seq 1.
+		// Frames 1 and 2 flush immediately (0ms TTFT for head + first body chunk)
+		// and ack seq 1 and seq 2.
 		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "head-", nil)); err != nil {
 			t.Fatalf("frame 1: %v", err)
 		}
-		if _, _, acks, _ := c.snapshot(); len(acks) != 1 || acks[0].Seq != 1 || acks[0].Drop {
-			t.Fatalf("acks after frame 1 = %+v, want [{Seq:1}]", acks)
+		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "first-", nil)); err != nil {
+			t.Fatalf("frame 2: %v", err)
+		}
+		if _, _, acks, _ := c.snapshot(); len(acks) != 2 || acks[0].Seq != 1 || acks[1].Seq != 2 {
+			t.Fatalf("acks after frames 1..2 = %+v, want [{Seq:1} {Seq:2}]", acks)
 		}
 
-		// Frames 2..4 coalesce in memory until the 15ms window elapses.
+		// Frames 3..5 coalesce in memory until the 15ms window elapses.
 		for i, txt := range []string{"a", "b", "c"} {
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, kernel.Seq(i+2), txt, nil)); err != nil {
-				t.Fatalf("frame %d: %v", i+2, err)
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, kernel.Seq(i+3), txt, nil)); err != nil {
+				t.Fatalf("frame %d: %v", i+3, err)
 			}
 		}
-		if _, _, acks, _ := c.snapshot(); len(acks) != 1 {
-			t.Fatalf("frames 2..4 acked before commit: %+v", acks)
+		if _, _, acks, _ := c.snapshot(); len(acks) != 2 {
+			t.Fatalf("frames 3..5 acked before commit: %+v", acks)
 		}
 
 		// Fire the 15ms coalescing window: all 3 frames commit in ONE batch and
-		// emit ONE ack (seq 4) strictly after commit.
+		// emit ONE ack (seq 5) strictly after commit.
 		advanceCoalesceWindow(t, w.clock)
-		waitAcks(t, c, 2)
+		waitAcks(t, c, 3)
 
 		_, _, acks, _ := c.snapshot()
-		if len(acks) != 2 || acks[1].Seq != 4 || acks[1].Drop {
-			t.Fatalf("acks after batch = %+v, want [{Seq:1} {Seq:4}]", acks)
+		if len(acks) != 3 || acks[2].Seq != 5 || acks[2].Drop {
+			t.Fatalf("acks after batch = %+v, want [{Seq:1} {Seq:2} {Seq:5}]", acks)
 		}
 		mu.Lock()
 		gotBatches := append([]int(nil), batchSizes...)
 		gotAcksAtAppend := append([]int(nil), acksAtAppend...)
 		mu.Unlock()
-		if len(gotBatches) != 2 || gotBatches[0] != 1 || gotBatches[1] != 3 {
-			t.Fatalf("AppendChunks batch sizes = %v, want [1 3]", gotBatches)
+		if len(gotBatches) != 3 || gotBatches[0] != 1 || gotBatches[1] != 1 || gotBatches[2] != 3 {
+			t.Fatalf("AppendChunks batch sizes = %v, want [1 1 3]", gotBatches)
 		}
-		// During batch 2's AppendChunks (before commit), ack count was still 1
-		// (only seq 1 was acked; seq 4 had NOT been acked yet).
-		if gotAcksAtAppend[0] != 0 || gotAcksAtAppend[1] != 1 {
-			t.Fatalf("acks observed inside AppendChunks before commit = %v, want [0 1]", gotAcksAtAppend)
+		// During batch 3's AppendChunks (before commit), ack count was still 2
+		// (only seq 1..2 were acked; seq 5 had NOT been acked yet).
+		if gotAcksAtAppend[0] != 0 || gotAcksAtAppend[1] != 1 || gotAcksAtAppend[2] != 2 {
+			t.Fatalf("acks observed inside AppendChunks before commit = %v, want [0 1 2]", gotAcksAtAppend)
 		}
 
-		// Terminal frame 5 flushes immediately and completes the stream.
-		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 5, "!", completed())); err != nil {
-			t.Fatalf("frame 5: %v", err)
+		// Terminal frame 6 flushes immediately and completes the stream.
+		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 6, "!", completed())); err != nil {
+			t.Fatalf("frame 6: %v", err)
 		}
 		got := <-done
 		if got.err != nil {
 			t.Fatalf("stream err = %v", got.err)
 		}
 		data, end := checkBody(t, got.chunks)
-		if data != "head-abc!" || end != domain.Completed() {
-			t.Fatalf("got %q %+v, want \"head-abc!\" Completed", data, end)
+		if data != "head-first-abc!" || end != domain.Completed() {
+			t.Fatalf("got %q %+v, want \"head-first-abc!\" Completed", data, end)
 		}
 	})
 }
@@ -330,20 +334,23 @@ func TestCoalescedLogBatchDoesNotAckOnLeaseLossAndResumesOnReconnect(t *testing.
 			return len(calls) >= 1
 		})
 
-		// Frame 1 commits and acks seq 1.
+		// Frames 1 and 2 commit and ack immediately (head + first body chunk).
 		if err := a.ReceiveFrame(t.Context(), oldConn, frame(id, e1, req.CallID, 1, "one-", nil)); err != nil {
 			t.Fatalf("frame 1: %v", err)
 		}
-		if _, _, acks, _ := oldConn.snapshot(); len(acks) != 1 || acks[0].Seq != 1 {
-			t.Fatalf("acks after frame 1 = %+v", acks)
-		}
-
-		// Queue frames 2 and 3 into the coalescer on old-holder.
 		if err := a.ReceiveFrame(t.Context(), oldConn, frame(id, e1, req.CallID, 2, "two-", nil)); err != nil {
 			t.Fatalf("frame 2: %v", err)
 		}
+		if _, _, acks, _ := oldConn.snapshot(); len(acks) != 2 || acks[1].Seq != 2 {
+			t.Fatalf("acks after frames 1..2 = %+v", acks)
+		}
+
+		// Queue frames 3 and 4 into the coalescer on old-holder.
 		if err := a.ReceiveFrame(t.Context(), oldConn, frame(id, e1, req.CallID, 3, "three-", nil)); err != nil {
 			t.Fatalf("frame 3: %v", err)
+		}
+		if err := a.ReceiveFrame(t.Context(), oldConn, frame(id, e1, req.CallID, 4, "four-", nil)); err != nil {
+			t.Fatalf("frame 4: %v", err)
 		}
 
 		// New holder steals the machine lease before old-holder's batch flushes.
@@ -351,25 +358,25 @@ func TestCoalescedLogBatchDoesNotAckOnLeaseLossAndResumesOnReconnect(t *testing.
 		e2 := w.reconnect(b, id, newConn, req.CallID)
 		w.hold(b, id, e2)
 
-		// Advance the coalescer window so the background flush of [2, 3] runs
+		// Advance the coalescer window so the background flush of [3, 4] runs
 		// against the stolen lease: it must fail closed with ErrLeaseLost and
-		// NEVER ack frames 2 or 3.
+		// NEVER ack frames 3 or 4.
 		advanceCoalesceWindow(t, w.clock)
 
-		// Frame 4 (End) hits the latched error (or fails on the stolen lease)
+		// Frame 5 (End) hits the latched error (or fails on the stolen lease)
 		// with ErrLeaseLost and does not ack.
-		if err := a.ReceiveFrame(t.Context(), oldConn, frame(id, e1, req.CallID, 4, "four", completed())); !errors.Is(err, app.ErrLeaseLost) {
+		if err := a.ReceiveFrame(t.Context(), oldConn, frame(id, e1, req.CallID, 5, "five", completed())); !errors.Is(err, app.ErrLeaseLost) {
 			t.Fatalf("stale holder End frame err = %v, want ErrLeaseLost", err)
 		}
-		if _, _, acks, _ := oldConn.snapshot(); len(acks) != 1 || acks[0].Seq != 1 {
+		if _, _, acks, _ := oldConn.snapshot(); len(acks) != 2 || acks[1].Seq != 2 {
 			t.Fatalf("stale holder acked uncommitted frames: %+v", acks)
 		}
 
-		// Daemon resends unacked frames 2..4 to new-holder; call completes cleanly.
+		// Daemon resends unacked frames 3..5 to new-holder; call completes cleanly.
 		for _, f := range []domain.Frame{
-			frame(id, e2, req.CallID, 2, "two-", nil),
 			frame(id, e2, req.CallID, 3, "three-", nil),
-			frame(id, e2, req.CallID, 4, "four", completed()),
+			frame(id, e2, req.CallID, 4, "four-", nil),
+			frame(id, e2, req.CallID, 5, "five", completed()),
 		} {
 			if err := b.ReceiveFrame(t.Context(), newConn, f); err != nil {
 				t.Fatalf("resend seq %d: %v", f.Seq, err)
@@ -380,8 +387,8 @@ func TestCoalescedLogBatchDoesNotAckOnLeaseLossAndResumesOnReconnect(t *testing.
 			t.Fatalf("stream err = %v", got.err)
 		}
 		data, end := checkBody(t, got.chunks)
-		if data != "one-two-three-four" || end != domain.Completed() {
-			t.Fatalf("got %q %+v, want \"one-two-three-four\" Completed", data, end)
+		if data != "one-two-three-four-five" || end != domain.Completed() {
+			t.Fatalf("got %q %+v, want \"one-two-three-four-five\" Completed", data, end)
 		}
 	})
 }
@@ -546,38 +553,42 @@ func TestCoalescedLogGapRecoveryAndMonotonicAck(t *testing.T) {
 			done := streamAsync(t, caller, req)
 			waitSent(t, c, 1)
 
-			// Frame 1 commits and creates the call coalescer.
+			// Frames 1 and 2 commit immediately so frame 3+ enter async coalescing.
 			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "a", nil)); err != nil {
 				t.Fatalf("frame 1: %v", err)
 			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "b", nil)); err != nil {
+				t.Fatalf("frame 2: %v", err)
+			}
 			beforeGapReads := getCount(req.CallID)
 
-			// Out-of-order frame 4 fails async coalesced flush with ErrBodyGap (unacked).
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "d", nil)); err != nil {
-				t.Fatalf("frame 4 submit: %v", err)
+			// Out-of-order frame 5 hits recoverable ErrBodyGap on async flush without
+			// closing the coalescer or Acking.
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 5, "e", nil)); err != nil {
+				t.Fatalf("frame 5 submit: %v", err)
 			}
 			advanceCoalesceWindow(t, w.clock)
 			testkit.Eventually(t, "async gap flush judged", testkit.Patience, func() bool {
 				return getCount(req.CallID) > beforeGapReads
 			})
 
-			// Deliver missing seq 2, 3, and End 4: must recover and not drop seq 2.
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "b", nil)); err != nil {
-				t.Fatalf("frame 2 after gap: %v", err)
-			}
+			// Deliver missing seq 3, 4, and End 5: coalescer stays alive and processes them.
 			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "c", nil)); err != nil {
 				t.Fatalf("frame 3 after gap: %v", err)
 			}
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "d", completed())); err != nil {
-				t.Fatalf("frame 4 End after gap: %v", err)
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "d", nil)); err != nil {
+				t.Fatalf("frame 4 after gap: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 5, "e", completed())); err != nil {
+				t.Fatalf("frame 5 End after gap: %v", err)
 			}
 			got := <-done
 			if got.err != nil {
 				t.Fatalf("stream err = %v", got.err)
 			}
 			data, end := checkBody(t, got.chunks)
-			if data != "abcd" || end != domain.Completed() {
-				t.Fatalf("got %q %+v, want \"abcd\" Completed", data, end)
+			if data != "abcde" || end != domain.Completed() {
+				t.Fatalf("got %q %+v, want \"abcde\" Completed", data, end)
 			}
 		})
 
@@ -589,6 +600,9 @@ func TestCoalescedLogGapRecoveryAndMonotonicAck(t *testing.T) {
 			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "p", nil)); err != nil {
 				t.Fatalf("frame 1: %v", err)
 			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "q", nil)); err != nil {
+				t.Fatalf("frame 2: %v", err)
+			}
 			beforeGapReads := getCount(req.CallID)
 
 			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 5, "gap", nil)); err != nil {
@@ -599,16 +613,16 @@ func TestCoalescedLogGapRecoveryAndMonotonicAck(t *testing.T) {
 				return getCount(req.CallID) > beforeGapReads
 			})
 
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "q", completed())); err != nil {
-				t.Fatalf("frame 2 End after gap: %v", err)
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "r", completed())); err != nil {
+				t.Fatalf("frame 3 End after gap: %v", err)
 			}
 			got := <-done
 			if got.err != nil {
 				t.Fatalf("stream err = %v", got.err)
 			}
 			data, end := checkBody(t, got.chunks)
-			if data != "pq" || end != domain.Completed() {
-				t.Fatalf("got %q %+v, want \"pq\" Completed", data, end)
+			if data != "pqr" || end != domain.Completed() {
+				t.Fatalf("got %q %+v, want \"pqr\" Completed", data, end)
 			}
 		})
 
@@ -617,42 +631,202 @@ func TestCoalescedLogGapRecoveryAndMonotonicAck(t *testing.T) {
 			done := streamAsync(t, caller, req)
 			waitSent(t, c, 3)
 
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "x", nil)); err != nil {
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "w", nil)); err != nil {
 				t.Fatalf("frame 1: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "x", nil)); err != nil {
+				t.Fatalf("frame 2: %v", err)
 			}
 			_, _, beforeAcks, _ := c.snapshot()
 			baseAckCount := len(beforeAcks)
 
-			// Coalesce [Seq 2, Seq 3, Seq 2 (dup)] into one batch.
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "y", nil)); err != nil {
-				t.Fatalf("frame 2: %v", err)
-			}
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "z", nil)); err != nil {
+			// Coalesce [Seq 3, Seq 4, Seq 3 (dup)] into one batch.
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "y", nil)); err != nil {
 				t.Fatalf("frame 3: %v", err)
 			}
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "y", nil)); err != nil {
-				t.Fatalf("dup frame 2: %v", err)
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "z", nil)); err != nil {
+				t.Fatalf("frame 4: %v", err)
+			}
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, "y", nil)); err != nil {
+				t.Fatalf("dup frame 3: %v", err)
 			}
 			advanceCoalesceWindow(t, w.clock)
 			waitAcks(t, c, baseAckCount+1)
 
 			_, _, acks, _ := c.snapshot()
 			lastAck := acks[len(acks)-1]
-			if lastAck.ID != req.CallID || lastAck.Seq != 3 || lastAck.Drop {
-				t.Fatalf("batch ack = %+v, want {ID:%s Seq:3 Drop:false}", lastAck, req.CallID)
+			if lastAck.ID != req.CallID || lastAck.Seq != 4 || lastAck.Drop {
+				t.Fatalf("batch ack = %+v, want {ID:%s Seq:4 Drop:false}", lastAck, req.CallID)
 			}
 
-			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 4, "", completed())); err != nil {
-				t.Fatalf("frame 4 End: %v", err)
+			if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 5, "", completed())); err != nil {
+				t.Fatalf("frame 5 End: %v", err)
 			}
 			got := <-done
 			if got.err != nil {
 				t.Fatalf("stream err = %v", got.err)
 			}
 			data, end := checkBody(t, got.chunks)
-			if data != "xyz" || end != domain.Completed() {
-				t.Fatalf("got %q %+v, want \"xyz\" Completed", data, end)
+			if data != "wxyz" || end != domain.Completed() {
+				t.Fatalf("got %q %+v, want \"wxyz\" Completed", data, end)
 			}
 		})
+	})
+}
+
+// Dead or taken-over callers must be rejected at enqueue time in both
+// startLocal and startRemote without creating a call row or sending to the daemon.
+func TestDeadCallerRejectedAtEnqueueLocalAndRemote(t *testing.T) {
+	onEngines(t, func(t *testing.T, w *world) {
+		a, b := w.process("holder"), w.process("caller")
+		id := w.local(a)
+		c := &conn{}
+		epoch := w.connect(a, id, c)
+		w.hold(a, id, epoch)
+
+		holdRelayCaller(w)
+		w.fenceCaller()
+		staleCaller := relayCaller
+
+		for _, tc := range []struct {
+			name string
+			svc  *app.Service
+			cid  domain.CallID
+		}{
+			{"startLocal", a, "c-enqueue-dead-local"},
+			{"startRemote", b, "c-enqueue-dead-remote"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := execReq(tc.cid, id)
+				req.Caller = staleCaller
+				var gotErr error
+				for _, err := range tc.svc.Invoke(t.Context(), req) {
+					if err != nil {
+						gotErr = err
+						break
+					}
+				}
+				if !errors.Is(gotErr, domain.ErrCallerLost) {
+					t.Fatalf("%s err = %v, want domain.ErrCallerLost", tc.name, gotErr)
+				}
+				if calls, _, _, _ := c.snapshot(); len(calls) != 0 {
+					t.Fatalf("%s sent %d calls to daemon, want 0", tc.name, len(calls))
+				}
+				if _, _, err := w.reader().GetCall(t.Context(), tc.cid); !errors.Is(err, app.ErrNotFound) {
+					t.Fatalf("%s GetCall = %v, want ErrNotFound (call must not be persisted)", tc.name, err)
+				}
+			})
+		}
+	})
+}
+
+// OpHTTPRelay must flush both RelayHead AND the first body chunk immediately
+// (0ms coalescing delay) for both protocol < 1.4 and protocol >= 1.4 (where
+// Seq 1 is an empty write-progress frame), while subsequent chunks coalesce.
+func TestHTTPRelayFirstBodyChunkFlushesImmediately(t *testing.T) {
+	onEngines(t, func(t *testing.T, w *world) {
+		a, caller := w.process("holder"), w.process("caller")
+		id := w.local(a)
+		c := &conn{}
+		epoch := w.connect(a, id, c)
+		w.hold(a, id, epoch)
+
+		for _, tc := range []struct {
+			name       string
+			cid        domain.CallID
+			emptySeq1  bool
+			wantSentNo int
+		}{
+			{"proto_pre_1_4", "c-ttft-pre14", false, 1},
+			{"proto_1_4_empty_seq1", "c-ttft-14", true, 2},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := execReq(tc.cid, id)
+				req.Op = domain.Op{Kind: domain.OpHTTPRelay, Payload: []byte(`{"method":"GET","url":"https://api.example.com/v1"}`)}
+				done := streamAsync(t, caller, req)
+				waitSent(t, c, tc.wantSentNo)
+
+				_, _, beforeAcks, _ := c.snapshot()
+				baseAcks := len(beforeAcks)
+
+				seq := kernel.Seq(1)
+				if tc.emptySeq1 {
+					if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, seq, "", nil)); err != nil {
+						t.Fatalf("empty seq 1: %v", err)
+					}
+					if _, _, acks, _ := c.snapshot(); len(acks) != baseAcks+1 || acks[len(acks)-1].Seq != seq {
+						t.Fatalf("empty seq 1 was not flushed immediately: %+v", acks[baseAcks:])
+					}
+					seq++
+				}
+
+				// First non-empty frame: RelayHead JSON -> must flush & Ack immediately.
+				headSeq := seq
+				if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, headSeq, `{"status":200}`, nil)); err != nil {
+					t.Fatalf("head frame: %v", err)
+				}
+				if _, _, acks, _ := c.snapshot(); acks[len(acks)-1].Seq != headSeq {
+					t.Fatalf("RelayHead was not flushed immediately: %+v", acks[baseAcks:])
+				}
+				seq++
+
+				// Second non-empty frame: first body chunk -> must ALSO flush & Ack immediately (0ms TTFT).
+				firstBodySeq := seq
+				if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, firstBodySeq, "token-1", nil)); err != nil {
+					t.Fatalf("first body chunk: %v", err)
+				}
+				if _, _, acks, _ := c.snapshot(); acks[len(acks)-1].Seq != firstBodySeq {
+					t.Fatalf("first body chunk was not flushed immediately (TTFT regression): %+v", acks[baseAcks:])
+				}
+				_, _, acksAfterFirstBody, _ := c.snapshot()
+				seq++
+
+				// Third non-empty frame: second body chunk -> coalesces (not acked yet without advancing clock).
+				if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, seq, "-token-2", nil)); err != nil {
+					t.Fatalf("second body chunk: %v", err)
+				}
+				if _, _, acks, _ := c.snapshot(); len(acks) != len(acksAfterFirstBody) {
+					t.Fatalf("second body chunk should coalesce before window elapses: %+v", acks[len(acksAfterFirstBody):])
+				}
+				seq++
+
+				// End flushes remaining queued chunk and finishes cleanly.
+				if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, seq, "", completed())); err != nil {
+					t.Fatalf("end frame: %v", err)
+				}
+				got := <-done
+				if got.err != nil {
+					t.Fatalf("stream err = %v", got.err)
+				}
+				data, end := checkBody(t, got.chunks)
+				if data != `{"status":200}token-1-token-2` || end != domain.Completed() {
+					t.Fatalf("got %q %+v", data, end)
+				}
+			})
+		}
+	})
+}
+
+// Connect during Drain refuses new daemon connections with CloseReconnect and ErrLeaseLost.
+func TestConnectDuringDrainRefusesWithReconnect(t *testing.T) {
+	onEngines(t, func(t *testing.T, w *world) {
+		a := w.process("draining")
+		id := w.local(a)
+		if err := a.Drain(t.Context()); err != nil {
+			t.Fatalf("Drain: %v", err)
+		}
+		hello := domain.HelloFrame{
+			Version:      v1,
+			Machine:      id,
+			Capabilities: allCaps,
+		}
+		c := &conn{}
+		if _, err := a.Connect(t.Context(), c, domain.TransportInproc, domain.Nonce{}, hello, nil); !errors.Is(err, app.ErrLeaseLost) {
+			t.Fatalf("Connect during Drain err = %v, want ErrLeaseLost", err)
+		}
+		_, _, _, closed := c.snapshot()
+		if closed != app.CloseReconnect {
+			t.Fatalf("closed reason = %v, want CloseReconnect", closed)
+		}
 	})
 }

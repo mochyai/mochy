@@ -188,6 +188,8 @@ func machineFailure(ctx context.Context, err error) error {
 		}
 	}
 	switch {
+	case errors.Is(err, machinedomain.ErrCallerLost):
+		return wrap(domain.Refuse(domain.ReasonCallerLost, ""), err)
 	case errors.Is(err, machinedomain.ErrNotOwner), errors.Is(err, machinedomain.ErrMachineRevoked):
 		return domain.Refuse(domain.ReasonMachineRevoked, "")
 	case errors.Is(err, machinedomain.ErrMachineOffline):

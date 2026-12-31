@@ -1,6 +1,6 @@
 // Package app holds shared cross-replica relay primitives (connection holding
-// tables, bounded byte queues, caller-lease checks, detached cleanup contexts,
-// reusable stream waiters, and bounded write coalescers) for L2+ relay services.
+// tables, caller-lease checks, detached cleanup contexts, reusable stream
+// waiters, and bounded write coalescers) for L2+ relay services.
 package app
 
 import (
@@ -79,21 +79,23 @@ func (t *Table[ID, Conn]) Draining() bool {
 
 // Put installs conn at epoch for id, attaching release to held's cancellation
 // via sync.OnceFunc and context.AfterFunc. If a newer epoch is already held,
-// Put calls release and returns (conn, true) so the caller can close the stale
-// connection. If an older or equal epoch was held, Put cancels and releases
-// the prior entry with store.ErrLeaseLost and returns (old.conn, true).
-func (t *Table[ID, Conn]) Put(id ID, epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) (replaced Conn, hasReplaced bool) {
-	replaced, hasReplaced, _ = t.put(false, id, epoch, conn, held, wake, release)
-	return replaced, hasReplaced
+// Put calls release and returns (false, zero, false) so the caller can close
+// the stale incoming connection. If an older or equal epoch was held, Put
+// cancels and releases the prior entry with store.ErrLeaseLost and returns
+// (true, old.conn, true).
+func (t *Table[ID, Conn]) Put(id ID, epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) (installed bool, evicted Conn, hasEvicted bool) {
+	installed, evicted, hasEvicted, _ = t.put(false, id, epoch, conn, held, wake, release)
+	return installed, evicted, hasEvicted
 }
 
 // PutIfOpen behaves like Put, but atomically checks Draining under the table
-// lock. When draining, release is called and (zero, false, true) is returned.
-func (t *Table[ID, Conn]) PutIfOpen(id ID, epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) (replaced Conn, hasReplaced bool, draining bool) {
+// lock. When draining, release is called and (false, zero, false, true) is
+// returned.
+func (t *Table[ID, Conn]) PutIfOpen(id ID, epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) (installed bool, evicted Conn, hasEvicted bool, draining bool) {
 	return t.put(true, id, epoch, conn, held, wake, release)
 }
 
-func (t *Table[ID, Conn]) put(checkDrain bool, id ID, epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) (replaced Conn, hasReplaced bool, draining bool) {
+func (t *Table[ID, Conn]) put(checkDrain bool, id ID, epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) (installed bool, evicted Conn, hasEvicted bool, draining bool) {
 	if release == nil {
 		release = func() {}
 	}
@@ -104,23 +106,24 @@ func (t *Table[ID, Conn]) put(checkDrain bool, id ID, epoch int64, conn Conn, he
 		t.mu.Unlock()
 		release()
 		var zero Conn
-		return zero, false, true
+		return false, zero, false, true
 	}
 	cur, had := t.entries[id]
 	if had && cur.epoch > epoch {
 		t.mu.Unlock()
 		release()
-		return conn, true, false
+		var zero Conn
+		return false, zero, false, false
 	}
 	t.entries[id] = newHeldEntry(epoch, conn, held, wake, release)
 	t.mu.Unlock()
 
 	if had {
 		cur.done()
-		return cur.conn, true, false
+		return true, cur.conn, true, false
 	}
 	var zero Conn
-	return zero, false, false
+	return true, zero, false, false
 }
 
 // HeldCtx returns the derived hold context and wakeup channel for id at epoch.
