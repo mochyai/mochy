@@ -325,7 +325,7 @@ func (s *Service) holdTick(ctx context.Context, ls *localSession) error {
 				if sink := s.takeCall(ls.id, cid); sink != nil {
 					sink.abortRemote()
 					ls.conn.CancelCall(cid)
-					if ferr := s.store.FinishCall(ctx, cid, ls.leaseRef(), 0, nil, domain.OutcomeCancelled, "canceled", "call canceled", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+					if _, _, ferr := s.store.FinishCall(ctx, cid, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeCancelled, "canceled", "call canceled", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 						s.log.WarnContext(ctx, "clientexec: finish canceled remote call", "call_id", cid, "err", ferr)
 					}
 				}
@@ -377,7 +377,7 @@ func (s *Service) abortDeadCallerCalls(ctx context.Context, ls *localSession, de
 		ls.conn.CancelCall(sink.callID)
 		if sink.remote {
 			sink.abortRemote()
-			if ferr := s.store.FinishCall(ctx, sink.callID, ls.leaseRef(), 0, nil, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+			if _, _, ferr := s.store.FinishCall(ctx, sink.callID, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeCallerLost, "caller_lost", "caller lease lost", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 				s.log.WarnContext(ctx, "clientexec: finish caller-lost remote call", "call_id", sink.callID, "err", ferr)
 			}
 		} else {
@@ -392,9 +392,17 @@ func (s *Service) abortDeadCallerCalls(ctx context.Context, ls *localSession, de
 }
 
 func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, stored domain.StoredCall) {
+	now := s.clock.Now()
+	timeout := stored.Deadline.Sub(now)
+	if timeout <= 0 {
+		if _, _, ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeTimedOut, "request_timeout", "call expired before send", now); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+			s.log.WarnContext(ctx, "clientexec: finish expired remote call", "call_id", stored.ID, "err", ferr)
+		}
+		return
+	}
 	hdr, err := s.sealer.Open(string(stored.ID), []byte(stored.SealedHeaders))
 	if err != nil {
-		if ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), 0, nil, domain.OutcomeFailed, "decrypt_failed", "failed to open request headers", s.clock.Now()); ferr != nil {
+		if _, _, ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeFailed, "decrypt_failed", "failed to open request headers", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 			s.log.WarnContext(ctx, "clientexec: finish unseal error", "call_id", stored.ID, "err", ferr)
 		}
 		return
@@ -406,7 +414,7 @@ func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, sto
 	if ls.closed || len(ls.active) >= ls.maxConc {
 		ls.mu.Unlock()
 		sink.abortRemote()
-		if ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), 0, nil, domain.OutcomeFailed, "executor_busy", "browser executor busy", s.clock.Now()); ferr != nil {
+		if _, _, ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeFailed, "executor_busy", "browser executor busy", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 			s.log.WarnContext(ctx, "clientexec: finish busy remote call", "call_id", stored.ID, "err", ferr)
 		}
 		return
@@ -414,9 +422,14 @@ func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, sto
 	ls.active[stored.ID] = sink
 	ls.mu.Unlock()
 
-	timeout := stored.Deadline.Sub(s.clock.Now())
+	timeout = stored.Deadline.Sub(s.clock.Now())
 	if timeout <= 0 {
-		timeout = time.Millisecond
+		s.removeCall(ls, stored.ID)
+		sink.abortRemote()
+		if _, _, ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeTimedOut, "request_timeout", "call expired before send", s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+			s.log.WarnContext(ctx, "clientexec: finish expired remote call", "call_id", stored.ID, "err", ferr)
+		}
+		return
 	}
 	spec := domain.CallSpec{
 		Method:         stored.Method,
@@ -430,7 +443,7 @@ func (s *Service) dispatchClaimedCall(ctx context.Context, ls *localSession, sto
 	if _, err := ls.conn.SendCall(callCtx, stored.ID, spec); err != nil {
 		s.removeCall(ls, stored.ID)
 		sink.abortRemote()
-		if ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), 0, nil, domain.OutcomeExecutorLost, "executor_disconnected", err.Error(), s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
+		if _, _, ferr := s.store.FinishCall(ctx, stored.ID, ls.leaseRef(), kernel.LeaseRef{}, 0, nil, domain.OutcomeExecutorLost, "executor_disconnected", err.Error(), s.clock.Now()); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 			s.log.WarnContext(ctx, "clientexec: finish failed send remote call", "call_id", stored.ID, "err", ferr)
 		}
 	}
@@ -513,21 +526,18 @@ func (s *Service) OnCallError(execID domain.ExecutorID, callID domain.CallID, co
 	}
 }
 
-func classifyBrowserError(code, message string) *domain.RelayError {
-	re := &domain.RelayError{Code: code, Message: message}
+func classifyBrowserError(code, message string, dispatched bool) *domain.RelayError {
+	re := &domain.RelayError{Code: code, Message: message, Sent: dispatched}
 	switch code {
 	case "executor_busy":
 		re.Busy = true
 	case "invalid_request", "chunk_too_large", "request_body_too_large":
-		re.Sent = false
+		// Keep Sent monotonic: never downgrade to false once dispatched.
 	case "caller_lost":
-		re.Sent = true
 		re.CallerLost = true
 	case "executor_disconnected":
-		re.Sent = true
 		re.ExecutorLost = true
 	case "request_timeout":
-		re.Sent = true
 		re.Timeout = true
 	default:
 		re.Sent = true

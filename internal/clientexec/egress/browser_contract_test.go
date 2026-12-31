@@ -336,3 +336,62 @@ func (c *loopbackBrowserConn) CancelCall(callID clientdomain.CallID) {
 }
 
 func (c *loopbackBrowserConn) Close() {}
+
+type errorAfterSendConn struct {
+	svc    *clientapp.Service
+	execID *clientdomain.ExecutorID
+	code   string
+}
+
+func (c *errorAfterSendConn) SendCall(_ context.Context, callID clientdomain.CallID, _ clientdomain.CallSpec) (bool, error) {
+	go c.svc.OnCallError(*c.execID, callID, c.code, "from browser")
+	return true, nil
+}
+func (c *errorAfterSendConn) CancelCall(clientdomain.CallID) {}
+func (c *errorAfterSendConn) Close()                         {}
+
+func TestBrowserSenderPostSendBusyAndInvalidAreInterruptedMaybeSent(t *testing.T) {
+	matrix.One(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+		box, err := sealbox.New(bytes.Repeat([]byte{0x14}, sealbox.KeySize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := clientapp.New(clientapp.Config{
+			DB:     db,
+			Store:  clientsql.New(db),
+			Sealer: box,
+			Clock:  wallclock.Clock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := clientegress.NewBrowserSender(svc, wallclock.Clock{})
+
+		for _, code := range []string{"executor_busy", "invalid_request"} {
+			t.Run(code, func(t *testing.T) {
+				owner := kernel.OwnerID("owner-postsend-" + code)
+				var execID clientdomain.ExecutorID
+				conn := &errorAfterSendConn{svc: svc, execID: &execID, code: code}
+				sess, err := svc.Attach(t.Context(), owner, clientdomain.InstanceID("tab-"+code), conn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				execID = sess.ExecutorID
+				t.Cleanup(func() { svc.Detach(context.Background(), owner, execID) })
+
+				_, err = sender.Send(t.Context(), egress.Target{
+					Location: egress.LocationBrowser,
+					Owner:    owner,
+				}, egress.Request{
+					Method: http.MethodPost,
+					URL:    "https://api.example.com/v1/messages",
+					Bound:  "https://api.example.com/v1",
+				})
+				var ee *egress.Error
+				if !errors.As(err, &ee) || ee.Kind != egress.KindInterrupted || !ee.MaybeSent {
+					t.Fatalf("Send(%s after write) = %+v, want KindInterrupted MaybeSent=true", code, err)
+				}
+			})
+		}
+	})
+}

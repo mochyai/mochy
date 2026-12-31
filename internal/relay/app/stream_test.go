@@ -69,6 +69,17 @@ func TestStreamWaiterReusesTimersAndReportsAllEvents(t *testing.T) {
 	default:
 	}
 
+	// After deadline fires, subsequent Wait calls keep arming the resync timer so
+	// transient settlement errors can retry without hanging forever.
+	go func() { resCh <- sw.Wait(t.Context(), wake, extra) }()
+	if d := <-clk.timers; d != 10*time.Second {
+		t.Fatalf("post-deadline resync timer = %v, want 10s", d)
+	}
+	clk.AdvanceTo(t0.Add(35 * time.Second))
+	if got := <-resCh; got != relayapp.WaitResync {
+		t.Fatalf("post-deadline Wait got %v, want WaitResync", got)
+	}
+
 	// Pre-canceled context returns WaitCtxDone immediately.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,31 +26,50 @@ import (
 // WatchLiveness hints so resync timers must drive cross-replica relay progress.
 type dropHintsStore struct {
 	app.Store
+	firstHoldOnce sync.Once
+	firstHoldDone chan struct{}
 }
 
-func (d dropHintsStore) WatchExec(context.Context, domain.ExecutorID) (<-chan struct{}, func()) {
+func (d *dropHintsStore) CheckHold(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, epoch int64, now time.Time) (bool, bool, error) {
+	live, pending, err := d.Store.CheckHold(ctx, owner, id, epoch, now)
+	if d.firstHoldDone != nil {
+		d.firstHoldOnce.Do(func() { close(d.firstHoldDone) })
+	}
+	return live, pending, err
+}
+
+func (d *dropHintsStore) WatchExec(context.Context, domain.ExecutorID) (<-chan struct{}, func()) {
 	return make(chan struct{}), func() {}
 }
 
-func (d dropHintsStore) WatchCall(context.Context, domain.CallID) (<-chan struct{}, func()) {
+func (d *dropHintsStore) WatchCall(context.Context, domain.CallID) (<-chan struct{}, func()) {
 	return make(chan struct{}), func() {}
 }
 
-func (d dropHintsStore) WatchLiveness(context.Context) (<-chan struct{}, func()) {
+func (d *dropHintsStore) WatchLiveness(context.Context) (<-chan struct{}, func()) {
 	return make(chan struct{}), func() {}
 }
 
 func TestRemoteRelayDroppedHintsResyncRecovery(t *testing.T) {
-	matrix.Run(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+	matrix.Reopen(t, []store.Migrations{clientsql.Migrations()}, "", func(t *testing.T, open func(*testing.T) store.DB) {
+		dbA := open(t)
+		// PG allows distinct replica DB handles (distinct Process identities)
+		// against one database; SQLite holds an exclusive single-process lock.
+		dbB := dbA
+		if dbA.Engine() == store.EnginePG {
+			dbB = open(t)
+		}
 		clk := logicalclock.New(time.Unix(1_700_000_000, 0))
-		st := dropHintsStore{Store: clientsql.New(db)}
+		firstHoldDone := make(chan struct{})
+		stA := &dropHintsStore{Store: clientsql.New(dbA), firstHoldDone: firstHoldDone}
+		stB := &dropHintsStore{Store: clientsql.New(dbB)}
 		box := testBox(t)
 
-		svcA, err := app.New(app.Config{DB: db, Store: st, Sealer: box, Clock: clk})
+		svcA, err := app.New(app.Config{DB: dbA, Store: stA, Sealer: box, Clock: clk})
 		if err != nil {
 			t.Fatal(err)
 		}
-		svcB, err := app.New(app.Config{DB: db, Store: st, Sealer: box, Clock: clk})
+		svcB, err := app.New(app.Config{DB: dbB, Store: stB, Sealer: box, Clock: clk})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,6 +96,14 @@ func TestRemoteRelayDroppedHintsResyncRecovery(t *testing.T) {
 		pumpCtx, cancelPump := context.WithCancel(t.Context())
 		defer cancelPump()
 		go svcA.PumpRemote(pumpCtx, owner, execID)
+
+		// Ensure the initial PumpRemote tick has finished before svcB enqueues,
+		// so claiming is guaranteed to be driven by the 5s holdResyncInterval.
+		select {
+		case <-firstHoldDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for initial PumpRemote hold tick")
+		}
 
 		type relayResult struct {
 			body string
@@ -109,7 +139,7 @@ func TestRemoteRelayDroppedHintsResyncRecovery(t *testing.T) {
 		poll := time.NewTicker(25 * time.Millisecond)
 		defer poll.Stop()
 		for {
-			_, hasPending, perr := st.CheckHold(t.Context(), owner, execID, sess.Epoch, clk.Now())
+			_, hasPending, perr := stA.Store.CheckHold(t.Context(), owner, execID, sess.Epoch, clk.Now())
 			if perr != nil {
 				t.Fatal(perr)
 			}
@@ -339,6 +369,181 @@ func TestPrivateCallerLeaseReleasedOnCtxCancelWithoutIteratingBody(t *testing.T)
 			case <-tick.C:
 			case <-deadline.C:
 				t.Fatalf("private caller lease %q was not released after ctx cancel without iterating Body", key)
+			}
+		}
+	})
+}
+
+func TestLocalPostSendBrowserErrorKeepsSentAndSkipsSecondTab(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+		for _, code := range []string{"executor_busy", "invalid_request"} {
+			t.Run(code, func(t *testing.T) {
+				clk := logicalclock.New(time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC))
+				svc, err := app.New(app.Config{DB: db, Store: clientsql.New(db), Sealer: testBox(t), Clock: clk})
+				if err != nil {
+					t.Fatal(err)
+				}
+				owner := kernel.OwnerID("owner-postsend-" + code)
+				var tab1Calls, tab2Calls atomic.Int32
+				var exec2 domain.ExecutorID
+
+				conn1 := newFakeConn(func(domain.CallID, domain.CallSpec) (bool, error) {
+					tab1Calls.Add(1)
+					return true, nil
+				})
+				conn2 := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) (bool, error) {
+					tab2Calls.Add(1)
+					go svc.OnCallError(exec2, callID, code, "browser reported "+code)
+					return true, nil
+				})
+
+				s1, err := svc.Attach(t.Context(), owner, "tab-older", conn1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer svc.Detach(t.Context(), owner, s1.ExecutorID)
+
+				clk.AdvanceTo(clk.Now().Add(time.Second))
+				s2, err := svc.Attach(t.Context(), owner, "tab-newer", conn2)
+				if err != nil {
+					t.Fatal(err)
+				}
+				exec2 = s2.ExecutorID
+				defer svc.Detach(t.Context(), owner, exec2)
+
+				_, err = svc.Relay(t.Context(), owner, domain.CallSpec{
+					Method:         http.MethodPost,
+					URL:            "https://api.example.com/v1/chat",
+					AllowedBaseURL: "https://api.example.com/v1",
+					Timeout:        time.Minute,
+				})
+				var re *domain.RelayError
+				if !errors.As(err, &re) || !re.Sent || re.Code != code {
+					t.Fatalf("Relay err = %+v, want RelayError{Code:%q, Sent:true}", err, code)
+				}
+				if tab2Calls.Load() != 1 || tab1Calls.Load() != 0 {
+					t.Fatalf("tab calls = (tab2=%d, tab1=%d), want (1, 0) (no retry on second tab after write)", tab2Calls.Load(), tab1Calls.Load())
+				}
+			})
+		}
+	})
+}
+
+func TestRemotePrefixChunksPreservedBeforeBrowserError(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+		clk := wallclock.Clock{}
+		st := clientsql.New(db)
+		box := testBox(t)
+
+		svcA, err := app.New(app.Config{DB: db, Store: st, Sealer: box, Clock: clk})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svcB, err := app.New(app.Config{DB: db, Store: st, Sealer: box, Clock: clk})
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := kernel.OwnerID("owner-prefix-err")
+		var execID domain.ExecutorID
+		conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) (bool, error) {
+			go func() {
+				svcA.OnResponseHead(execID, callID, domain.ResponseHead{Status: http.StatusOK})
+				svcA.OnResponseChunk(execID, callID, []byte("chunk-1-"))
+				svcA.OnResponseChunk(execID, callID, []byte("chunk-2-"))
+				svcA.OnCallError(execID, callID, "CLIENT_FETCH_FAILED", "mid-stream boom")
+			}()
+			return true, nil
+		})
+		sess, err := svcA.Attach(t.Context(), owner, "tab-prefix", conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execID = sess.ExecutorID
+		defer svcA.Detach(t.Context(), owner, execID)
+
+		pumpCtx, cancelPump := context.WithCancel(t.Context())
+		defer cancelPump()
+		go svcA.PumpRemote(pumpCtx, owner, execID)
+
+		rel, err := svcB.Relay(t.Context(), owner, domain.CallSpec{
+			Method:         http.MethodPost,
+			URL:            "https://api.example.com/v1/chat",
+			AllowedBaseURL: "https://api.example.com/v1",
+		})
+		if err != nil {
+			t.Fatalf("Relay head: %v", err)
+		}
+		var (
+			buf     bytes.Buffer
+			lastErr error
+		)
+		for ch, cerr := range rel.Body {
+			if cerr != nil {
+				lastErr = cerr
+				break
+			}
+			buf.Write(ch)
+		}
+		if buf.String() != "chunk-1-chunk-2-" {
+			t.Fatalf("prefix bytes = %q, want %q", buf.String(), "chunk-1-chunk-2-")
+		}
+		var re *domain.RelayError
+		if !errors.As(lastErr, &re) || !re.Sent || re.Code != "CLIENT_FETCH_FAILED" {
+			t.Fatalf("stream error = %+v, want CLIENT_FETCH_FAILED Sent=true", lastErr)
+		}
+	})
+}
+
+func TestLocalRelayDrainsAllChunksWhenDoneRacesWake(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientsql.Migrations()}, func(t *testing.T, db store.DB) {
+		clk := wallclock.Clock{}
+		svc, err := app.New(app.Config{DB: db, Store: clientsql.New(db), Sealer: testBox(t), Clock: clk})
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := kernel.OwnerID("owner-drain-chunks")
+		const totalChunks = 32
+		var want bytes.Buffer
+		for i := range totalChunks {
+			fmt.Fprintf(&want, "[%02d]", i)
+		}
+
+		var execID domain.ExecutorID
+		conn := newFakeConn(func(callID domain.CallID, _ domain.CallSpec) (bool, error) {
+			go func() {
+				svc.OnResponseHead(execID, callID, domain.ResponseHead{Status: http.StatusOK})
+				for i := range totalChunks {
+					svc.OnResponseChunk(execID, callID, fmt.Appendf(nil, "[%02d]", i))
+				}
+				svc.OnResponseEnd(execID, callID)
+			}()
+			return true, nil
+		})
+		sess, err := svc.Attach(t.Context(), owner, "tab-drain-race", conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execID = sess.ExecutorID
+		defer svc.Detach(t.Context(), owner, execID)
+
+		for iter := range 10 {
+			rel, err := svc.Relay(t.Context(), owner, domain.CallSpec{
+				Method:         http.MethodPost,
+				URL:            "https://api.example.com/v1/stream",
+				AllowedBaseURL: "https://api.example.com/v1",
+			})
+			if err != nil {
+				t.Fatalf("iter %d Relay: %v", iter, err)
+			}
+			var got bytes.Buffer
+			for ch, cerr := range rel.Body {
+				if cerr != nil {
+					t.Fatalf("iter %d Body err: %v", iter, cerr)
+				}
+				got.Write(ch)
+			}
+			if got.String() != want.String() {
+				t.Fatalf("iter %d drained = %q, want %q", iter, got.String(), want.String())
 			}
 		}
 	})

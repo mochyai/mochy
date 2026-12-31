@@ -125,9 +125,9 @@ func browserFailure(err error) error {
 			e := domain.Refuse(domain.ReasonCallerLost, "")
 			e.Err = errors.Join(e.Err, err)
 			return e
-		case re.NoExecutor:
+		case re.NoExecutor && !re.Sent:
 			return domain.Refuse(domain.ReasonNoBrowserExecutor, re.Message)
-		case re.Busy:
+		case re.Busy && !re.Sent:
 			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)
 		case re.RateLimited && !re.Sent:
 			return domain.Refuse(domain.ReasonDispatchTimeout, re.Message)

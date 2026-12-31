@@ -159,7 +159,7 @@ func (c *callSink) deliverBrowserError(code, message string) {
 		c.cancel()
 		return
 	}
-	c.deliverLocalError(classifyBrowserError(code, message))
+	c.deliverLocalError(classifyBrowserError(code, message, true))
 }
 
 func (c *callSink) deliverLocalError(err error) {
@@ -243,18 +243,19 @@ func (c *callSink) flushRemoteBatch(batch []remoteItem) error {
 	}
 
 	if endIt != nil {
-		var finalChunks [][]byte
-		if endIt.outcome == domain.OutcomeOK {
-			finalChunks = chunks
-		}
-		if err := c.svc.store.FinishCall(
-			ctx, c.callID, c.ls.leaseRef(), seq, finalChunks,
+		callerLost, canceled, err := c.svc.store.FinishCall(
+			ctx, c.callID, c.ls.leaseRef(), c.caller, seq, chunks,
 			endIt.outcome, endIt.errCode, endIt.errMsg, c.svc.clock.Now(),
-		); err != nil {
+		)
+		if err != nil {
 			return c.failClosed(err)
 		}
+		if callerLost || canceled {
+			c.stopBrowserCall()
+			return domain.ErrCallerLost
+		}
 		c.remoteMu.Lock()
-		c.nextSeq = seq + kernel.Seq(len(finalChunks))
+		c.nextSeq = seq + kernel.Seq(len(chunks))
 		c.remoteMu.Unlock()
 		return nil
 	}
@@ -300,8 +301,8 @@ func (c *callSink) failClosed(writeErr error) error {
 	if !errors.Is(writeErr, store.ErrLeaseLost) {
 		cleanCtx, cleanCancel := relayapp.DetachedContext(c.callCtx, c.svc.clock, cleanupTimeout)
 		defer cleanCancel()
-		if ferr := c.svc.store.FinishCall(
-			cleanCtx, c.callID, c.ls.leaseRef(), 0, nil,
+		if _, _, ferr := c.svc.store.FinishCall(
+			cleanCtx, c.callID, c.ls.leaseRef(), kernel.LeaseRef{}, 0, nil,
 			domain.OutcomeFailed, "relay_write_failed", writeErr.Error(), c.svc.clock.Now(),
 		); ferr != nil && !errors.Is(ferr, store.ErrLeaseLost) {
 			c.svc.log.WarnContext(cleanCtx, "clientexec: record fail-closed error", "call_id", c.callID, "err", ferr)

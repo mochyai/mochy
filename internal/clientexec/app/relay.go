@@ -140,7 +140,7 @@ func (s *Service) tryLocalRelay(ctx context.Context, owner kernel.OwnerID, callI
 		r, lerr := s.relayLocal(ctx, ls, callID, spec)
 		if lerr != nil {
 			var re *domain.RelayError
-			if errors.As(lerr, &re) && (re.Busy || re.NoExecutor) {
+			if errors.As(lerr, &re) && !re.Sent && (re.Busy || re.NoExecutor) {
 				if re.Busy {
 					sawBusy = true
 				}
@@ -455,16 +455,25 @@ func (s *Service) relayRemote(ctx context.Context, owner kernel.OwnerID, callID 
 }
 
 // readRemotePage reads one page of body chunks plus the call row and, when the
-// holder replica is no longer live, immediately settles the open call.
+// holder replica is no longer live, settles the open call and re-reads in one
+// consistent snapshot so any final chunks flushed before holder exit are never
+// dropped.
 func (s *Service) readRemotePage(ctx context.Context, callID domain.CallID, afterSeq kernel.Seq) (domain.StoredCall, []domain.ResponseChunk, error) {
 	call, chunks, holderLive, err := s.store.ReadCallPage(ctx, callID, afterSeq, bodyPageLimit)
 	if err != nil {
 		return domain.StoredCall{}, nil, err
 	}
 	if !call.State.Terminal() && !holderLive {
-		settled, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now())
-		if serr == nil {
-			call = settled
+		if _, serr := s.store.SettleDeadHolderCall(ctx, callID, s.clock.Now()); serr != nil {
+			if ctx.Err() != nil {
+				return domain.StoredCall{}, nil, ctx.Err()
+			}
+			s.log.WarnContext(ctx, "clientexec: settle dead holder call", "call_id", callID, "err", serr)
+			return call, chunks, nil
+		}
+		call, chunks, _, err = s.store.ReadCallPage(ctx, callID, afterSeq, bodyPageLimit)
+		if err != nil {
+			return domain.StoredCall{}, nil, err
 		}
 	}
 	return call, chunks, nil
@@ -560,7 +569,7 @@ func classifyStoredOutcome(outcome domain.CallOutcome, dispatched bool, errCode,
 	case domain.OutcomeCancelled:
 		return &domain.RelayError{Code: "canceled", Message: errMsg, Sent: dispatched}
 	case domain.OutcomeFailed:
-		re := classifyBrowserError(errCode, errMsg)
+		re := classifyBrowserError(errCode, errMsg, dispatched)
 		if !dispatched && re.Code == "decrypt_failed" {
 			re.Sent = false
 		}

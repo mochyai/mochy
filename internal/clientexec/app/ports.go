@@ -39,7 +39,7 @@ type Store interface {
 	CancelRequestedCalls(ctx context.Context, ids []domain.CallID) ([]domain.CallID, error)
 	WriteResponseHead(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, caller kernel.LeaseRef, status int, header http.Header, now time.Time) (callerLost bool, canceled bool, err error)
 	AppendChunks(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, caller kernel.LeaseRef, expectedSeq kernel.Seq, chunks [][]byte, now time.Time) (nextSeq kernel.Seq, callerLost bool, canceled bool, err error)
-	FinishCall(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, expectedSeq kernel.Seq, finalChunks [][]byte, outcome domain.CallOutcome, errCode, errMsg string, now time.Time) error
+	FinishCall(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, caller kernel.LeaseRef, expectedSeq kernel.Seq, finalChunks [][]byte, outcome domain.CallOutcome, errCode, errMsg string, now time.Time) (callerLost bool, canceled bool, err error)
 	ConfirmCancel(ctx context.Context, id domain.CallID, now time.Time) (CancelResult, error)
 	ReadCallPage(ctx context.Context, id domain.CallID, afterSeq kernel.Seq, limit int) (call domain.StoredCall, chunks []domain.ResponseChunk, holderLive bool, err error)
 	SettleDeadHolderCall(ctx context.Context, id domain.CallID, now time.Time) (domain.StoredCall, error)

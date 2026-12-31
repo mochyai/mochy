@@ -62,7 +62,7 @@ func (w *StreamWaiter) Wait(ctx context.Context, wake, extra <-chan struct{}) Wa
 		}
 	}
 	if w.resync > 0 && w.resyncTimer == nil {
-		if w.until.IsZero() || (hasLeft && left > w.resync) {
+		if w.until.IsZero() || w.deadlineFired || (hasLeft && left > w.resync) {
 			w.resyncTimer = w.clk.NewTimer(w.resync)
 			w.resyncCh = w.resyncTimer.C()
 		}

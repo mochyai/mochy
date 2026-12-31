@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -827,6 +828,55 @@ func TestConnectDuringDrainRefusesWithReconnect(t *testing.T) {
 		_, _, _, closed := c.snapshot()
 		if closed != app.CloseReconnect {
 			t.Fatalf("closed reason = %v, want CloseReconnect", closed)
+		}
+	})
+}
+
+// When an asynchronously coalesced middle frame fails permanently (e.g.
+// ErrBodyTooLarge), the coalescer settles the call as OpFailed and cancels the
+// daemon so waiting callers wake up promptly instead of hanging until deadline.
+func TestCoalescedLogAsyncOversizedChunkSettlesCallAndCancelsDaemon(t *testing.T) {
+	onEngines(t, func(t *testing.T, w *world) {
+		a, caller := w.process("holder"), w.process("caller")
+		id := w.local(a)
+		c := &conn{}
+		epoch := w.connect(a, id, c)
+		w.hold(a, id, epoch)
+
+		req := execReq("c-async-oversized", id)
+		req.Deadline = t0.Add(time.Minute)
+		done := streamAsync(t, caller, req)
+		waitSent(t, c, 1)
+
+		// Frames 1 and 2 flush synchronously; frame 3 enters async Submit.
+		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 1, "a", nil)); err != nil {
+			t.Fatalf("frame 1: %v", err)
+		}
+		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 2, "b", nil)); err != nil {
+			t.Fatalf("frame 2: %v", err)
+		}
+
+		huge := strings.Repeat("x", domain.MaxChunkBytes+1)
+		if err := a.ReceiveFrame(t.Context(), c, frame(id, epoch, req.CallID, 3, huge, nil)); err != nil {
+			t.Fatalf("async submit of oversized frame 3 = %v, want nil", err)
+		}
+
+		// Frame 3 exceeds logCoalesceMaxBytes so the background coalescer flushes
+		// it immediately without advancing the clock toward the 1-minute deadline.
+		got := <-done
+		if got.err != nil {
+			t.Fatalf("stream err = %v", got.err)
+		}
+		data, end := checkBody(t, got.chunks)
+		if data != "ab" || end.Kind != domain.OutcomeFailed || end.Failure != domain.FailureOp {
+			t.Fatalf("got data=%q end=%+v, want data=\"ab\" OutcomeFailed(FailureOp)", data, end)
+		}
+		testkit.Eventually(t, "daemon cancel sent", testkit.Patience, func() bool {
+			_, cancels, _, _ := c.snapshot()
+			return len(cancels) == 1 && cancels[0] == req.CallID
+		})
+		if _, _, acks, _ := c.snapshot(); len(acks) != 2 || acks[1].Seq != 2 {
+			t.Fatalf("oversized frame 3 must not be acked: %+v", acks)
 		}
 	})
 }

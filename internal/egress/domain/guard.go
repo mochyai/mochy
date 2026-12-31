@@ -162,15 +162,33 @@ var browserForbiddenHeaders = map[string]bool{
 }
 
 // CheckBrowserHeader refuses WHATWG Fetch forbidden request headers (exact
-// names and Proxy-/Sec- prefixes, matched case-insensitively).
+// names, Proxy-/Sec- prefixes, and method-override headers targeting CONNECT,
+// TRACE, or TRACK, matched case-insensitively).
 func CheckBrowserHeader(h http.Header) error {
-	for k := range h {
+	for k, vals := range h {
 		lower := strings.ToLower(k)
-		if browserForbiddenHeaders[lower] || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-") {
+		if browserForbiddenHeaders[lower] || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-") ||
+			(isMethodOverrideHeader(lower) && hasForbiddenMethodOverride(vals)) {
 			return Refuse(ReasonForbiddenHeader, textproto.CanonicalMIMEHeaderKey(k))
 		}
 	}
 	return nil
+}
+
+func isMethodOverrideHeader(lower string) bool {
+	return lower == "x-http-method" || lower == "x-http-method-override" || lower == "x-method-override"
+}
+
+func hasForbiddenMethodOverride(vals []string) bool {
+	for _, raw := range vals {
+		for part := range strings.SplitSeq(raw, ",") {
+			switch strings.ToUpper(strings.Trim(part, " \t")) {
+			case "CONNECT", "TRACE", "TRACK":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hopHeaders belong to one connection, not to the request or response, so

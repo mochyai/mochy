@@ -256,3 +256,52 @@ func TestCoalescerSubmitAndWaitFailsWithoutDeadlockOnPriorBatchError(t *testing.
 		t.Fatalf("flush calls = %d, want 1", got)
 	}
 }
+
+func TestCoalescerWindowAccountsForTimeSpentInPriorFlush(t *testing.T) {
+	t.Parallel()
+	t0 := time.Unix(2000, 0)
+	clk := newTimerHookClock(t0)
+
+	inFirstFlush := make(chan struct{})
+	releaseFirstFlush := make(chan struct{})
+	batches := make(chan []string, 4)
+	var calls atomic.Int32
+
+	c := relayapp.NewCoalescer(clk, 15*time.Millisecond, 4, 100, func(s string) int64 {
+		return int64(len(s))
+	}, func(items []string) error {
+		if calls.Add(1) == 1 {
+			close(inFirstFlush)
+			<-releaseFirstFlush
+		}
+		batches <- slices.Clone(items)
+		return nil
+	})
+	defer func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+
+	if err := c.Submit("first", false); err != nil {
+		t.Fatal(err)
+	}
+	<-inFirstFlush
+
+	// Item 2 is queued at t0 while batch 1 is flushing; batch 1 takes 10ms.
+	if err := c.Submit("second", false); err != nil {
+		t.Fatal(err)
+	}
+	clk.AdvanceTo(t0.Add(10 * time.Millisecond))
+	close(releaseFirstFlush)
+	<-batches
+
+	// Remaining window for item 2 must be only 5ms (15ms - 10ms), not a fresh 15ms.
+	if d := <-clk.timers; d != 5*time.Millisecond {
+		t.Fatalf("armed window timer = %v, want 5ms", d)
+	}
+	clk.AdvanceTo(t0.Add(15 * time.Millisecond))
+	if got := <-batches; !slices.Equal(got, []string{"second"}) {
+		t.Fatalf("batch 2 = %v, want [second]", got)
+	}
+}

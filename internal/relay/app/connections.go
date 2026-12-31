@@ -30,10 +30,6 @@ type heldEntry[Conn any] struct {
 }
 
 func newHeldEntry[Conn any](epoch int64, conn Conn, held context.Context, wake <-chan struct{}, release func()) heldEntry[Conn] {
-	if release == nil {
-		release = func() {}
-	}
-	release = sync.OnceFunc(release)
 	stopAfter := context.AfterFunc(held, release)
 	held, cancel := context.WithCancelCause(held)
 	return heldEntry[Conn]{

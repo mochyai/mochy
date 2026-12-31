@@ -170,6 +170,9 @@ func (s *Service) newLogCoalescer(key coalescerKey, held context.Context, entry 
 			}
 			if err != nil {
 				s.conns.deleteCoalescerIf(key, co)
+				if !errors.Is(err, ErrLeaseLost) && held.Err() == nil {
+					s.failAsyncCoalesce(held, key, last.conn, err)
+				}
 				return err
 			}
 			if nonEmpty > 0 {
@@ -182,6 +185,39 @@ func (s *Service) newLogCoalescer(key coalescerKey, held context.Context, entry 
 		},
 	)
 	return co
+}
+
+// failAsyncCoalesce settles a call and cancels the daemon when a background
+// coalesced write fails permanently (not lease loss, not a recoverable gap),
+// so waiting callers wake up promptly instead of hanging until deadline.
+func (s *Service) failAsyncCoalesce(held context.Context, key coalescerKey, conn Conn, cause error) {
+	dctx, done := relayapp.DetachedContext(held, s.clock, cancelTimeout)
+	defer done()
+	if err := s.doJudging(dctx, func(tx Tx) error {
+		c, ver, err := tx.GetCall(dctx, key.callID)
+		if errors.Is(err, ErrNotFound) || (err == nil && c.Ended()) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.CheckLease(leaseRef(key.machine, key.epoch)); err != nil {
+			return err
+		}
+		if _, err := c.Report(key.machine, key.epoch, domain.OpFailed(cause.Error()), s.clock.Now()); err != nil {
+			if errors.Is(err, domain.ErrCallClosed) {
+				return nil
+			}
+			return err
+		}
+		tx.Emit(CallTopic(c.ID()))
+		return tx.SaveCall(c, ver)
+	}); err != nil && !errors.Is(err, ErrLeaseLost) {
+		slog.Warn("machine: fail call after coalesced write error", "machine_id", key.machine, "call_id", key.callID, "err", err)
+	}
+	if err := conn.SendCancel(dctx, key.callID); err != nil {
+		slog.Warn("machine: cancel call after coalesced write error", "machine_id", key.machine, "call_id", key.callID, "err", err)
+	}
 }
 
 // flushBatch classifies and stores a contiguous batch of frames for one

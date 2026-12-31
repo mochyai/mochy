@@ -19,9 +19,10 @@ type rateBucket struct {
 }
 
 type minuteLimiter struct {
-	clock   kernel.Clock
-	mu      sync.Mutex
-	buckets map[kernel.OwnerID]rateBucket
+	clock     kernel.Clock
+	mu        sync.Mutex
+	buckets   map[kernel.OwnerID]rateBucket
+	lastSweep time.Time
 }
 
 func newMinuteLimiter(clk kernel.Clock) *minuteLimiter {
@@ -52,12 +53,13 @@ func (l *minuteLimiter) allow(owner kernel.OwnerID, limit, cost int64) bool {
 	now := l.clock.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.buckets) > rateSweepMinCount {
+	if len(l.buckets) >= rateSweepMinCount && (l.lastSweep.IsZero() || now.Sub(l.lastSweep) >= rateWindow || now.Before(l.lastSweep)) {
 		for k, v := range l.buckets {
 			if now.Sub(v.start) >= rateWindow || now.Before(v.start) {
 				delete(l.buckets, k)
 			}
 		}
+		l.lastSweep = now
 	}
 	b, ok := l.buckets[owner]
 	if !ok || now.Sub(b.start) >= rateWindow || now.Before(b.start) {

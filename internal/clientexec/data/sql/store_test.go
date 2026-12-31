@@ -133,8 +133,9 @@ func TestStoreMatrix(t *testing.T) {
 		if err != nil || callerLost || canceled || seq != 2 {
 			t.Fatalf("AppendChunks = seq=%d lost=%v canceled=%v err=%v", seq, callerLost, canceled, err)
 		}
-		if err := st.FinishCall(ctx, call.ID, sess.LeaseRef(), seq, [][]byte{[]byte("part-3")}, domain.OutcomeOK, "", "", now); err != nil {
-			t.Fatalf("FinishCall: %v", err)
+		callerLost, canceled, err = st.FinishCall(ctx, call.ID, sess.LeaseRef(), kernel.LeaseRef{}, seq, [][]byte{[]byte("part-3")}, domain.OutcomeOK, "", "", now)
+		if err != nil || callerLost || canceled {
+			t.Fatalf("FinishCall: lost=%v canceled=%v err=%v", callerLost, canceled, err)
 		}
 		got, chunks, holderLive, err := st.ReadCallPage(ctx, call.ID, 0, 16)
 		if err != nil {
@@ -181,14 +182,19 @@ func TestStoreMatrix(t *testing.T) {
 			t.Fatalf("EnqueueCall open: %v", err)
 		}
 
-		// Revoke exec1 removes session and releases lease.
+		// Revoke exec1 removes session, releases lease, and immediately forgets the one-shot lease key.
 		revoked, err := st.RevokeSession(ctx, owner, execID, "inst-1", now)
 		if err != nil || !revoked {
 			t.Fatalf("RevokeSession = %v, %v", revoked, err)
 		}
+		if revInfos, rerr := readLeases(ctx, db, domain.LeaseKey(execID)); rerr != nil || len(revInfos) != 0 {
+			t.Fatalf("RevokeSession did not forget lease key: %+v, err=%v", revInfos, rerr)
+		}
 
-		// PurgeExpired at now+20m deletes terminal call.ID + its body rows + legacy 0001 rows,
-		// while exec2's session expires and settles openCall to Ended (not deleted yet since ended_at_ms == now+20m > cutoff).
+		// PurgeExpired at now+20m deletes terminal call.ID + its body rows while
+		// leaving legacy 0001 tables untouched for rollback safety. Exec2's
+		// session expires and settles openCall to Ended (not deleted yet since
+		// ended_at_ms == now+20m > cutoff).
 		purgeAt := now.Add(20 * time.Minute)
 		if err := st.PurgeExpired(ctx, purgeAt, purgeAt.Add(-domain.CallRetention)); err != nil {
 			t.Fatalf("PurgeExpired: %v", err)
@@ -202,14 +208,14 @@ func TestStoreMatrix(t *testing.T) {
 		if n := countSQL(t, db, `SELECT count(*) FROM clientexec_bodies_heads WHERE key = ?`, string(call.ID)); n != 0 {
 			t.Fatalf("purged call left %d body head rows", n)
 		}
-		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_leases`); n != 0 {
-			t.Fatalf("legacy leases remaining = %d", n)
+		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_leases`); n != 1 {
+			t.Fatalf("legacy leases remaining = %d, want 1 (untouched)", n)
 		}
-		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_calls`); n != 0 {
-			t.Fatalf("legacy calls remaining = %d", n)
+		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_calls`); n != 1 {
+			t.Fatalf("legacy calls remaining = %d, want 1 (untouched)", n)
 		}
-		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_chunks`); n != 0 {
-			t.Fatalf("legacy chunks remaining = %d", n)
+		if n := countSQL(t, db, `SELECT count(*) FROM client_executor_chunks`); n != 1 {
+			t.Fatalf("legacy chunks remaining = %d, want 1 (untouched)", n)
 		}
 		// Expired exec2's open call was settled to Ended (not deleted prematurely).
 		settledOpen, _, _, err := st.ReadCallPage(ctx, openCall.ID, 0, 16)
@@ -542,13 +548,18 @@ func TestWriteHeadAndFinishCallConcurrentCancelPG(t *testing.T) {
 			t.Fatalf("iter %d head won but state = %v status = %d", iter, got.State, got.StatusCode)
 		}
 
-		// Now race FinishCall (with final chunk) vs a second ConfirmCancel: call must always reach CallEnded!
+		// Now race FinishCall (with final chunk) vs a second ConfirmCancel: call
+		// must always reach CallEnded; OutcomeOK commits the tail chunk while
+		// OutcomeCancelled rejects it cleanly without appending.
+		var finCanc bool
 		start2 := make(chan struct{})
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			<-start2
-			if ferr := st.FinishCall(ctx, callID, sess.LeaseRef(), 0, [][]byte{[]byte("tail")}, domain.OutcomeOK, "", "", now); ferr != nil {
+			var ferr error
+			_, finCanc, ferr = st.FinishCall(ctx, callID, sess.LeaseRef(), kernel.LeaseRef{}, 0, [][]byte{[]byte("tail")}, domain.OutcomeOK, "", "", now)
+			if ferr != nil {
 				t.Errorf("iter %d FinishCall: %v", iter, ferr)
 			}
 		}()
@@ -566,10 +577,217 @@ func TestWriteHeadAndFinishCallConcurrentCancelPG(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if finalCall.State != domain.CallEnded || len(chunks) != 1 || string(chunks[0].Data) != "tail" {
-			t.Fatalf("iter %d after FinishCall race: state=%v chunks=%d", iter, finalCall.State, len(chunks))
+		if finalCall.State != domain.CallEnded {
+			t.Fatalf("iter %d after FinishCall race: state=%v, want CallEnded", iter, finalCall.State)
+		}
+		switch finalCall.Outcome {
+		case domain.OutcomeOK:
+			if finCanc || len(chunks) != 1 || string(chunks[0].Data) != "tail" {
+				t.Fatalf("iter %d OutcomeOK invariant violated: finCanc=%v chunks=%+v", iter, finCanc, chunks)
+			}
+		case domain.OutcomeCancelled:
+			if len(chunks) != 0 {
+				t.Fatalf("iter %d OutcomeCancelled appended tail chunks: %+v", iter, chunks)
+			}
+		default:
+			t.Fatalf("iter %d unexpected final outcome %v", iter, finalCall.Outcome)
 		}
 	}
+}
+
+func TestFinishCallCallerLostAndDetachForgetsLease(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientexecsql.Migrations()}, func(t *testing.T, db store.DB) {
+		st := clientexecsql.New(db)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC)
+		owner := kernel.OwnerID("owner-finish-guard")
+
+		// 1. Idle DetachSession immediately forgets its one-shot lease key.
+		idleID := domain.ExecutorID("eeeeeeee-1111-4111-8111-111111111111")
+		_, doneIdle := db.Process().Hold(ctx, domain.LeaseKey(idleID))
+		idleSess, err := st.AttachSession(ctx, owner, idleID, "inst-idle", now, now.Add(domain.LeaseTTL), 16)
+		if err != nil {
+			doneIdle()
+			t.Fatal(err)
+		}
+		if err := st.DetachSession(ctx, owner, idleID, idleSess.LeaseRef(), now); err != nil {
+			doneIdle()
+			t.Fatal(err)
+		}
+		doneIdle()
+		if infos, rerr := readLeases(ctx, db, domain.LeaseKey(idleID)); rerr != nil || len(infos) != 0 {
+			t.Fatalf("DetachSession did not forget lease key: %+v, err=%v", infos, rerr)
+		}
+
+		// 2. FinishCall with OutcomeOK + finalChunks must reject a dead caller lease
+		// and settle as OutcomeCallerLost without appending chunks.
+		execID := domain.ExecutorID("eeeeeeee-2222-4222-8222-222222222222")
+		_, doneExec := db.Process().Hold(ctx, domain.LeaseKey(execID))
+		defer doneExec()
+		sess, err := st.AttachSession(ctx, owner, execID, "inst-fin", now, now.Add(domain.LeaseTTL), 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		callerKey := "run/caller-finish-lost"
+		_, doneCaller := db.Process().Hold(ctx, callerKey)
+		defer doneCaller()
+		var callerRef kernel.LeaseRef
+		if err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			var aerr error
+			callerRef, aerr = db.Leases().Acquire(tx, callerKey)
+			return aerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		callID := domain.CallID("eeeeeeee-3333-4333-8333-333333333333")
+		if err := st.EnqueueCall(ctx, domain.StoredCall{
+			ID: callID, ExecutorID: execID, Owner: owner, Epoch: sess.Epoch, Caller: callerRef,
+			Method: http.MethodPost, URL: "https://api.example.com/v1/chat", BoundURL: "https://api.example.com/v1",
+			Deadline: now.Add(time.Minute), State: domain.CallQueued, CreatedAt: now,
+		}, sess.LeaseRef(), now); err != nil {
+			t.Fatal(err)
+		}
+		if claimed, cerr := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 4, now); cerr != nil || len(claimed) != 1 {
+			t.Fatalf("ClaimPendingCalls = %v, %v", claimed, cerr)
+		}
+
+		// Release the caller lease before FinishCall.
+		if err := db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			return db.Leases().Release(tx, callerRef)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		callerLost, canceled, err := st.FinishCall(ctx, callID, sess.LeaseRef(), callerRef, 0, [][]byte{[]byte("tail")}, domain.OutcomeOK, "", "", now)
+		if err != nil || !callerLost || canceled {
+			t.Fatalf("FinishCall on dead caller = lost=%v canceled=%v err=%v, want lost=true canceled=false err=nil", callerLost, canceled, err)
+		}
+		got, chunks, _, err := st.ReadCallPage(ctx, callID, 0, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != domain.CallEnded || got.Outcome != domain.OutcomeCallerLost || len(chunks) != 0 {
+			t.Fatalf("after caller-lost FinishCall: call=%+v chunks=%d, want Ended/OutcomeCallerLost/0 chunks", got, len(chunks))
+		}
+	})
+}
+
+func TestAttachSessionConcurrentCapPG(t *testing.T) {
+	dsn := matrix.PGDatabase(t)
+	open := matrix.OpenWith(store.EnginePG, nil)
+	db, err := open(t.Context(), dsn, []store.Migrations{clientexecsql.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() }) // closing test DB
+
+	st := clientexecsql.New(db)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	owner := kernel.OwnerID("owner-pg-cap")
+	const (
+		totalGoroutines = 10
+		maxPerOwner     = 4
+	)
+
+	execIDs := make([]domain.ExecutorID, totalGoroutines)
+	for i := range totalGoroutines {
+		raw, err := domain.NewUUID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		execIDs[i] = domain.ExecutorID(raw)
+		_, done := db.Process().Hold(ctx, domain.LeaseKey(execIDs[i]))
+		t.Cleanup(done)
+	}
+
+	var (
+		wg        sync.WaitGroup
+		succeeded atomic.Int32
+		tooMany   atomic.Int32
+		start     = make(chan struct{})
+	)
+	for i := range totalGoroutines {
+		wg.Add(1)
+		go func(id domain.ExecutorID) {
+			defer wg.Done()
+			<-start
+			_, aerr := st.AttachSession(ctx, owner, id, "inst-cap", now, now.Add(domain.LeaseTTL), maxPerOwner)
+			switch {
+			case aerr == nil:
+				succeeded.Add(1)
+			case errors.Is(aerr, domain.ErrTooManySessions):
+				tooMany.Add(1)
+			default:
+				t.Errorf("AttachSession(%s) unexpected err: %v", id, aerr)
+			}
+		}(execIDs[i])
+	}
+	close(start)
+	wg.Wait()
+
+	if succeeded.Load() != maxPerOwner || tooMany.Load() != totalGoroutines-maxPerOwner {
+		t.Fatalf("AttachSession cap race: succeeded=%d tooMany=%d, want %d and %d",
+			succeeded.Load(), tooMany.Load(), maxPerOwner, totalGoroutines-maxPerOwner)
+	}
+	active, err := st.ActiveSessions(ctx, owner, now)
+	if err != nil || len(active) != maxPerOwner {
+		t.Fatalf("ActiveSessions = %d, %v; want %d", len(active), err, maxPerOwner)
+	}
+}
+
+func TestClaimPendingCallsConcurrentSingleWinner(t *testing.T) {
+	matrix.Run(t, []store.Migrations{clientexecsql.Migrations()}, func(t *testing.T, db store.DB) {
+		st := clientexecsql.New(db)
+		ctx := t.Context()
+		now := time.Now().UTC()
+		owner := kernel.OwnerID("owner-claim-8")
+		execID := domain.ExecutorID("ffffffff-1111-4111-8111-111111111111")
+		_, done := db.Process().Hold(ctx, domain.LeaseKey(execID))
+		defer done()
+		sess, err := st.AttachSession(ctx, owner, execID, "inst-c8", now, now.Add(domain.LeaseTTL), 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		callID := domain.CallID("ffffffff-2222-4222-8222-222222222222")
+		if err := st.EnqueueCall(ctx, domain.StoredCall{
+			ID: callID, ExecutorID: execID, Owner: owner, Epoch: sess.Epoch,
+			Method: http.MethodPost, URL: "https://api.example.com/v1/chat", BoundURL: "https://api.example.com/v1",
+			SealedHeaders: domain.SealedHeaders("cipher"), ReqBody: []byte("{}"),
+			Deadline: now.Add(time.Minute), State: domain.CallQueued, CreatedAt: now,
+		}, sess.LeaseRef(), now); err != nil {
+			t.Fatal(err)
+		}
+
+		const claimers = 8
+		var (
+			wg      sync.WaitGroup
+			winners atomic.Int32
+			start   = make(chan struct{})
+		)
+		for range claimers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				claimed, cerr := st.ClaimPendingCalls(ctx, execID, sess.LeaseRef(), 4, now)
+				if cerr != nil {
+					t.Errorf("ClaimPendingCalls err: %v", cerr)
+					return
+				}
+				winners.Add(int32(len(claimed)))
+			}()
+		}
+		close(start)
+		wg.Wait()
+
+		if winners.Load() != 1 {
+			t.Fatalf("total claimed across %d concurrent claimers = %d, want 1", claimers, winners.Load())
+		}
+	})
 }
 
 func countSQL(t *testing.T, db store.DB, sqlText string, args ...any) int {

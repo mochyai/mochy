@@ -325,20 +325,37 @@ func (s *Store) AppendChunks(ctx context.Context, id domain.CallID, holderRef ke
 	return nextSeq, callerLost, canceled, err
 }
 
-func (s *Store) FinishCall(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, expectedSeq kernel.Seq, finalChunks [][]byte, outcome domain.CallOutcome, errCode, errMsg string, now time.Time) error {
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+func (s *Store) FinishCall(ctx context.Context, id domain.CallID, holderRef kernel.LeaseRef, caller kernel.LeaseRef, expectedSeq kernel.Seq, finalChunks [][]byte, outcome domain.CallOutcome, errCode, errMsg string, now time.Time) (bool, bool, error) {
+	var (
+		callerLost bool
+		canceled   bool
+	)
+	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
-		var stateInt, ver int64
-		err := q.QueryRow(`SELECT state, version FROM clientexec_calls WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
-			string(id)).Scan(&stateInt, &ver)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if domain.CallState(stateInt).Terminal() {
-			return nil
+		var ver int64
+		if outcome == domain.OutcomeOK || len(finalChunks) > 0 {
+			gotVer, lost, canc, writable, err := s.lockWritableCallTx(tx, id, caller, now)
+			if err != nil {
+				return err
+			}
+			if !writable {
+				tx.OnCommit(func() { callerLost, canceled = lost, canc })
+				return nil
+			}
+			ver = gotVer
+		} else {
+			var stateInt int64
+			err := q.QueryRow(`SELECT state, version FROM clientexec_calls WHERE id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+				string(id)).Scan(&stateInt, &ver)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if domain.CallState(stateInt).Terminal() {
+				return nil
+			}
 		}
 		if len(finalChunks) > 0 {
 			evs := make([]store.Event, len(finalChunks))
@@ -373,4 +390,5 @@ func (s *Store) FinishCall(ctx context.Context, id domain.CallID, holderRef kern
 		}
 		return s.db.Hints().Publish(tx, callTopic(id), []byte("ended"))
 	}, store.Fenced(holderRef))
+	return callerLost, canceled, err
 }

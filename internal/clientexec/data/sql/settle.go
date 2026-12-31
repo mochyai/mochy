@@ -306,7 +306,8 @@ func (s *Store) settleExecutorCallsTx(tx store.Tx, execID domain.ExecutorID, now
 		SELECT id, state, version
 		FROM clientexec_calls
 		WHERE executor_id = ? AND state <> ?
-	`, string(execID), int64(domain.CallEnded))
+		ORDER BY id`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+		string(execID), int64(domain.CallEnded))
 	if err != nil {
 		return err
 	}

@@ -22,6 +22,7 @@ var ErrCoalescerClosed = errors.New("relay: coalescer closed")
 type coalescerItem[T any] struct {
 	item      T
 	size      int64
+	queuedAt  time.Time
 	immediate bool
 	done      chan error
 }
@@ -136,7 +137,13 @@ func (c *Coalescer[T]) enqueue(item T, immediate bool, done chan error) error {
 		}
 		c.cond.Wait()
 	}
-	c.pending = append(c.pending, coalescerItem[T]{item: item, size: sz, immediate: immediate, done: done})
+	c.pending = append(c.pending, coalescerItem[T]{
+		item:      item,
+		size:      sz,
+		queuedAt:  c.clk.Now(),
+		immediate: immediate,
+		done:      done,
+	})
 	c.pendingBytes += sz
 	if immediate {
 		c.immediateCount++
@@ -219,21 +226,6 @@ func (c *Coalescer[T]) shouldFlushLocked() bool {
 func (c *Coalescer[T]) nextBatch() ([]T, []chan error, bool) {
 	c.mu.Lock()
 	for {
-		if c.err != nil {
-			latched := c.err
-			dropped := c.pending
-			c.pending = nil
-			c.pendingBytes = 0
-			c.immediateCount = 0
-			c.cond.Broadcast()
-			c.mu.Unlock()
-			for _, it := range dropped {
-				if it.done != nil {
-					it.done <- latched
-				}
-			}
-			return nil, nil, false
-		}
 		if len(c.pending) == 0 {
 			if c.closed {
 				c.mu.Unlock()
@@ -245,8 +237,13 @@ func (c *Coalescer[T]) nextBatch() ([]T, []chan error, bool) {
 			continue
 		}
 		if !c.shouldFlushLocked() {
+			rem := c.window - c.clk.Now().Sub(c.pending[0].queuedAt)
+			if rem <= 0 {
+				c.windowExpired = true
+				continue
+			}
 			c.mu.Unlock()
-			c.waitWindow()
+			c.waitWindow(rem)
 			c.mu.Lock()
 			continue
 		}
@@ -256,8 +253,8 @@ func (c *Coalescer[T]) nextBatch() ([]T, []chan error, bool) {
 	}
 }
 
-func (c *Coalescer[T]) waitWindow() {
-	timer := c.clk.NewTimer(c.window)
+func (c *Coalescer[T]) waitWindow(rem time.Duration) {
+	timer := c.clk.NewTimer(rem)
 	defer timer.Stop()
 	for {
 		select {
@@ -268,7 +265,7 @@ func (c *Coalescer[T]) waitWindow() {
 			return
 		case <-c.wake:
 			c.mu.Lock()
-			ready := c.err != nil || c.shouldFlushLocked()
+			ready := c.shouldFlushLocked()
 			c.mu.Unlock()
 			if ready {
 				return

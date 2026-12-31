@@ -7,7 +7,6 @@ import (
 	"embed"
 	"errors"
 	"io/fs"
-	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/clientexec/app"
@@ -82,6 +81,14 @@ func (s *Store) AttachSession(ctx context.Context, owner kernel.OwnerID, id doma
 	var out domain.Session
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
+		// Serialize concurrent attaches per owner on PG even when no session
+		// rows exist yet for this owner (READ COMMITTED FOR UPDATE cannot lock
+		// zero rows or prevent concurrent inserts).
+		if maxPerOwner > 0 && s.db.Engine() == store.EnginePG {
+			if _, err := q.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, "clientexec:owner:"+string(owner)); err != nil {
+				return err
+			}
+		}
 		rows, err := q.Query(`
 			SELECT executor_id, epoch, expires_at_ms
 			FROM clientexec_sessions
@@ -162,7 +169,12 @@ func (s *Store) AttachSession(ctx context.Context, owner kernel.OwnerID, id doma
 }
 
 func (s *Store) RenewSession(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, instance domain.InstanceID, now, expiresAt time.Time) (bool, error) {
-	var ok bool
+	var (
+		ok          bool
+		needCleanup bool
+		cleanEpoch  int64
+		cleanLive   bool
+	)
 	err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
 		q := query.Of(tx)
 		var (
@@ -190,28 +202,11 @@ func (s *Store) RenewSession(ctx context.Context, owner kernel.OwnerID, id domai
 		}
 		live := len(infos) == 1 && infos[0].Live && infos[0].Ref.Gen == epoch
 		if !live || expMs <= now.UnixMilli() {
-			if live {
-				// Release the lease BEFORE settling calls so PG serializes
-				// behind any in-flight Fenced(holderRef) EnqueueCall.
-				if rerr := s.db.Leases().Release(tx, infos[0].Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
-					return rerr
-				}
-			}
-			if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(id)); err != nil {
-				return err
-			}
-			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
-				return err
-			}
-			if len(infos) == 1 && !infos[0].Live {
-				if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
-					return ferr
-				}
-			} else if live {
-				if err := s.db.Hints().Publish(tx, execTopic(id), []byte("expired")); err != nil {
-					return err
-				}
-			}
+			tx.OnCommit(func() {
+				needCleanup = true
+				cleanEpoch = epoch
+				cleanLive = live
+			})
 			return nil
 		}
 		if _, err := q.Exec(`UPDATE clientexec_sessions SET expires_at_ms = ? WHERE executor_id = ?`,
@@ -221,7 +216,100 @@ func (s *Store) RenewSession(ctx context.Context, owner kernel.OwnerID, id domai
 		tx.OnCommit(func() { ok = true })
 		return nil
 	})
-	return ok, err
+	if err != nil || !needCleanup {
+		return ok, err
+	}
+	if cerr := s.cleanupExpiredSession(ctx, id, cleanEpoch, cleanLive, now); cerr != nil {
+		return false, cerr
+	}
+	return false, nil
+}
+
+// cleanupExpiredSession removes an expired or dead-holder session while
+// preserving the global lock order (store_leases -> clientexec_sessions ->
+// clientexec_calls) and re-checking expires_at_ms under FOR UPDATE so a
+// concurrent RenewSession is never lost.
+func (s *Store) cleanupExpiredSession(ctx context.Context, id domain.ExecutorID, epoch int64, wasLive bool, now time.Time) error {
+	key := domain.LeaseKey(id)
+	if wasLive {
+		holderRef := kernel.LeaseRef{Key: key, Gen: epoch}
+		err := s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+			q := query.Of(tx)
+			var gotEpoch, expMs int64
+			err := q.QueryRow(`
+				SELECT epoch, expires_at_ms
+				FROM clientexec_sessions
+				WHERE executor_id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+				string(id)).Scan(&gotEpoch, &expMs)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if gotEpoch != epoch || expMs > now.UnixMilli() {
+				return nil
+			}
+			if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(id)); err != nil {
+				return err
+			}
+			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
+				return err
+			}
+			if rerr := s.db.Leases().Release(tx, holderRef); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
+				return rerr
+			}
+			if err := s.db.Hints().Publish(tx, execTopic(id), []byte("expired")); err != nil {
+				return err
+			}
+			if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+				return ferr
+			}
+			return nil
+		}, store.FencedRelease(holderRef))
+		if !errors.Is(err, store.ErrLeaseLost) {
+			return err
+		}
+	}
+
+	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
+		q := query.Of(tx)
+		var gotEpoch, expMs int64
+		err := q.QueryRow(`
+			SELECT epoch, expires_at_ms
+			FROM clientexec_sessions
+			WHERE executor_id = ?`+query.Pick(s.db.Engine(), " FOR UPDATE", ""),
+			string(id)).Scan(&gotEpoch, &expMs)
+		if errors.Is(err, store.ErrNotFound) {
+			if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+				return ferr
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if gotEpoch != epoch {
+			return nil
+		}
+		infos, err := s.db.Leases().Get(tx, key)
+		if err != nil {
+			return err
+		}
+		if len(infos) == 1 && infos[0].Live && infos[0].Ref.Gen == gotEpoch {
+			return nil
+		}
+		if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(id)); err != nil {
+			return err
+		}
+		if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
+			return err
+		}
+		if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+			return ferr
+		}
+		return nil
+	})
 }
 
 func (s *Store) DetachSession(ctx context.Context, owner kernel.OwnerID, id domain.ExecutorID, holderRef kernel.LeaseRef, now time.Time) error {
@@ -238,6 +326,9 @@ func (s *Store) DetachSession(ctx context.Context, owner kernel.OwnerID, id doma
 		}
 		if rerr := s.db.Leases().Release(tx, holderRef); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
 			return rerr
+		}
+		if ferr := s.db.Leases().Forget(tx, holderRef.Key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+			return ferr
 		}
 		return s.db.Hints().Publish(tx, execTopic(id), []byte("detached"))
 	}, store.FencedRelease(holderRef))
@@ -258,6 +349,9 @@ func (s *Store) DetachSession(ctx context.Context, owner kernel.OwnerID, id doma
 			}
 			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
 				return err
+			}
+			if ferr := s.db.Leases().Forget(tx, holderRef.Key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+				return ferr
 			}
 			if n > 0 {
 				return s.db.Hints().Publish(tx, execTopic(id), []byte("detached"))
@@ -312,6 +406,9 @@ func (s *Store) RevokeSession(ctx context.Context, owner kernel.OwnerID, id doma
 		if rerr := s.db.Leases().Release(tx, holderRef); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
 			return rerr
 		}
+		if ferr := s.db.Leases().Forget(tx, holderRef.Key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+			return ferr
+		}
 		if err := s.db.Hints().Publish(tx, execTopic(id), []byte("revoked")); err != nil {
 			return err
 		}
@@ -332,6 +429,9 @@ func (s *Store) RevokeSession(ctx context.Context, owner kernel.OwnerID, id doma
 			}
 			if err := s.settleExecutorCallsTx(tx, id, now); err != nil {
 				return err
+			}
+			if ferr := s.db.Leases().Forget(tx, holderRef.Key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
+				return ferr
 			}
 			if err := s.db.Hints().Publish(tx, execTopic(id), []byte("revoked")); err != nil {
 				return err
@@ -509,193 +609,4 @@ func sessionRowMatchesSnap(snap store.Snapshot, owner kernel.OwnerID, id domain.
 		return false, err
 	}
 	return kernel.OwnerID(gotOwner) == owner && gotEpoch == epoch && expMs > now.UnixMilli(), nil
-}
-
-func (s *Store) PurgeExpired(ctx context.Context, now, callCutoff time.Time) error {
-	nowMs := now.UnixMilli()
-	cutoffMs := callCutoff.UnixMilli()
-	return s.db.InTx(ctx, func(_ context.Context, tx store.Tx) error {
-		q := query.Of(tx)
-
-		// 1. Delete expired or dead-holder sessions, settle their open calls,
-		// and forget their UUID v4 lease keys.
-		if err := s.purgeSessionsTx(tx, now, nowMs); err != nil {
-			return err
-		}
-
-		// 2. Settle overdue or dead-holder open calls.
-		if err := s.settleOpenCallsTx(tx, now, nowMs); err != nil {
-			return err
-		}
-
-		// 3. Delete ONLY terminal (CallEnded) calls + body log rows past retention.
-		rows, err := q.Query(`
-			SELECT id, executor_id
-			FROM clientexec_calls
-			WHERE state = ? AND ended_at_ms IS NOT NULL AND ended_at_ms <= ?
-			ORDER BY ended_at_ms ASC, id ASC
-			LIMIT 500
-		`, int64(domain.CallEnded), cutoffMs)
-		if err != nil {
-			return err
-		}
-		var (
-			purgeIDs   []string
-			purgeExecs []domain.ExecutorID
-		)
-		for rows.Next() {
-			var cid, eid string
-			if err := rows.Scan(&cid, &eid); err != nil {
-				_ = rows.Close() // closing cursor on scan error
-				return err
-			}
-			purgeIDs = append(purgeIDs, cid)
-			purgeExecs = append(purgeExecs, domain.ExecutorID(eid))
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close() // closing cursor on iteration error
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if len(purgeIDs) > 0 {
-			args := make([]any, len(purgeIDs))
-			for i, id := range purgeIDs {
-				args[i] = id
-			}
-			in := "(?" + strings.Repeat(", ?", len(args)-1) + ")"
-			for _, del := range []string{
-				`DELETE FROM ` + bodyTable + ` WHERE key IN `,
-				`DELETE FROM ` + bodyTable + `_heads WHERE key IN `,
-				`DELETE FROM clientexec_calls WHERE id IN `,
-			} {
-				if _, err := q.Exec(del+in, args...); err != nil {
-					return err
-				}
-			}
-			seenExec := map[domain.ExecutorID]bool{}
-			for _, eid := range purgeExecs {
-				if seenExec[eid] {
-					continue
-				}
-				seenExec[eid] = true
-				if ferr := s.db.Leases().Forget(tx, domain.LeaseKey(eid)); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
-					return ferr
-				}
-			}
-		}
-
-		// 4. Keep cleaning legacy 0001 tables for rollback compatibility.
-		if _, err := q.Exec(`DELETE FROM client_executor_leases WHERE expires_at_ms <= ?`, nowMs); err != nil {
-			return err
-		}
-		if _, err := q.Exec(`
-			DELETE FROM client_executor_chunks
-			WHERE call_id IN (SELECT call_id FROM client_executor_calls WHERE updated_at_ms < ?)
-		`, cutoffMs); err != nil {
-			return err
-		}
-		_, err = q.Exec(`DELETE FROM client_executor_calls WHERE updated_at_ms < ?`, cutoffMs)
-		return err
-	})
-}
-
-func (s *Store) purgeSessionsTx(tx store.Tx, now time.Time, nowMs int64) error {
-	q := query.Of(tx)
-	rows, err := q.Query(`SELECT executor_id, epoch, expires_at_ms FROM clientexec_sessions`)
-	if err != nil {
-		return err
-	}
-	type sessRow struct {
-		id    domain.ExecutorID
-		epoch int64
-		expMs int64
-	}
-	var all []sessRow
-	for rows.Next() {
-		var r sessRow
-		var eid string
-		if err := rows.Scan(&eid, &r.epoch, &r.expMs); err != nil {
-			_ = rows.Close() // closing cursor on scan error
-			return err
-		}
-		r.id = domain.ExecutorID(eid)
-		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close() // closing cursor on iteration error
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if len(all) == 0 {
-		return nil
-	}
-	keys := make([]string, len(all))
-	for i, r := range all {
-		keys[i] = domain.LeaseKey(r.id)
-	}
-	byKey, err := leaseMap(tx, s.db, keys)
-	if err != nil {
-		return err
-	}
-	for _, r := range all {
-		key := domain.LeaseKey(r.id)
-		info, ok := byKey[key]
-		live := ok && info.Live && info.Ref.Gen == r.epoch
-		if live && r.expMs > nowMs {
-			continue
-		}
-		if live {
-			// Release the lease BEFORE settling calls so PG serializes behind
-			// any in-flight Fenced(holderRef) EnqueueCall.
-			if rerr := s.db.Leases().Release(tx, info.Ref); rerr != nil && !errors.Is(rerr, store.ErrLeaseLost) {
-				return rerr
-			}
-		}
-		if _, err := q.Exec(`DELETE FROM clientexec_sessions WHERE executor_id = ?`, string(r.id)); err != nil {
-			return err
-		}
-		if err := s.settleExecutorCallsTx(tx, r.id, now); err != nil {
-			return err
-		}
-		if live {
-			if err := s.db.Hints().Publish(tx, execTopic(r.id), []byte("expired")); err != nil {
-				return err
-			}
-		}
-		if ferr := s.db.Leases().Forget(tx, key); ferr != nil && !errors.Is(ferr, store.ErrLeaseHeld) {
-			return ferr
-		}
-	}
-	return nil
-}
-
-func (s *Store) WatchExec(ctx context.Context, id domain.ExecutorID) (<-chan struct{}, func()) {
-	return s.watch(ctx, execTopic(id))
-}
-
-func (s *Store) WatchCall(ctx context.Context, id domain.CallID) (<-chan struct{}, func()) {
-	return s.watch(ctx, callTopic(id))
-}
-
-func (s *Store) WatchLiveness(ctx context.Context) (<-chan struct{}, func()) {
-	return s.watch(ctx, store.LivenessTopic)
-}
-
-func (s *Store) watch(ctx context.Context, topic string) (<-chan struct{}, func()) {
-	subCtx, cancel := context.WithCancel(ctx)
-	hints := s.db.Hints().Subscribe(subCtx, topic)
-	wake := make(chan struct{}, 1)
-	go func() {
-		for range hints {
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
-		}
-	}()
-	return wake, cancel
 }
