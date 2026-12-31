@@ -62,7 +62,7 @@ func webHits(hits []modeldomain.SearchHit, q web.SearchQuery) []web.SearchHit {
 			break
 		}
 		if q.Admits(h.Host()) {
-			out = append(out, web.SearchHit{Title: h.Title, URL: h.URL, Snippet: h.Snippet})
+			out = append(out, web.SearchHit{Title: h.Title, URL: h.URL, Snippet: h.Snippet, Site: h.Site})
 		}
 	}
 	return out

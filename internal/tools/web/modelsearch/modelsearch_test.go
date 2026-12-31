@@ -25,7 +25,9 @@ func TestWebHits(t *testing.T) {
 	for _, h := range got {
 		titles = append(titles, h.Title)
 	}
-	if !slices.Equal(titles, []string{"1", "3", "4"}) || got[0].Snippet != "s1" || got[2].URL != "https://redirect.example/x" {
+	if !slices.Equal(titles, []string{"1", "3", "4"}) ||
+		got[0].Snippet != "s1" || got[0].Site != "" ||
+		got[2].URL != "https://redirect.example/x" || got[2].Site != "go.dev" {
 		t.Fatalf("hits %+v", got)
 	}
 	if got := webHits(hits, web.SearchQuery{Limit: 10, BlockedDomains: []string{"go.dev"}}); len(got) != 1 || got[0].Title != "2" {

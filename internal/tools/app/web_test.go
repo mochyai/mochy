@@ -135,6 +135,44 @@ func TestWebSearch(t *testing.T) {
 	}
 }
 
+type redirectSearcher struct{}
+
+func (redirectSearcher) Search(_ context.Context, _ web.SearchQuery) ([]web.SearchHit, error) {
+	return []web.SearchHit{{
+		Title:   "Redirect Docs",
+		URL:     "https://redirect.example/x",
+		Snippet: "s",
+		Site:    "docs.example.com",
+	}}, nil
+}
+
+// Redirect hits keep their resolved Site host in display metadata while keeping
+// the model-facing Links JSON free of display-only fields.
+func TestWebSearchRedirectSiteDisplayOnly(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, append(generalTools(app.GeneralDeps{}), apptest.WebTools(redirectSearcher{}, fakeFetcher{})...))
+	o := e.exec(t, e.inv(app.ToolWebSearch, `{"query":"docs"}`))
+	if o.IsError {
+		t.Fatalf("unexpected error result: %q", text(o))
+	}
+	var disp struct {
+		WebSearch *domain.WebSearchDisplay `json:"web_search"`
+	}
+	if err := json.Unmarshal(o.Display, &disp); err != nil || disp.WebSearch == nil {
+		t.Fatalf("expected structured web_search display, got %s (err=%v)", o.Display, err)
+	}
+	if len(disp.WebSearch.Results) != 1 || disp.WebSearch.Results[0].Site != "docs.example.com" {
+		t.Fatalf("unexpected web_search display results: %+v", disp.WebSearch.Results)
+	}
+	modelText := text(o)
+	if !strings.Contains(modelText, `"url":"https://redirect.example/x"`) {
+		t.Fatalf("missing redirect URL in model text: %q", modelText)
+	}
+	if strings.Contains(modelText, `"site"`) {
+		t.Fatalf("model-facing Links JSON leaked site field: %q", modelText)
+	}
+}
+
 // Port of web_test.go TestValidateWebFetchURL, TestDoWebFetch and
 // TestWebFetchOutputFormatMessageExcludesMetadata: http is upgraded to
 // https; an over-long, unparseable or credentialed URL is refused before

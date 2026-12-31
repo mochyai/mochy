@@ -107,13 +107,21 @@ type ReadDisplay struct {
 	Unchanged  bool   `json:"unchanged,omitempty"`
 }
 
+// WebSearchDisplayHit is one result item in WebSearchDisplay.
+type WebSearchDisplayHit struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Snippet string `json:"snippet,omitempty"`
+	Site    string `json:"site,omitempty"`
+}
+
 // WebSearchDisplay is structured display metadata for WebSearch results.
 type WebSearchDisplay struct {
-	Query          string      `json:"query"`
-	Results        []SearchHit `json:"results,omitempty"`
-	ResultCount    int         `json:"result_count"`
-	Truncated      bool        `json:"truncated,omitempty"`
-	DisplayLimited bool        `json:"display_limited,omitempty"`
+	Query          string                `json:"query"`
+	Results        []WebSearchDisplayHit `json:"results,omitempty"`
+	ResultCount    int                   `json:"result_count"`
+	Truncated      bool                  `json:"truncated,omitempty"`
+	DisplayLimited bool                  `json:"display_limited,omitempty"`
 }
 
 // NewDeleteDisplay constructs DeleteDisplay with an explicit deleted count.
@@ -185,7 +193,7 @@ func CapTreeDisplay(d TreeDisplay) TreeDisplay {
 
 // NewWebSearchDisplay builds a WebSearchDisplay bounded to tool.MaxDisplayBytes
 // at whole-item boundaries while preserving ResultCount.
-func NewWebSearchDisplay(query string, hits []SearchHit) WebSearchDisplay {
+func NewWebSearchDisplay(query string, hits []WebSearchDisplayHit) WebSearchDisplay {
 	d := WebSearchDisplay{
 		Query:       query,
 		ResultCount: len(hits),
@@ -193,12 +201,13 @@ func NewWebSearchDisplay(query string, hits []SearchHit) WebSearchDisplay {
 	if len(hits) == 0 {
 		return d
 	}
-	cleaned := make([]SearchHit, len(hits))
+	cleaned := make([]WebSearchDisplayHit, len(hits))
 	for i, h := range hits {
-		cleaned[i] = SearchHit{
+		cleaned[i] = WebSearchDisplayHit{
 			Title:   Preview(h.Title, 300),
 			URL:     h.URL,
 			Snippet: Preview(h.Snippet, 600),
+			Site:    Preview(h.Site, 255),
 		}
 	}
 	d.Results = cleaned
