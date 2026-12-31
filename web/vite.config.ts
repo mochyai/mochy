@@ -272,9 +272,10 @@ export default defineConfig(({ mode }) => ({
         // SPA fallback: any navigation (e.g. /chat/settings deep link) resolves to
         // the cached index.html shell so the app boots offline / on flaky network.
         navigateFallback: '/index.html',
-        // ...EXCEPT real server navigations: OIDC login (window.location ->
-        // /api/auth/login) and any /api/* must hit the network, not the SPA shell.
-        navigateFallbackDenylist: [/^\/api\//],
+        // ...EXCEPT real server or download navigations: OIDC login (window.location ->
+        // /api/auth/login), any /api/*, and same-origin /dl/* package/script downloads
+        // must hit the network, not the SPA shell.
+        navigateFallbackDenylist: [/^\/api\//, /^\/dl\//],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
