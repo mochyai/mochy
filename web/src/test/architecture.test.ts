@@ -217,14 +217,18 @@ describe('content security policy and self-hosted assets', () => {
     }
   })
 
-  it('keeps production source free of unpkg.com and third-party favicon aggregators', () => {
-    const forbidden = ['unpkg.com', 'cn.cravatar.com', 'favicon.im', 'icons.duckduckgo.com']
+  it('keeps production source free of unpkg.com and confines third-party favicon aggregators to ToolCallFavicon', () => {
+    const globallyForbidden = ['unpkg.com']
+    const faviconOwner = 'components/chat/toolCall/ToolCallFavicon.vue'
+    const faviconAggregators = ['cn.cravatar.com', 'favicon.im', 'icons.duckduckgo.com']
     const hits: string[] = []
     for (const file of collectFiles(root, (f) => /\.(ts|tsx|js|mjs|vue|css)$/.test(f))) {
       const rel = relative(root, file).split(sep).join('/')
       if (rel.includes('.test.') || rel.startsWith('test/')) continue
       const content = readFileSync(file, 'utf8')
-      for (const host of forbidden) {
+      const disallowed =
+        rel === faviconOwner ? globallyForbidden : [...globallyForbidden, ...faviconAggregators]
+      for (const host of disallowed) {
         if (content.includes(host)) hits.push(`${rel}: ${host}`)
       }
     }

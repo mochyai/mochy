@@ -713,7 +713,8 @@ function parseWebSearchDisplay(
         !item ||
         typeof item.url !== 'string' ||
         typeof item.title !== 'string' ||
-        !isOptionalString(item.snippet)
+        !isOptionalString(item.snippet) ||
+        !isOptionalString(item.site)
       ) {
         return undefined
       }
@@ -721,6 +722,7 @@ function parseWebSearchDisplay(
         title: item.title,
         url: item.url,
         ...(item.snippet ? { snippet: item.snippet } : {}),
+        ...(item.site ? { site: item.site } : {}),
       })
     }
   }

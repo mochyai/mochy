@@ -106,6 +106,35 @@ describe('parseToolDisplayMeta', () => {
 
     expect(
       parseToolDisplayMeta({
+        web_search: {
+          query: 'eino',
+          results: [
+            {
+              title: 'CloudWeGo Eino',
+              url: 'https://redirect.example/a',
+              snippet: 'framework',
+              site: 'cloudwego.io',
+            },
+          ],
+          result_count: 1,
+        },
+      })
+    ).toEqual({
+      kind: 'web_search',
+      query: 'eino',
+      results: [
+        {
+          title: 'CloudWeGo Eino',
+          url: 'https://redirect.example/a',
+          snippet: 'framework',
+          site: 'cloudwego.io',
+        },
+      ],
+      result_count: 1,
+    })
+
+    expect(
+      parseToolDisplayMeta({
         skill: {
           target: 'pdf',
           directory: '/skills/pdf',
@@ -173,6 +202,14 @@ describe('parseToolDisplayMeta', () => {
         web_search: {
           query: 'go',
           results: [{ title: 't', url: 'https://go.dev', snippet: 99 }],
+        },
+      })
+    ).toBeUndefined()
+    expect(
+      parseToolDisplayMeta({
+        web_search: {
+          query: 'go',
+          results: [{ title: 't', url: 'https://go.dev', site: 99 }],
         },
       })
     ).toBeUndefined()

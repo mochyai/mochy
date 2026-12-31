@@ -38,9 +38,11 @@ function getWebSearchHitFromObject(
   const url = sanitizeWebSearchUrl(getStringField(item, ['url', 'href', 'link']))
   if (!url) return null
 
+  const host =
+    getUrlHost(getStringField(item, ['site']).trim()).replace(/^\.+|\.+$/g, '') || getUrlHost(url)
   const title =
     getStringField(item, ['title', 'name']).trim() ||
-    getUrlHost(url) ||
+    host ||
     t('tools.webSearch.resultFallback', { index: index + 1 })
   const snippet = getStringField(item, [
     'snippet',
@@ -55,7 +57,7 @@ function getWebSearchHitFromObject(
     id: `${index}-${url}`,
     title,
     url,
-    host: getUrlHost(url),
+    host,
     snippet,
   }
 }

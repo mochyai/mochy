@@ -380,3 +380,22 @@ it('disables write controls while a save is in flight and re-enables them after'
   expect(radios(w, '抓取方式').every((r) => !(r.element as HTMLButtonElement).disabled)).toBe(true)
   expect(disabled(w, '搜索提供商')).toBe(false)
 })
+
+it('shows brand avatars for catalog models and a neutral avatar for 当前对话的模型', async () => {
+  const w = await open(settings({ method: 'model' }))
+  const modelRadios = radios(w, '搜索模型')
+  expect(modelRadios).toHaveLength(3)
+  for (const radio of modelRadios) {
+    expect(radio.find('[data-agent-icon-root="true"]').exists()).toBe(true)
+  }
+
+  const currentAvatar = option(w, '搜索模型', '当前对话的模型').find(
+    '[data-agent-icon-root="true"]'
+  )
+  expect(currentAvatar.find('svg').exists()).toBe(false)
+
+  for (const label of ['Grok 5', 'Claude Opus 5.5']) {
+    const avatar = option(w, '搜索模型', label).find('[data-agent-icon-root="true"]')
+    expect(avatar.find('svg').exists()).toBe(true)
+  }
+})

@@ -27,7 +27,10 @@ type Searcher interface {
 
 // AllowedDomains、BlockedDomains 交给后端过滤，调用方不会两个都给。
 type SearchQuery struct { Text string; Limit int; AllowedDomains, BlockedDomains []string }
-type SearchHit struct { Title, URL, Snippet string }
+type SearchHit struct {
+    Title, URL, Snippet string
+    Site                string // URL 本身不标明目标站点时（例如提供商重定向链接）记录页面主机名；为空表示用 URL 自身主机名
+}
 
 // Fetcher 抓取一个页面。URL 已由调用方检查过。
 // 直接抓取：执行一次 HTTP(S) GET，最多跟随有限次重定向。所有连接（包括每一跳重定向）
@@ -101,7 +104,7 @@ func NewWebTools(s *Search, now time.Time) []toolrt.Tool
 | `Searcher` | 做一次网页搜索。托管提供商或模型自带的搜索 |
 | `Fetcher` | 抓一个页面。直接抓取只管传输、不提取内容；托管后端返回它提取的正文 |
 | `SearchQuery` | 查询文本、结果数上限 `Limit`，以及只留或排除的域名（`AllowedDomains`、`BlockedDomains`，二选一） |
-| `SearchHit` | 一条结果（Title、URL、Snippet），按后端给的相关性排序 |
+| `SearchHit` | 一条结果（Title、URL、Snippet、可选的 Site 主机名），按后端给的相关性排序 |
 | `FetchRequest` | 目标 URL，加 `MaxBytes` 上限 |
 | `FetchResponse` | FinalURL、Status、ContentType、Body、Truncated 标记，托管后端另报 Title、Favicon。非 2xx 也算正常响应 |
 | `DialFunc` | host 交进来的拨号函数，出网只能走它。代理也由它负责，提供方不读环境代理 |

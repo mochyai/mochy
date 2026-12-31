@@ -72,6 +72,7 @@
               :tabindex="c.id === modelTabStop ? 0 : -1"
               @click="chooseModel(c.id)"
             >
+              <AgentAvatar :model-id="c.id" size="md" :mark="false" aria-hidden="true" />
               <span class="ms-row-main text-sm">{{ c.name }}</span>
               <Check
                 :size="16"
@@ -153,6 +154,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Check, Loader2 } from '@/shared/icons'
 import { useI18n } from '@/shared/i18n'
+import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useModelCatalogStore } from '@/features/provider'
 import {
   fetchSearchSettings,

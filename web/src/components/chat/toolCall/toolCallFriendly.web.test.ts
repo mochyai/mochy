@@ -52,4 +52,62 @@ describe('WebSearch results', () => {
       results: [],
     })
   })
+
+  it('propagates normalized site host from toolDisplay and falls back title to host when empty', () => {
+    const view = buildFriendlyToolView('WebSearch', { query: 'eino' }, undefined, {
+      ...done,
+      toolDisplay: {
+        kind: 'web_search',
+        query: 'eino',
+        result_count: 4,
+        results: [
+          {
+            title: 'CloudWeGo Eino',
+            url: 'https://redirect.example/a',
+            site: 'cloudwego.io',
+          },
+          {
+            title: '',
+            url: 'https://redirect.example/b',
+            site: 'cloudwego.io',
+          },
+          {
+            title: 'Docs',
+            url: 'https://redirect.example/c',
+            site: 'https://docs.cloudwego.io/guide',
+          },
+          {
+            title: 'Direct',
+            url: 'https://example.org/page',
+          },
+        ],
+      },
+    })
+
+    expect(view).toMatchObject({
+      kind: 'web-search',
+      results: [
+        {
+          title: 'CloudWeGo Eino',
+          url: 'https://redirect.example/a',
+          host: 'cloudwego.io',
+        },
+        {
+          title: 'cloudwego.io',
+          url: 'https://redirect.example/b',
+          host: 'cloudwego.io',
+        },
+        {
+          title: 'Docs',
+          url: 'https://redirect.example/c',
+          host: 'docs.cloudwego.io',
+        },
+        {
+          title: 'Direct',
+          url: 'https://example.org/page',
+          host: 'example.org',
+        },
+      ],
+    })
+  })
 })

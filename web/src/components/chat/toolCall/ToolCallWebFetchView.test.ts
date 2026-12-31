@@ -1,43 +1,10 @@
 import { nextTick, ref } from 'vue'
 import { mount } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { installMockImage, type MockImageController } from '@/test/mockImage'
 import ToolCallWebFetchView from './ToolCallWebFetchView.vue'
 import { webFetchIconCacheBustKey } from './webFetchIconCache'
 import type { FriendlyWebFetchView } from './toolCallFriendly'
-
-class MockImage {
-  decoding = 'auto'
-  height = 0
-  naturalHeight = 0
-  naturalWidth = 0
-  onerror: (() => void) | null = null
-  onload: (() => void) | null = null
-  width = 0
-  private srcValue = ''
-
-  get src(): string {
-    return this.srcValue
-  }
-
-  set src(value: string) {
-    this.srcValue = value
-    mockImages.push(this)
-  }
-
-  triggerLoad(width: number, height = width): void {
-    this.width = width
-    this.height = height
-    this.naturalWidth = width
-    this.naturalHeight = height
-    this.onload?.()
-  }
-
-  triggerError(): void {
-    this.onerror?.()
-  }
-}
-
-let mockImages: MockImage[] = []
 
 function makeWebFetch(overrides: Partial<FriendlyWebFetchView> = {}): FriendlyWebFetchView {
   return {
@@ -55,18 +22,12 @@ function makeWebFetch(overrides: Partial<FriendlyWebFetchView> = {}): FriendlyWe
   }
 }
 
-function imageBySrc(srcPart: string): MockImage {
-  const image = mockImages.find((item) => item.src.includes(srcPart))
-  if (!image) throw new Error(`Missing preloaded image for ${srcPart}`)
-  return image
-}
-
 describe('ToolCallWebFetchView favicon loading', () => {
   const pixelRatioDescriptor = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+  let mockImage: MockImageController
 
   beforeEach(() => {
-    mockImages = []
-    vi.stubGlobal('Image', MockImage)
+    mockImage = installMockImage()
     Object.defineProperty(window, 'devicePixelRatio', {
       configurable: true,
       value: 2,
@@ -74,7 +35,7 @@ describe('ToolCallWebFetchView favicon loading', () => {
   })
 
   afterEach(() => {
-    vi.unstubAllGlobals()
+    mockImage.restore()
     if (pixelRatioDescriptor) {
       Object.defineProperty(window, 'devicePixelRatio', pixelRatioDescriptor)
     } else {
@@ -82,13 +43,13 @@ describe('ToolCallWebFetchView favicon loading', () => {
     }
   })
 
-  it('renders the local Globe fallback without requesting third-party favicon services when favicon is empty', async () => {
+  it('renders the local Globe fallback when both favicon and host are empty', async () => {
     const wrapper = mount(ToolCallWebFetchView, {
-      props: { webFetch: makeWebFetch() },
+      props: { webFetch: makeWebFetch({ host: '', favicon: '' }) },
     })
     await nextTick()
 
-    expect(mockImages).toHaveLength(0)
+    expect(mockImage.mockImages).toHaveLength(0)
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.find('svg').exists()).toBe(true)
   })
@@ -102,13 +63,14 @@ describe('ToolCallWebFetchView favicon loading', () => {
       },
     })
 
-    imageBySrc('favicon-32x32.png').triggerLoad(32)
+    mockImage.imageBySrc('favicon-32x32.png').triggerLoad(32)
     await nextTick()
     expect(wrapper.get('img').attributes('src')).toContain('favicon-32x32.png')
 
-    imageBySrc('favicon-32x32.png').triggerError()
+    mockImage.imageBySrc('favicon-32x32.png').triggerError()
     await nextTick()
     expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.find('svg').exists()).toBe(true)
   })
 
   it('replaces the icon when backend metadata provides a new favicon', async () => {
@@ -120,7 +82,7 @@ describe('ToolCallWebFetchView favicon loading', () => {
       },
     })
 
-    imageBySrc('favicon-16x16.png').triggerLoad(16)
+    mockImage.imageBySrc('favicon-16x16.png').triggerLoad(16)
     await nextTick()
     expect(wrapper.get('img').attributes('src')).toContain('favicon-16x16.png')
 
@@ -130,13 +92,171 @@ describe('ToolCallWebFetchView favicon loading', () => {
       }),
     })
 
-    imageBySrc('favicon-64x64.png').triggerLoad(64)
+    mockImage.imageBySrc('favicon-64x64.png').triggerLoad(64)
     await nextTick()
 
     expect(wrapper.get('img').attributes('src')).toContain('favicon-64x64.png')
   })
 
-  it('applies the debug cache-bust key to backend favicon requests', async () => {
+  it('shows cravatar before backend metadata arrives', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: { webFetch: makeWebFetch() },
+    })
+
+    mockImage.imageBySrc('cn.cravatar.com/favicon/api/index.php').triggerLoad(32)
+    await nextTick()
+
+    expect(wrapper.get('img').attributes('src')).toContain('cn.cravatar.com/favicon/api/index.php')
+  })
+
+  it('keeps a 64px favicon.im icon when backend metadata later gives a 16px icon', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: { webFetch: makeWebFetch() },
+    })
+
+    mockImage.imageBySrc('favicon.im/www.cloudwego.io').triggerLoad(64)
+    await nextTick()
+
+    const frontendIcon = wrapper.get('img').attributes('src')
+    expect(frontendIcon).toContain('favicon.im/www.cloudwego.io')
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicons/favicon-16x16.png',
+      }),
+    })
+
+    mockImage.imageBySrc('favicon-16x16.png').triggerLoad(16)
+    await nextTick()
+
+    expect(wrapper.get('img').attributes('src')).toBe(frontendIcon)
+  })
+
+  it('upgrades a 32px duckduckgo icon when backend metadata later gives a 64px icon', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: { webFetch: makeWebFetch() },
+    })
+
+    mockImage.imageBySrc('icons.duckduckgo.com/ip3/www.cloudwego.io.ico').triggerLoad(32)
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain(
+      'icons.duckduckgo.com/ip3/www.cloudwego.io.ico'
+    )
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicons/favicon-64x64.png',
+      }),
+    })
+
+    mockImage.imageBySrc('favicon-64x64.png').triggerLoad(64)
+    await nextTick()
+
+    expect(wrapper.get('img').attributes('src')).toContain('favicon-64x64.png')
+  })
+
+  it('upgrades a 32px duckduckgo icon when backend metadata later gives an svg icon', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: { webFetch: makeWebFetch() },
+    })
+
+    mockImage.imageBySrc('icons.duckduckgo.com/ip3/www.cloudwego.io.ico').triggerLoad(32)
+    await nextTick()
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicon.svg',
+      }),
+    })
+
+    mockImage.imageBySrc('favicon.svg').triggerLoad(16)
+    await nextTick()
+
+    expect(wrapper.get('img').attributes('src')).toContain('favicon.svg')
+  })
+
+  it('falls back to a loaded aggregator icon when a winning backend favicon errors or changes to a broken URL', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: { webFetch: makeWebFetch() },
+    })
+
+    mockImage.imageBySrc('icons.duckduckgo.com/ip3/www.cloudwego.io.ico').triggerLoad(32)
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain(
+      'icons.duckduckgo.com/ip3/www.cloudwego.io.ico'
+    )
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicons/favicon-64x64.png',
+      }),
+    })
+
+    mockImage.imageBySrc('favicon-64x64.png').triggerLoad(64)
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain('favicon-64x64.png')
+
+    await wrapper.get('img').trigger('error')
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain(
+      'icons.duckduckgo.com/ip3/www.cloudwego.io.ico'
+    )
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicons/favicon-96x96.png',
+      }),
+    })
+    mockImage.imageBySrc('favicon-96x96.png').triggerLoad(96)
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain('favicon-96x96.png')
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicons/broken.png',
+      }),
+    })
+    mockImage.imageBySrc('broken.png').triggerError()
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toContain(
+      'icons.duckduckgo.com/ip3/www.cloudwego.io.ico'
+    )
+  })
+
+  it('ignores a stale error from an earlier request when favicon switches A -> B -> A', async () => {
+    const faviconA = 'https://www.cloudwego.io/favicons/a.png'
+    const faviconB = 'https://www.cloudwego.io/favicons/b.png'
+
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: {
+        webFetch: makeWebFetch({ favicon: faviconA }),
+      },
+    })
+
+    const firstA = mockImage.imageBySrc('favicons/a.png')
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({ favicon: faviconB }),
+    })
+    await wrapper.setProps({
+      webFetch: makeWebFetch({ favicon: faviconA }),
+    })
+
+    const aRequests = mockImage.imagesBySrc('favicons/a.png')
+    expect(aRequests).toHaveLength(2)
+    const secondA = aRequests[1]!
+    expect(secondA).not.toBe(firstA)
+
+    secondA.triggerLoad(64)
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toBe(faviconA)
+
+    firstA.triggerError()
+    await nextTick()
+    expect(wrapper.get('img').attributes('src')).toBe(faviconA)
+  })
+
+  it('applies the debug cache-bust key to favicon requests', async () => {
     const cacheBust = ref('test-cache-bust')
     const wrapper = mount(ToolCallWebFetchView, {
       props: {
@@ -151,12 +271,34 @@ describe('ToolCallWebFetchView favicon loading', () => {
       },
     })
 
-    imageBySrc('favicon-32x32.png').triggerLoad(32)
+    expect(mockImage.imageBySrc('cn.cravatar.com/favicon/api/index.php').src).toContain(
+      '__debug_icon_cache_bust=test-cache-bust'
+    )
+    mockImage.imageBySrc('favicon-32x32.png').triggerLoad(32)
     await nextTick()
 
     expect(wrapper.get('img').attributes('src')).toContain(
       '__debug_icon_cache_bust=test-cache-bust'
     )
+  })
+
+  it('sets no-referrer on preloaded images and only preloads the new favicon when metadata arrives', async () => {
+    const wrapper = mount(ToolCallWebFetchView, {
+      props: { webFetch: makeWebFetch() },
+    })
+
+    expect(mockImage.mockImages).toHaveLength(3)
+    expect(mockImage.mockImages.every((image) => image.referrerPolicy === 'no-referrer')).toBe(true)
+
+    await wrapper.setProps({
+      webFetch: makeWebFetch({
+        favicon: 'https://www.cloudwego.io/favicons/favicon-64x64.png',
+      }),
+    })
+
+    expect(mockImage.mockImages).toHaveLength(4)
+    expect(mockImage.mockImages[3]?.src).toBe('https://www.cloudwego.io/favicons/favicon-64x64.png')
+    expect(mockImage.mockImages[3]?.referrerPolicy).toBe('no-referrer')
   })
 })
 

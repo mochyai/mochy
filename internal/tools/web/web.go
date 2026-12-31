@@ -56,6 +56,9 @@ func (q SearchQuery) Admits(host string) bool {
 
 type SearchHit struct {
 	Title, URL, Snippet string
+	// Site is the page's host when URL does not name it (e.g. a provider's
+	// redirect link); empty means URL's own host.
+	Site string
 }
 
 // Fetcher fetches one page. The caller has checked the URL; which hosts

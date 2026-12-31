@@ -360,9 +360,9 @@ func TestDisplay32KiBBudgetCaps(t *testing.T) {
 	})
 
 	t.Run("WebSearchDisplay budget", func(t *testing.T) {
-		hits := make([]SearchHit, 200)
+		hits := make([]WebSearchDisplayHit, 200)
 		for i := range hits {
-			hits[i] = SearchHit{
+			hits[i] = WebSearchDisplayHit{
 				Title:   fmt.Sprintf("Result %03d %s", i, strings.Repeat("t", 100)),
 				URL:     fmt.Sprintf("https://example.com/path/%03d", i),
 				Snippet: strings.Repeat("s", 500),
@@ -374,6 +374,32 @@ func TestDisplay32KiBBudgetCaps(t *testing.T) {
 		}
 		if b, _ := json.Marshal(d); len(b) > tool.MaxDisplayBytes {
 			t.Fatalf("WebSearchDisplay encoded to %d bytes > %d", len(b), tool.MaxDisplayBytes)
+		}
+	})
+
+	t.Run("WebSearchDisplay site serialization", func(t *testing.T) {
+		d := NewWebSearchDisplay("golang", []WebSearchDisplayHit{
+			{Title: "Redirect", URL: "https://redirect.example/x", Snippet: "s", Site: "docs.example.com"},
+			{Title: "Direct", URL: "https://direct.example/y"},
+		})
+		b, err := json.Marshal(d)
+		if err != nil {
+			t.Fatalf("marshal WebSearchDisplay: %v", err)
+		}
+		var parsed struct {
+			Results []map[string]any `json:"results"`
+		}
+		if err := json.Unmarshal(b, &parsed); err != nil {
+			t.Fatalf("unmarshal WebSearchDisplay: %v", err)
+		}
+		if len(parsed.Results) != 2 {
+			t.Fatalf("results len = %d, want 2", len(parsed.Results))
+		}
+		if got, ok := parsed.Results[0]["site"]; !ok || got != "docs.example.com" {
+			t.Fatalf("redirect hit site = %v (present=%v), want docs.example.com", got, ok)
+		}
+		if _, exists := parsed.Results[1]["site"]; exists {
+			t.Fatalf("direct hit unexpectedly included site key: %s", b)
 		}
 	})
 

@@ -153,10 +153,12 @@ func webSearch(s *Web) toolrt.Tool {
 				return "", nil, err
 			}
 			out := make([]domain.SearchHit, len(hits))
+			dispHits := make([]domain.WebSearchDisplayHit, len(hits))
 			for i, h := range hits {
 				out[i] = domain.SearchHit{Title: h.Title, URL: h.URL, Snippet: h.Snippet}
+				dispHits[i] = domain.WebSearchDisplayHit{Title: h.Title, URL: h.URL, Snippet: h.Snippet, Site: h.Site}
 			}
-			disp := tool.EncodeDisplay(domain.DisplayKeyWebSearch, domain.NewWebSearchDisplay(a.Query, out), tool.MaxDisplayBytes)
+			disp := tool.EncodeDisplay(domain.DisplayKeyWebSearch, domain.NewWebSearchDisplay(a.Query, dispHits), tool.MaxDisplayBytes)
 			return domain.SearchText(a.Query, out), disp, nil
 		},
 	}
