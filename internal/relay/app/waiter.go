@@ -1,6 +1,14 @@
 package app
 
-import "sync"
+import (
+	"errors"
+	"sync"
+)
+
+// ErrByteQueueOverflow is recorded as the terminal error of a ByteQueue when
+// Push exceeds maxBytes, so draining readers never observe a truncated stream
+// as a clean EOF.
+var ErrByteQueueOverflow = errors.New("relay: byte queue overflow")
 
 // ByteQueue is a bounded, thread-safe FIFO byte chunk queue for in-process
 // relay streaming. All queued chunks drain in FIFO order before any terminal
@@ -24,8 +32,9 @@ func NewByteQueue(maxBytes int64) *ByteQueue {
 }
 
 // Push copies data into the queue. If the queue is already closed, Push
-// returns (false, false). If appending data would exceed maxBytes, Push closes
-// the queue, wakes the reader, and returns (true, false).
+// returns (false, false). If appending data would exceed maxBytes, Push
+// records ErrByteQueueOverflow, closes the queue, wakes the reader, and
+// returns (true, false).
 func (q *ByteQueue) Push(data []byte) (overflow bool, accepted bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -36,6 +45,7 @@ func (q *ByteQueue) Push(data []byte) (overflow bool, accepted bool) {
 		return false, true
 	}
 	if int64(len(data)) > q.maxBytes-q.queued {
+		q.err = ErrByteQueueOverflow
 		q.closed = true
 		q.signalLocked()
 		return true, false

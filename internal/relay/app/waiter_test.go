@@ -94,14 +94,14 @@ func TestByteQueueOverflowClosesAndWakes(t *testing.T) {
 	if overflow, accepted := q.Push([]byte("x")); overflow || accepted {
 		t.Fatalf("Push after overflow = (%v, %v), want (false, false)", overflow, accepted)
 	}
-	// Prior chunk still drains before terminal done.
+	// Prior chunk still drains before terminal ErrByteQueueOverflow.
 	data, done, err, ok := q.Pop()
 	if !ok || done || err != nil || string(data) != "123456" {
 		t.Fatalf("Pop 1 = (%q, %v, %v, %v)", data, done, err, ok)
 	}
 	data, done, err, ok = q.Pop()
-	if !ok || !done || err != nil || data != nil {
-		t.Fatalf("Pop 2 = (%q, %v, %v, %v)", data, done, err, ok)
+	if !ok || !done || !errors.Is(err, relayapp.ErrByteQueueOverflow) || data != nil {
+		t.Fatalf("Pop 2 = (%q, %v, %v, %v), want (nil, true, ErrByteQueueOverflow, true)", data, done, err, ok)
 	}
 }
 
