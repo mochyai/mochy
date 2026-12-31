@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   putBranchEnvLock: vi.fn(),
   fetchDefaultMachine: vi.fn(),
   putDefaultMachine: vi.fn(),
+  fetchHostMachine: vi.fn(),
 }))
 vi.mock('@/features/machines/api/machineApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/machines/api/machineApi')>()),
@@ -153,6 +154,10 @@ beforeEach(() => {
   api.putBranchEnvLock.mockResolvedValue(undefined)
   // A server with a sandbox: no computer is a choice too.
   api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
+  api.fetchHostMachine.mockResolvedValue({
+    pairing: false,
+    host: machine({ id: 'm-host', name: '', hostname: '', online: true }),
+  })
   api.putDefaultMachine.mockImplementation(async (machineId: string) => machineId)
 })
 

@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClientError } from '@/shared/api/errors'
 
 const containerApi = vi.hoisted(() => ({
@@ -54,14 +54,29 @@ const makeContainer = (overrides: Partial<ContainerDetail> = {}): ContainerDetai
   ...overrides,
 })
 
+type DisposablePinia = ReturnType<typeof createPinia> & { _e?: { stop: () => void } }
+let activePinia: DisposablePinia | undefined
+const resetPinia = () => {
+  activePinia?._e?.stop()
+  activePinia = createPinia() as DisposablePinia
+  setActivePinia(activePinia)
+  return activePinia
+}
+
 describe('deliverableEnvHelpers', () => {
   beforeEach(() => {
+    resetPinia()
     vi.clearAllMocks()
     notifyAccountReset()
     containerApi.fetchContainers.mockResolvedValue([])
     machineApi.fetchMachines.mockResolvedValue([])
     machineApi.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
     machineApi.fetchHostMachine.mockResolvedValue({ pairing: true, host: null })
+  })
+
+  afterEach(() => {
+    activePinia?._e?.stop()
+    activePinia = undefined
   })
 
   it('exposes 100 MiB save cap and status labels', () => {
@@ -117,7 +132,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('distinguishes loading vs sleeping on cold chat open and loads containers on demand once', async () => {
-    setActivePinia(createPinia())
+    resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
 
@@ -156,7 +171,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('does not mark env containers primed when fetchContainers fails, ignores stale pre-reset responses, and retries cleanly', async () => {
-    setActivePinia(createPinia())
+    resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
 
@@ -226,8 +241,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('gates lazy loadContainers watcher in useActiveFocusEnv behind enabled()', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
+    const pinia = resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
     const loadSpy = vi.spyOn(containerStore, 'loadContainers').mockResolvedValue(undefined)
@@ -267,7 +281,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('resolves active focus environment across machine, sandbox, desktop host, and never guesses mountedMachineIds[0]', () => {
-    setActivePinia(createPinia())
+    resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
     const authStore = useAuthStore()
@@ -436,8 +450,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('waits for /api/environments work_dir on cold start for online personal machines and desktop local host', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
+    const pinia = resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
 
@@ -528,6 +541,21 @@ describe('deliverableEnvHelpers', () => {
 
     // Desktop single-host cold start also triggers loadContainers and populates real work_dir.
     notifyAccountReset()
+    machineApi.fetchHostMachine.mockResolvedValueOnce({
+      pairing: false,
+      host: {
+        id: 'm-local',
+        name: 'LocalMac',
+        os: 'darwin',
+        arch: 'arm64',
+        hostname: 'local',
+        fingerprint: 'fp',
+        client_version: '1.0',
+        online: true,
+        created_at: '',
+        last_seen_at: null,
+      },
+    })
     containerStore.containers = []
     machineStore.machines = []
     machineStore.hostId = 'm-local'
@@ -570,7 +598,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('unifies containersPrimed with containerStore and updates focusEnv when machine push refreshes containers', async () => {
-    setActivePinia(createPinia())
+    resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
 
@@ -632,7 +660,7 @@ describe('deliverableEnvHelpers', () => {
   })
 
   it('prevents stale running env cache from overriding offline machine/host and reports loading during reconnect refresh', async () => {
-    setActivePinia(createPinia())
+    resetPinia()
     const machineStore = useMachineStore()
     const containerStore = useContainerInspectorStore()
 
@@ -745,5 +773,30 @@ describe('deliverableEnvHelpers', () => {
     expect(resolveActiveFocusEnv('b-desktop-off', machineStore, containerStore)?.status).toBe(
       'offline'
     )
+
+    // Confirmed-missing (e.g. revoked) paired device stays offline even if stale running container remains.
+    machineStore.loaded = true
+    machineStore.machines = []
+    machineStore.branchEnvs['b-revoked'] = {
+      envLocked: false,
+      focusKind: 'machine',
+      focusMachineId: 'm-revoked',
+      focusEnvironmentId: '',
+      focusWorldId: '',
+      focusName: 'OldMac',
+      mountedMachineIds: ['m-revoked'],
+      mountedWorlds: [],
+    }
+    containerStore.containers = [
+      makeContainer({
+        id: 'm-revoked',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'running',
+        name: 'OldMac',
+        work_dir: '/Users/old',
+      }),
+    ]
+    expect(resolveActiveFocusEnv('b-revoked', machineStore, containerStore)?.status).toBe('offline')
   })
 })

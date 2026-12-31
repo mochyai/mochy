@@ -388,6 +388,40 @@ describe('useCloudSpace', () => {
     expect(get.mock.calls[1]?.[1]).toMatchObject({ params: { limit: 20, offset: 20 } })
   })
 
+  it('keeps page and files consistent when clamped fallback fetch fails during silent reload', async () => {
+    setActivePinia(createPinia())
+    const { store, reload } = useCloudSpace()
+    const existing = [
+      {
+        id: 'e-old',
+        file_id: 'f-old',
+        name: 'old.txt',
+        path: 'Documents/old.txt',
+        is_dir: false,
+        size: 10,
+        content_type: 'text/plain',
+        created_at: '',
+      },
+    ]
+    store.currentPath = 'Documents'
+    store.pageSize = 20
+    store.page = 3
+    store.setFiles(existing)
+    store.setTotal(50)
+
+    vi.spyOn(chatApiClient, 'get')
+      .mockResolvedValueOnce({
+        data: { files: [], total: 25, limit: 20, offset: 40, current_path: 'Documents' },
+      } as never)
+      .mockRejectedValueOnce(new Error('network blip'))
+
+    await reload({ silent: true })
+
+    expect(store.page).toBe(3)
+    expect(store.files).toEqual(existing)
+    expect(store.total).toBe(50)
+  })
+
   it('resets page to 1 without a second fetch when a directory becomes empty during reload', async () => {
     setActivePinia(createPinia())
     const { store, reload } = useCloudSpace()

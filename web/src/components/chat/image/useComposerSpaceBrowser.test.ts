@@ -847,4 +847,82 @@ describe('useComposerSpaceBrowser', () => {
     expect(browser.fileEntries.value.map((e) => e.name)).toEqual(['fresh.txt'])
     wrapper.unmount()
   })
+
+  it('invalidates module-level dirCache even when space-changed arrives while the picker component is unmounted', async () => {
+    fetchCloudFilesMock.mockResolvedValueOnce(
+      makeListResponse([makeEntry({ name: 'old.txt', path: 'old.txt' })])
+    )
+    const first = mountBrowser({ open: true })
+    await flushPromises()
+    expect(first.browser.fileEntries.value.map((e) => e.name)).toEqual(['old.txt'])
+    first.wrapper.unmount()
+
+    // Picker is unmounted (v-if closed); server push still invalidates module-level dirCache.
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+
+    // Re-mounting the picker sees an empty cache and fetches fresh entries.
+    let resolveFresh!: (res: CloudFileListResponse) => void
+    fetchCloudFilesMock.mockImplementationOnce(
+      () =>
+        new Promise<CloudFileListResponse>((resolve) => {
+          resolveFresh = resolve
+        })
+    )
+    const second = mountBrowser({ open: true })
+    expect(second.browser.fileEntries.value).toEqual([])
+    resolveFresh(makeListResponse([makeEntry({ name: 'new.txt', path: 'new.txt' })]))
+    await flushPromises()
+    expect(second.browser.fileEntries.value.map((e) => e.name)).toEqual(['new.txt'])
+    second.wrapper.unmount()
+  })
+
+  it('preserves already-loaded pagination pages (>100 items) during silent space-changed refresh', async () => {
+    const page1 = Array.from({ length: 100 }, (_, i) =>
+      makeEntry({
+        id: `f-${i}`,
+        name: `file-${String(i).padStart(3, '0')}.txt`,
+        path: `file-${i}.txt`,
+      })
+    )
+    const page2 = Array.from({ length: 20 }, (_, i) =>
+      makeEntry({
+        id: `f-${100 + i}`,
+        name: `file-${String(100 + i).padStart(3, '0')}.txt`,
+        path: `file-${100 + i}.txt`,
+      })
+    )
+    const page2Updated = [
+      ...page2,
+      makeEntry({ id: 'f-120', name: 'file-120.txt', path: 'file-120.txt' }),
+    ]
+
+    fetchCloudFilesMock
+      .mockResolvedValueOnce(makeListResponse(page1, { total: 120, limit: 100, offset: 0 }))
+      .mockResolvedValueOnce(makeListResponse(page2, { total: 120, limit: 100, offset: 100 }))
+    const { wrapper, browser } = mountBrowser({ open: true })
+    await flushPromises()
+    await browser.loadMore()
+    await flushPromises()
+    expect(browser.fileEntries.value).toHaveLength(120)
+
+    fetchCloudFilesMock.mockClear()
+    fetchCloudFilesMock
+      .mockResolvedValueOnce(makeListResponse(page1, { total: 121, limit: 100, offset: 0 }))
+      .mockResolvedValueOnce(
+        makeListResponse(page2Updated, { total: 121, limit: 100, offset: 100 })
+      )
+
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(2)
+    expect(fetchCloudFilesMock.mock.calls[0]).toEqual([undefined, 100, 0, ''])
+    expect(fetchCloudFilesMock.mock.calls[1]).toEqual([undefined, 100, 100, ''])
+    expect(browser.fileEntries.value).toHaveLength(121)
+    expect(browser.fileEntries.value.some((e) => e.name === 'file-120.txt')).toBe(true)
+    wrapper.unmount()
+  })
 })

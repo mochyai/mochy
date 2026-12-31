@@ -80,9 +80,18 @@ const mountView = async () => {
 const button = (wrapper: VueWrapper, text: string) =>
   wrapper.findAll('button').find((b) => b.text().includes(text))
 
+type DisposablePinia = ReturnType<typeof createPinia> & { _e?: { stop: () => void } }
+let activePinia: DisposablePinia | undefined
+const resetPinia = () => {
+  activePinia?._e?.stop()
+  activePinia = createPinia() as DisposablePinia
+  setActivePinia(activePinia)
+  return activePinia
+}
+
 describe('DevicesView', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    resetPinia()
     vi.clearAllMocks()
     nav.route.query = {}
     // Reinstalled per test because vitest.config.ts sets mockReset: true.
@@ -96,6 +105,8 @@ describe('DevicesView', () => {
   })
   afterEach(() => {
     for (const wrapper of [...mountedWrappers]) unmountView(wrapper)
+    activePinia?._e?.stop()
+    activePinia = undefined
     vi.useRealTimers()
     document.body.innerHTML = ''
   })

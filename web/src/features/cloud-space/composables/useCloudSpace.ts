@@ -81,8 +81,9 @@ export function useCloudSpace() {
     try {
       let res = await fetchCloudFiles(query, store.pageSize, offset, path)
       if (!store.isFilesGenerationCurrent(gen)) return
+      let targetPage = store.page
       if (res.total === 0 && store.page > 1) {
-        store.page = 1
+        targetPage = 1
       } else if (
         store.pageSize > 0 &&
         res.total > 0 &&
@@ -90,7 +91,6 @@ export function useCloudSpace() {
       ) {
         const clampedPage = Math.max(1, Math.ceil(res.total / store.pageSize))
         if (clampedPage !== store.page) {
-          store.page = clampedPage
           res = await fetchCloudFiles(
             query,
             store.pageSize,
@@ -98,7 +98,11 @@ export function useCloudSpace() {
             path
           )
           if (!store.isFilesGenerationCurrent(gen)) return
+          targetPage = clampedPage
         }
+      }
+      if (store.page !== targetPage) {
+        store.page = targetPage
       }
       store.setFiles(res.files)
       store.setTotal(res.total)

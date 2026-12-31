@@ -75,7 +75,60 @@ describe('spaceEvents', () => {
     scheduler.dispose()
   })
 
-  it('keeps at most one refresh in flight and coalesces triggers arriving mid-flight into a single follow-up', async () => {
+  it('keeps at most one refresh in flight and honors maxWait from first pending trigger across slow requests', async () => {
+    let resolveFirst!: () => void
+    let resolveSecond!: () => void
+    const run = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirst = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSecond = resolve
+          })
+      )
+      .mockResolvedValue(undefined)
+
+    const scheduler = createCoalescedSpaceRefresh(run, { debounceMs: 300, maxWaitMs: 1500 })
+
+    scheduler.trigger()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(run).toHaveBeenCalledTimes(1)
+
+    // Slow in-flight request: triggers arriving mid-flight coalesce without overlapping.
+    scheduler.trigger()
+    scheduler.trigger()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(run).toHaveBeenCalledTimes(1)
+
+    // Because 2000ms >= maxWaitMs (1500ms) already elapsed since first pending trigger,
+    // settling the first run flushes the follow-up immediately without an extra wait.
+    resolveFirst()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(run).toHaveBeenCalledTimes(2)
+
+    // Fast in-flight request: settling 100ms after a mid-flight trigger waits the remaining 200ms debounce.
+    scheduler.trigger()
+    await vi.advanceTimersByTimeAsync(100)
+    resolveSecond()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(run).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(199)
+    expect(run).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(3)
+
+    scheduler.dispose()
+  })
+
+  it('routes triggerImmediate through single-flight scheduling without overlapping an in-flight run', async () => {
     let resolveFirst!: () => void
     const run = vi
       .fn<() => Promise<void>>()
@@ -89,23 +142,16 @@ describe('spaceEvents', () => {
 
     const scheduler = createCoalescedSpaceRefresh(run, { debounceMs: 300, maxWaitMs: 1500 })
 
-    scheduler.trigger()
-    await vi.advanceTimersByTimeAsync(300)
+    // Idle triggerImmediate runs right away without waiting for debounce.
+    scheduler.triggerImmediate()
     expect(run).toHaveBeenCalledTimes(1)
 
-    // Multiple triggers during in-flight execution do not overlap.
-    scheduler.trigger()
-    scheduler.trigger()
-    await vi.advanceTimersByTimeAsync(2000)
+    // triggerImmediate while in flight does not overlap; flushes immediately on settle.
+    scheduler.triggerImmediate()
     expect(run).toHaveBeenCalledTimes(1)
-
-    // Settling the first run schedules one coalesced follow-up.
     resolveFirst()
     await Promise.resolve()
     await Promise.resolve()
-    await vi.advanceTimersByTimeAsync(299)
-    expect(run).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1)
     expect(run).toHaveBeenCalledTimes(2)
 
     scheduler.dispose()

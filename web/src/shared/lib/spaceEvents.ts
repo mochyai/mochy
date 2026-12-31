@@ -8,6 +8,7 @@ export interface CoalescedSpaceRefreshOptions {
 
 export interface CoalescedSpaceRefresh {
   trigger: () => void
+  triggerImmediate: () => void
   flushIfPending: () => void
   clearPending: () => void
   dispose: () => void
@@ -39,7 +40,8 @@ export const notifySpaceChanged = (): void => {
 
 /**
  * Coalesces bursts of space-changed notifications into trailing-debounced, single-flight
- * refreshes bounded by a maximum wait so sustained multi-file writes still refresh periodically.
+ * refreshes bounded by a maximum wait measured from the first pending notification so
+ * sustained multi-file writes still refresh periodically even across slow requests.
  */
 export function createCoalescedSpaceRefresh(
   run: () => Promise<void>,
@@ -52,41 +54,40 @@ export function createCoalescedSpaceRefresh(
   let disposed = false
   let inFlight = false
   let pending = false
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined
-  let maxWaitTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingImmediate = false
+  let firstPendingAt: number | null = null
+  let lastTriggerAt = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
 
-  const clearTimers = () => {
-    if (debounceTimer !== undefined) {
-      clearTimeout(debounceTimer)
-      debounceTimer = undefined
-    }
-    if (maxWaitTimer !== undefined) {
-      clearTimeout(maxWaitTimer)
-      maxWaitTimer = undefined
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
     }
   }
 
-  const scheduleTimers = () => {
+  const scheduleOrRun = () => {
+    clearTimer()
     if (disposed || !pending || inFlight || !canRun()) return
-    if (debounceTimer !== undefined) {
-      clearTimeout(debounceTimer)
-    }
-    debounceTimer = setTimeout(() => {
-      debounceTimer = undefined
+    const now = Date.now()
+    const dueAt = Math.min(lastTriggerAt + debounceMs, (firstPendingAt ?? now) + maxWaitMs)
+    const delay = pendingImmediate ? 0 : Math.max(0, dueAt - now)
+    if (delay === 0) {
       attemptRun()
-    }, debounceMs)
-    if (maxWaitTimer === undefined) {
-      maxWaitTimer = setTimeout(() => {
-        maxWaitTimer = undefined
-        attemptRun()
-      }, maxWaitMs)
+      return
     }
+    timer = setTimeout(() => {
+      timer = undefined
+      attemptRun()
+    }, delay)
   }
 
   const attemptRun = () => {
-    clearTimers()
+    clearTimer()
     if (disposed || !pending || inFlight || !canRun()) return
     pending = false
+    pendingImmediate = false
+    firstPendingAt = null
     inFlight = true
     void (async () => {
       try {
@@ -96,7 +97,7 @@ export function createCoalescedSpaceRefresh(
       } finally {
         inFlight = false
         if (!disposed && pending && canRun()) {
-          scheduleTimers()
+          scheduleOrRun()
         }
       }
     })()
@@ -104,9 +105,27 @@ export function createCoalescedSpaceRefresh(
 
   const trigger = () => {
     if (disposed) return
-    pending = true
+    const now = Date.now()
+    if (!pending) {
+      pending = true
+      firstPendingAt = now
+    }
+    lastTriggerAt = now
     if (inFlight || !canRun()) return
-    scheduleTimers()
+    scheduleOrRun()
+  }
+
+  const triggerImmediate = () => {
+    if (disposed) return
+    const now = Date.now()
+    if (!pending) {
+      pending = true
+      firstPendingAt = now
+    }
+    lastTriggerAt = now
+    pendingImmediate = true
+    if (inFlight || !canRun()) return
+    attemptRun()
   }
 
   const flushIfPending = () => {
@@ -116,7 +135,9 @@ export function createCoalescedSpaceRefresh(
 
   const clearPending = () => {
     pending = false
-    clearTimers()
+    pendingImmediate = false
+    firstPendingAt = null
+    clearTimer()
   }
 
   const dispose = () => {
@@ -126,6 +147,7 @@ export function createCoalescedSpaceRefresh(
 
   return {
     trigger,
+    triggerImmediate,
     flushIfPending,
     clearPending,
     dispose,

@@ -1,5 +1,4 @@
 import { onScopeDispose, watch } from 'vue'
-import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 import { useMachineStore } from '../stores/machineStore'
 import type { UserMachine } from '../types'
 
@@ -15,39 +14,31 @@ export function usePairCompletion(options: {
   const store = useMachineStore()
   let active = false
   let session = 0
-  let polling = false
   let knownIds = new Set<string>()
-  let pollTimer: ReturnType<typeof setInterval> | undefined
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
 
   const stop = () => {
     active = false
     session += 1
-    polling = false
     knownIds = new Set<string>()
-    clearInterval(pollTimer)
+    clearTimeout(pollTimer)
     pollTimer = undefined
   }
 
   const findAddedMachine = () => store.machines.find((m) => !knownIds.has(m.id))
 
-  const complete = (added: UserMachine, viaPoll: boolean) => {
+  const complete = (added: UserMachine) => {
     if (!active) return
     stop()
-    // Push-driven completion already passed through onMachinesChanged (which refreshed
-    // machines, default, host, and primed environment lists). Poll-driven completion
-    // notifies all subscribers through the same unified entry point.
-    if (viaPoll) {
-      notifyMachinesChanged({ resync: false })
-    }
     options.onPaired(added)
   }
 
   watch(
     () => store.machines,
     () => {
-      if (!active || polling) return
+      if (!active) return
       const added = findAddedMachine()
-      if (added) complete(added, false)
+      if (added) complete(added)
     }
   )
 
@@ -63,34 +54,31 @@ export function usePairCompletion(options: {
     knownIds = known
     const immediate = findAddedMachine()
     if (immediate) {
-      complete(immediate, false)
+      complete(immediate)
       return
     }
     let polls = 0
-    pollTimer = setInterval(async () => {
-      if (!active || session !== currentSession) {
-        clearInterval(pollTimer)
+    const scheduleNextPoll = () => {
+      pollTimer = setTimeout(async () => {
         pollTimer = undefined
-        return
-      }
-      polls += 1
-      polling = true
-      try {
-        await store.load()
-      } finally {
-        polling = false
-      }
-      if (!active || session !== currentSession) return
-      const added = findAddedMachine()
-      if (added) {
-        complete(added, true)
-        return
-      }
-      if (polls >= PAIR_POLL_MAX) {
-        stop()
-        options.onTimeout()
-      }
-    }, PAIR_POLL_MS)
+        if (!active || session !== currentSession) return
+        polls += 1
+        await store.pollMachines()
+        if (!active || session !== currentSession) return
+        const added = findAddedMachine()
+        if (added) {
+          complete(added)
+          return
+        }
+        if (polls >= PAIR_POLL_MAX) {
+          stop()
+          options.onTimeout()
+          return
+        }
+        scheduleNextPoll()
+      }, PAIR_POLL_MS)
+    }
+    scheduleNextPoll()
   }
 
   onScopeDispose(stop)

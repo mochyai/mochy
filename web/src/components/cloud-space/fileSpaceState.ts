@@ -45,6 +45,9 @@ export const resolveUploadFolderTitle = (
 /** Shared hidden-files toggle (Finder Cmd+Shift+. mental model) across master tree & detail view. */
 export const fileSpaceShowHidden = ref(false)
 
+/** Shared flag indicating an active File Space folder upload so both detail & tree pause mid-upload refreshes. */
+export const fileSpaceUploading = ref(false)
+
 /** Bumped on local mutations so FileSpaceMasterTree, composer picker, and path cache refresh. */
 export const fileSpaceTreeRevision = ref(0)
 

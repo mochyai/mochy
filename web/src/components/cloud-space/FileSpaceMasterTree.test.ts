@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CloudFile, CloudFileListResponse, fetchCloudFiles } from '@/features/cloud-space'
 import { notifySpaceChanged } from '@/shared/lib/spaceEvents'
-import { fileSpaceShowHidden, fileSpaceTreeRevision } from './fileSpaceState'
+import { fileSpaceShowHidden, fileSpaceTreeRevision, fileSpaceUploading } from './fileSpaceState'
 import FileSpaceMasterTree from './FileSpaceMasterTree.vue'
 
 const fetchCloudFilesMock = vi.fn<typeof fetchCloudFiles>()
@@ -45,6 +45,7 @@ describe('FileSpaceMasterTree space-changed auto-refresh', () => {
     vi.useFakeTimers()
     fileSpaceShowHidden.value = false
     fileSpaceTreeRevision.value = 0
+    fileSpaceUploading.value = false
   })
 
   afterEach(async () => {
@@ -53,6 +54,7 @@ describe('FileSpaceMasterTree space-changed auto-refresh', () => {
     vi.useRealTimers()
     fileSpaceShowHidden.value = false
     fileSpaceTreeRevision.value = 0
+    fileSpaceUploading.value = false
     await flushPromises()
   })
 
@@ -174,5 +176,51 @@ describe('FileSpaceMasterTree space-changed auto-refresh', () => {
     await flushPromises()
     expect(wrapper.findAll('[data-testid="tree-search-file-row"]')).toHaveLength(2)
     expect(wrapper.text()).toContain('report-v2.md')
+  })
+
+  it('defers refreshes while collapsed, inactive, or uploading and flushes once visible and idle', async () => {
+    let rootFiles = [makeEntry({ name: 'a.txt', path: 'a.txt' })]
+    fetchCloudFilesMock.mockImplementation(async () => makeListResponse(rootFiles))
+
+    // Mounting while inactive does 0 requests until visible.
+    wrapper = mount(FileSpaceMasterTree, { props: { activePath: '', inactive: true } })
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ inactive: false })
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+
+    // Hidden via collapsed: pushes do 0 requests and flush on expand.
+    fetchCloudFilesMock.mockClear()
+    await wrapper.setProps({ collapsed: true })
+    rootFiles = [
+      makeEntry({ name: 'a.txt', path: 'a.txt' }),
+      makeEntry({ name: 'b.txt', path: 'b.txt' }),
+    ]
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ collapsed: false })
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('b.txt')
+
+    // Active upload pauses tree refreshes until upload settles.
+    fetchCloudFilesMock.mockClear()
+    fileSpaceUploading.value = true
+    rootFiles = [...rootFiles, makeEntry({ name: 'c.txt', path: 'c.txt' })]
+    notifySpaceChanged()
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(fetchCloudFilesMock).not.toHaveBeenCalled()
+
+    fileSpaceUploading.value = false
+    await flushPromises()
+    expect(fetchCloudFilesMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('c.txt')
   })
 })

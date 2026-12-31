@@ -859,6 +859,7 @@ watch(
             :active-path="filesPath"
             :active-file-id="!isFiles ? chatFilePreview.currentFile?.id : fileSelection?.file.id"
             :collapsed="sidebarCollapsed"
+            :inactive="listHidden || sidebarOffscreen || mobileWorkspaceOverlay"
             :in-chat="!isFiles && !isMobile"
             embedded
             :full-bleed="fullBleed"

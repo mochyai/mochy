@@ -116,6 +116,8 @@ export const useMachineStore = defineStore('machines', () => {
   let accountVersion = 0
   let loadInFlight: Promise<void> | null = null
   let loadQueued = false
+  let machinesEventEpoch = 0
+  let suppressEventListReload = false
 
   const runLoad = async (version: number): Promise<void> => {
     loading.value = true
@@ -168,6 +170,29 @@ export const useMachineStore = defineStore('machines', () => {
     return task
   }
 
+  // Fallback poll used while waiting for local CLI pairing confirmation.
+  // If polling discovers a newly paired device without a concurrent push event,
+  // fan out to associated slices and other stores without re-fetching /api/machines.
+  const pollMachines = async (): Promise<void> => {
+    const version = accountVersion
+    const prevIds = new Set(machines.value.map((m) => m.id))
+    const prevEpoch = machinesEventEpoch
+    await load()
+    if (
+      version !== accountVersion ||
+      machinesEventEpoch !== prevEpoch ||
+      !machines.value.some((m) => !prevIds.has(m.id))
+    ) {
+      return
+    }
+    suppressEventListReload = true
+    try {
+      notifyMachinesChanged({ resync: false })
+    } finally {
+      suppressEventListReload = false
+    }
+  }
+
   let hostVersion = 0
   let hostLoad: Promise<void> | undefined
   const readHost = async (version: number) => {
@@ -200,7 +225,9 @@ export const useMachineStore = defineStore('machines', () => {
     hostLoad ?? (refresh || pairing.value === null ? loadHost() : undefined)
 
   watch(
-    () => sandboxLocked.value && capabilities.machinesEnabled,
+    () =>
+      (Boolean(hostId.value) && !machinesOff()) ||
+      (sandboxLocked.value && capabilities.machinesEnabled),
     (needed) => {
       if (needed) void ensureHostLoaded()
     }
@@ -313,9 +340,7 @@ export const useMachineStore = defineStore('machines', () => {
       }
       return pendingDefaultReload.promise
     }
-    const accVersion = accountVersion
     const readVersion = ++defaultReadVersion
-    const writeVersion = defaultWriteVersion
     defaultLoaded = true
     const run = (async () => {
       try {
@@ -325,12 +350,7 @@ export const useMachineStore = defineStore('machines', () => {
           sandbox: hasSandbox,
           sandboxLocked: locked,
         } = await fetchDefaultMachine()
-        if (
-          accVersion !== accountVersion ||
-          readVersion !== defaultReadVersion ||
-          writeVersion !== defaultWriteVersion ||
-          defaultWritesInFlight > 0
-        ) {
+        if (readVersion !== defaultReadVersion) {
           return
         }
         defaultMount.value = { selected: machineId, synced: machineId }
@@ -339,16 +359,11 @@ export const useMachineStore = defineStore('machines', () => {
         sandbox.value = hasSandbox
         defaultError.value = ''
       } catch (e) {
-        if (
-          accVersion === accountVersion &&
-          readVersion === defaultReadVersion &&
-          writeVersion === defaultWriteVersion &&
-          defaultWritesInFlight === 0
-        ) {
+        if (readVersion === defaultReadVersion) {
           defaultError.value = actionErrorMessage(e, '默认电脑读取失败')
         }
       } finally {
-        if (accVersion === accountVersion && readVersion === defaultReadVersion) {
+        if (readVersion === defaultReadVersion) {
           defaultLoad = null
         }
       }
@@ -428,12 +443,12 @@ export const useMachineStore = defineStore('machines', () => {
   )
 
   // What a mount control shows for a machine id: a paired device, or this
-  // server's own host.
+  // server's own host. Unknown host status never defaults to online.
   const machineView = (id: string): { name: string; online: boolean } | undefined => {
     if (id && id === hostId.value) {
       return {
         name: host.value?.name || host.value?.hostname || '本机',
-        online: host.value ? host.value.online : true,
+        online: host.value?.online ?? false,
       }
     }
     const m = machines.value.find((m) => m.id === id)
@@ -484,15 +499,20 @@ export const useMachineStore = defineStore('machines', () => {
 
   onScopeDispose(
     onMachinesChanged(({ resync }) => {
+      const hostNeeded =
+        pairing.value !== null || host.value !== null || Boolean(hostLoad) || Boolean(hostId.value)
       if (resync) {
         if (loaded.value || loading.value) void load()
         if (defaultLoaded || defaultLoad || pendingDefaultReload) void loadDefault()
-        if (pairing.value !== null || host.value !== null || hostLoad) void loadHost()
+        if (hostNeeded) void loadHost()
         return
       }
-      void load()
+      if (!suppressEventListReload) {
+        machinesEventEpoch += 1
+        void load()
+      }
       if (!machinesOff() || defaultLoaded) void loadDefault()
-      if (pairing.value !== null || host.value !== null || hostLoad) void loadHost()
+      if (hostNeeded) void loadHost()
     }),
     true
   )
@@ -530,6 +550,7 @@ export const useMachineStore = defineStore('machines', () => {
     firstPairBecomesDefault,
     choosesMount,
     load,
+    pollMachines,
     rename,
     revoke,
     resetPair,

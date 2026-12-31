@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { createHttpStatusError } from '@/shared/api/errors'
@@ -67,12 +67,27 @@ const preview = {
   expires_at: '2026-09-30T00:10:00Z',
 }
 
+type DisposablePinia = ReturnType<typeof createPinia> & { _e?: { stop: () => void } }
+let activePinia: DisposablePinia | undefined
+const resetPinia = () => {
+  activePinia?._e?.stop()
+  activePinia = createPinia() as DisposablePinia
+  setActivePinia(activePinia)
+  return activePinia
+}
+
 describe('useMachineStore', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    resetPinia()
     vi.clearAllMocks()
     api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '' })
+    api.fetchHostMachine.mockResolvedValue({ pairing: false, host: null })
     api.putDefaultMachine.mockImplementation(async (machineId: string) => machineId)
+  })
+
+  afterEach(() => {
+    activePinia?._e?.stop()
+    activePinia = undefined
   })
 
   describe('device list', () => {
@@ -693,15 +708,15 @@ describe('useMachineStore', () => {
 
     it('is none where one place is all there is', async () => {
       expect((await read([], 'm-host', false)).choosesMount).toBe(false)
-      setActivePinia(createPinia())
+      resetPinia()
       expect((await read([machine()], '', false)).choosesMount).toBe(false)
     })
 
     it('is a choice with two places, a sandbox counting as one', async () => {
       expect((await read([machine()], '', true)).choosesMount).toBe(true)
-      setActivePinia(createPinia())
+      resetPinia()
       expect((await read([machine(), machine({ id: 'm-2' })], '', false)).choosesMount).toBe(true)
-      setActivePinia(createPinia())
+      resetPinia()
       expect((await read([machine()], 'm-host', false)).choosesMount).toBe(true)
     })
 
@@ -737,9 +752,15 @@ describe('useMachineStore', () => {
     })
 
     it('names the host and paired devices, offline ones included', async () => {
+      api.fetchHostMachine.mockResolvedValueOnce({
+        pairing: false,
+        host: machine({ id: 'm-host', name: '', hostname: '', online: true }),
+      })
       const store = await loadDefault('', 'm-host')
       store.machines = [machine({ id: 'm-1', name: '', hostname: 'mbp', online: false })]
-      expect(store.machineView('m-host')).toEqual({ name: '本机', online: true })
+      await vi.waitFor(() =>
+        expect(store.machineView('m-host')).toEqual({ name: '本机', online: true })
+      )
       expect(store.machineView('m-1')).toEqual({ name: 'mbp', online: false })
       expect(store.machineView('m-gone')).toBeUndefined()
       expect(store.machineView('')).toBeUndefined()
@@ -1037,15 +1058,13 @@ describe('useMachineStore', () => {
       const second = store.load()
       const third = store.load()
       expect(api.fetchMachines).toHaveBeenCalledTimes(1)
-      expect(second).toBe(first)
-      expect(third).toBe(first)
 
       resolveFirst([machine({ id: 'm-1', online: false })])
       await vi.waitFor(() => expect(api.fetchMachines).toHaveBeenCalledTimes(2))
       expect(store.machines[0]?.online).toBe(false)
 
       resolveSecond([machine({ id: 'm-1', online: true })])
-      await first
+      await Promise.all([first, second, third])
       expect(store.machines[0]?.online).toBe(true)
       expect(store.loading).toBe(false)
       expect(api.fetchMachines).toHaveBeenCalledTimes(2)
@@ -1075,18 +1094,78 @@ describe('useMachineStore', () => {
       expect(store.defaultMachineId).toBe('m-2')
     })
 
-    it('reflects loaded host name and offline status in machineView(hostId)', async () => {
-      api.fetchDefaultMachine.mockResolvedValueOnce({ machineId: '', hostId: 'm-host' })
-      api.fetchHostMachine.mockResolvedValueOnce({
+    it('does not assume unloaded host is online, auto-loads host for hostId, and refreshes host on machine pushes', async () => {
+      let resolveHost!: (value: { pairing: boolean; host: UserMachine | null }) => void
+      api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: 'm-host' })
+      api.fetchHostMachine.mockImplementationOnce(
+        () =>
+          new Promise<{ pairing: boolean; host: UserMachine | null }>((resolve) => {
+            resolveHost = resolve
+          })
+      )
+      const store = useMachineStore()
+      await store.loadDefault()
+      // Unloaded host never defaults to online.
+      expect(store.machineView('m-host')).toEqual({ name: '本机', online: false })
+      await vi.waitFor(() => expect(api.fetchHostMachine).toHaveBeenCalledTimes(1))
+
+      resolveHost({
         pairing: false,
         host: machine({ id: 'm-host', name: 'Studio', hostname: 'studio', online: false }),
       })
-      const store = useMachineStore()
-      await store.loadDefault()
-      expect(store.machineView('m-host')).toEqual({ name: '本机', online: true })
+      await vi.waitFor(() =>
+        expect(store.machineView('m-host')).toEqual({ name: 'Studio', online: false })
+      )
 
-      await store.loadHost()
-      expect(store.machineView('m-host')).toEqual({ name: 'Studio', online: false })
+      // Push refreshes host even if only hostId was known.
+      api.fetchMachines.mockResolvedValue([])
+      api.fetchHostMachine.mockResolvedValueOnce({
+        pairing: false,
+        host: machine({ id: 'm-host', name: 'Studio', hostname: 'studio', online: true }),
+      })
+      notifyMachinesChanged({ resync: false })
+      await vi.waitFor(() =>
+        expect(store.machineView('m-host')).toEqual({ name: 'Studio', online: true })
+      )
+    })
+
+    it('pollMachines fans out to other subscribers without double-fetching /api/machines and skips duplicate fan-out when push arrives mid-poll', async () => {
+      const store = useMachineStore()
+      api.fetchMachines.mockResolvedValueOnce([])
+      await store.load()
+
+      const events: Array<{ resync: boolean }> = []
+      const off = onMachinesChanged((ev) => events.push(ev))
+      try {
+        api.fetchMachines.mockClear()
+        api.fetchDefaultMachine.mockClear()
+        api.fetchMachines.mockResolvedValueOnce([machine({ id: 'm-polled', name: 'Polled' })])
+        await store.pollMachines()
+
+        expect(api.fetchMachines).toHaveBeenCalledTimes(1)
+        expect(events).toEqual([{ resync: false }])
+        await vi.waitFor(() => expect(api.fetchDefaultMachine).toHaveBeenCalledTimes(1))
+
+        // When a push arrives while pollMachines() is in flight, pollMachines does not emit a second event.
+        events.length = 0
+        let resolvePoll!: (list: UserMachine[]) => void
+        api.fetchMachines
+          .mockReturnValueOnce(new Promise<UserMachine[]>((r) => (resolvePoll = r)))
+          .mockResolvedValueOnce([
+            machine({ id: 'm-polled', name: 'Polled' }),
+            machine({ id: 'm-pushed', name: 'Pushed' }),
+          ])
+        const pollTask = store.pollMachines()
+        notifyMachinesChanged({ resync: false })
+        resolvePoll([
+          machine({ id: 'm-polled', name: 'Polled' }),
+          machine({ id: 'm-pushed', name: 'Pushed' }),
+        ])
+        await pollTask
+        expect(events).toEqual([{ resync: false }])
+      } finally {
+        off()
+      }
     })
 
     it('skips unloaded slices on resync and refreshes active slices on push and resync', async () => {

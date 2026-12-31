@@ -38,6 +38,7 @@ import {
   bumpFileSpaceTree,
   fileSpaceDetailRevision,
   fileSpaceShowHidden,
+  fileSpaceUploading,
   formatSpaceUploadProgress,
   formatSpaceUri,
   getAgentSpaceKind,
@@ -137,10 +138,10 @@ const {
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let copyPathTimer: ReturnType<typeof setTimeout> | undefined
-let completingUpload = false
+const completingUpload = ref(false)
 
 const handleUploadComplete = async () => {
-  completingUpload = true
+  completingUpload.value = true
   // Clear space-changed triggers accumulated from our own upload commits before reloading;
   // any new event arriving while reload() is in flight will flush in finally.
   spaceRefresh.clearPending()
@@ -148,7 +149,7 @@ const handleUploadComplete = async () => {
     await reload()
     bumpFileSpaceTree({ detailSynced: true })
   } finally {
-    completingUpload = false
+    completingUpload.value = false
     spaceRefresh.flushIfPending()
   }
 }
@@ -157,20 +158,25 @@ const { isUploading, progress, uploadItems } = useFolderUpload(handleUploadCompl
 const uploadSummary = computed(() => formatSpaceUploadProgress(progress))
 
 const spaceRefresh = createCoalescedSpaceRefresh(() => reload({ silent: true }), {
-  canRun: () => !isUploading.value && !completingUpload,
+  canRun: () => !isUploading.value && !completingUpload.value,
 })
 const unsubscribeSpaceChanged = onSpaceChanged(() => {
   spaceRefresh.trigger()
 })
 
-watch(isUploading, (uploading) => {
-  if (!uploading && !completingUpload) {
-    spaceRefresh.flushIfPending()
-  }
-})
+watch(
+  [isUploading, completingUpload],
+  ([uploading, completing]) => {
+    fileSpaceUploading.value = uploading || completing
+    if (!uploading && !completing) {
+      spaceRefresh.flushIfPending()
+    }
+  },
+  { immediate: true }
+)
 
 watch(fileSpaceDetailRevision, () => {
-  void reload({ silent: true })
+  spaceRefresh.triggerImmediate()
 })
 
 const goingUp = ref(false)
@@ -380,6 +386,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   unmounting = true
+  fileSpaceUploading.value = false
   unsubscribeSpaceChanged()
   spaceRefresh.dispose()
   selection.value =

@@ -13,6 +13,7 @@ import { useFileSpaceActions } from './useFileSpaceActions'
 import {
   fileSpaceShowHidden,
   fileSpaceTreeRevision,
+  fileSpaceUploading,
   formatSpaceUri,
   getAgentSpaceKind,
   isHiddenSegment,
@@ -28,6 +29,7 @@ const props = withDefaults(
     activePath?: string
     activeFileId?: string | null
     collapsed?: boolean
+    inactive?: boolean
     embedded?: boolean
     fullBleed?: boolean
     inChat?: boolean
@@ -36,6 +38,7 @@ const props = withDefaults(
     activePath: '',
     activeFileId: null,
     collapsed: false,
+    inactive: false,
     embedded: false,
     fullBleed: false,
     inChat: false,
@@ -268,8 +271,10 @@ const refreshTreeSilently = async () => {
   await Promise.all(tasks)
 }
 
+const isTreeActive = computed(() => !props.collapsed && !props.inactive)
+
 const spaceRefresh = createCoalescedSpaceRefresh(refreshTreeSilently, {
-  canRun: () => initialRootLoaded,
+  canRun: () => initialRootLoaded && isTreeActive.value && !fileSpaceUploading.value,
 })
 
 const unsubscribeSpaceChanged = onSpaceChanged(() => {
@@ -277,8 +282,19 @@ const unsubscribeSpaceChanged = onSpaceChanged(() => {
   spaceRefresh.trigger()
 })
 
+watch([isTreeActive, fileSpaceUploading], ([active, uploading]) => {
+  if (!active) return
+  if (!initialRootLoaded) {
+    if (!loadingRoot.value) void loadRootTree()
+    return
+  }
+  if (!uploading) {
+    spaceRefresh.flushIfPending()
+  }
+})
+
 watch(fileSpaceTreeRevision, () => {
-  void refreshTreeSilently()
+  spaceRefresh.triggerImmediate()
 })
 
 // Finder-style Cmd+Shift+. / Ctrl+Shift+. shortcut toggles hidden dot-entries.
@@ -291,7 +307,9 @@ const handleKeydown = (e: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  void loadRootTree()
+  if (isTreeActive.value) {
+    void loadRootTree()
+  }
   window.addEventListener('keydown', handleKeydown)
 })
 

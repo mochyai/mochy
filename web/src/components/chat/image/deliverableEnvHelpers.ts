@@ -105,6 +105,48 @@ function envWorkDir(
   return isEphemeralSandbox(env) ? '/tmp/work' : '/workspace'
 }
 
+function resolveMachineFocusStatus(params: {
+  machineId: string
+  env: ContainerDetail | undefined
+  machineStore: ReturnType<typeof useMachineStore>
+  containerStore: ReturnType<typeof useContainerInspectorStore>
+  containersLoaded: boolean
+  unloadedStatus: FocusEnvStatus
+  missingEnvStatus: 'offline' | 'unavailable'
+}): FocusEnvStatus {
+  const {
+    machineId,
+    env,
+    machineStore,
+    containerStore,
+    containersLoaded,
+    unloadedStatus,
+    missingEnvStatus,
+  } = params
+  const isHost = Boolean(machineId && machineId === machineStore.hostId)
+  const view = machineStore.machineView(machineId)
+  const hostKnown = isHost && (machineStore.host !== null || machineStore.pairing !== null)
+  const machineKnown = isHost ? hostKnown : machineStore.loaded
+
+  // Authoritative offline or confirmed-missing device status always wins over stale env cache.
+  if (isHost ? hostKnown && !view?.online : Boolean(view && !view.online)) {
+    return 'offline'
+  }
+  if (!isHost && machineStore.loaded && !view) {
+    return 'offline'
+  }
+  if (env) {
+    if (isRunningState(env.state)) {
+      return 'online'
+    }
+    if (containerStore.isLoading && (!machineKnown || Boolean(view?.online))) {
+      return 'loading'
+    }
+    return 'offline'
+  }
+  return containersLoaded ? missingEnvStatus : unloadedStatus
+}
+
 /**
  * Resolves the active focus execution environment for `branchId` by composing
  * `machineStore` + `containerInspectorStore`. Never falls back blindly to
@@ -128,22 +170,15 @@ export function resolveActiveFocusEnv(
     if (!machineId) return null
     const env = containers.find((c) => c.id === machineId || c.world_id === machineId)
     const view = machineStore.machineView(machineId)
-    let status: FocusEnvStatus
-    if (view && !view.online) {
-      status = 'offline'
-    } else if (env) {
-      if (isRunningState(env.state)) {
-        status = 'online'
-      } else if (view?.online && containerStore.isLoading) {
-        status = 'loading'
-      } else {
-        status = 'offline'
-      }
-    } else if (!containersLoaded) {
-      status = unloadedStatus
-    } else {
-      status = 'offline'
-    }
+    const status = resolveMachineFocusStatus({
+      machineId,
+      env,
+      machineStore,
+      containerStore,
+      containersLoaded,
+      unloadedStatus,
+      missingEnvStatus: 'offline',
+    })
     const name = env ? environmentDisplayName(env) : branchEnv.focusName || view?.name || '个人电脑'
     return {
       envId: env ? environmentTargetId(env) : machineId,
@@ -201,23 +236,15 @@ export function resolveActiveFocusEnv(
     const env = containers.find(
       (c) => c.id === machineStore.hostId || c.world_id === machineStore.hostId
     )
-    const hostView = machineStore.machineView(machineStore.hostId)
-    let status: FocusEnvStatus
-    if (hostView && !hostView.online) {
-      status = 'offline'
-    } else if (env) {
-      if (isRunningState(env.state)) {
-        status = 'online'
-      } else if (containerStore.isLoading) {
-        status = 'loading'
-      } else {
-        status = 'offline'
-      }
-    } else if (!containersLoaded) {
-      status = unloadedStatus
-    } else {
-      status = 'unavailable'
-    }
+    const status = resolveMachineFocusStatus({
+      machineId: machineStore.hostId,
+      env,
+      machineStore,
+      containerStore,
+      containersLoaded,
+      unloadedStatus,
+      missingEnvStatus: 'unavailable',
+    })
     return {
       envId: env ? environmentTargetId(env) : machineStore.hostId,
       name: env ? environmentDisplayName(env) : '本机',

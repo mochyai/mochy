@@ -47,6 +47,7 @@ function clearDirCache() {
 }
 
 onAccountReset(clearDirCache)
+onSpaceChanged(invalidateDirCache)
 
 function writeDirCache(path: string, entry: DirCacheEntry) {
   if (dirCache.has(path)) {
@@ -195,22 +196,47 @@ export function useComposerSpaceBrowser(options: {
       isLoading.value = true
     }
 
+    const targetRawCount =
+      silent &&
+      hasCommitted.value &&
+      committedPath.value === targetPath &&
+      committedQuery.value === targetQuery
+        ? Math.max(PAGE_SIZE, rawLoadedCount.value)
+        : PAGE_SIZE
+
     try {
-      const res = await fetchCloudFiles(
-        targetQuery || undefined,
-        PAGE_SIZE,
-        0,
-        targetQuery ? undefined : targetPath
-      )
-      if (seq !== requestSeq || epoch !== cacheEpoch) return
-      const rawFiles = res.files ?? []
-      const nextFiles = rawFiles.filter((entry) => !isAgentsEntry(entry))
-      const nextTotal =
-        typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
+      const nextFiles: CloudFile[] = []
+      const seen = new Set<string>()
+      let offset = 0
+      let nextTotal = 0
+
+      while (offset < targetRawCount) {
+        const res = await fetchCloudFiles(
+          targetQuery || undefined,
+          PAGE_SIZE,
+          offset,
+          targetQuery ? undefined : targetPath
+        )
+        if (seq !== requestSeq || epoch !== cacheEpoch) return
+        const rawFiles = res.files ?? []
+        for (const entry of rawFiles) {
+          if (isAgentsEntry(entry)) continue
+          const key = cloudEntryKey(entry) || entry.path
+          if (seen.has(key)) continue
+          seen.add(key)
+          nextFiles.push(entry)
+        }
+        offset += rawFiles.length
+        nextTotal =
+          typeof res.total === 'number' && Number.isFinite(res.total)
+            ? res.total
+            : Math.max(offset, nextFiles.length)
+        if (rawFiles.length < PAGE_SIZE || offset >= nextTotal) break
+      }
       if (!targetQuery) {
         writeDirCache(targetPath, {
           entries: nextFiles,
-          rawLoaded: rawFiles.length,
+          rawLoaded: offset,
           total: nextTotal,
         })
       }
@@ -225,7 +251,7 @@ export function useComposerSpaceBrowser(options: {
         committedQuery.value = targetQuery
         hasCommitted.value = true
       }
-      rawLoadedCount.value = rawFiles.length
+      rawLoadedCount.value = offset
       totalCount.value = nextTotal
       errorMessage.value = ''
       isLoading.value = false
@@ -345,7 +371,6 @@ export function useComposerSpaceBrowser(options: {
   })
 
   const unsubscribeSpaceChanged = onSpaceChanged(() => {
-    invalidateDirCache()
     if (options.open()) {
       spaceRefresh.trigger()
     }

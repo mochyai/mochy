@@ -50,11 +50,20 @@ const preview = {
   expires_at: '2026-10-01T00:10:00Z',
 }
 
+type DisposablePinia = ReturnType<typeof createPinia> & { _e?: { stop: () => void } }
+let activePinia: DisposablePinia | undefined
+const resetPinia = () => {
+  activePinia?._e?.stop()
+  activePinia = createPinia() as DisposablePinia
+  setActivePinia(activePinia)
+  return activePinia
+}
+
 let wrapper: VueWrapper | undefined
 
 describe('PairDeviceModal', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    resetPinia()
     vi.clearAllMocks()
     api.fetchDownloadURL.mockResolvedValue('https://dl.example.com/mochy/latest')
     api.fetchMachines.mockResolvedValue([])
@@ -66,6 +75,8 @@ describe('PairDeviceModal', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = undefined
+    activePinia?._e?.stop()
+    activePinia = undefined
     vi.useRealTimers()
   })
 
@@ -137,12 +148,15 @@ describe('PairDeviceModal', () => {
 
       const paired = machine()
       api.fetchMachines.mockResolvedValue([paired])
+      const listCallsBeforePoll = api.fetchMachines.mock.calls.length
       const defaultReadsBeforePoll = api.fetchDefaultMachine.mock.calls.length
       await vi.advanceTimersByTimeAsync(3000)
       await flushPromises()
 
       expect(wrapper.emitted('paired')).toEqual([[paired]])
       expect(notifications).toEqual([{ resync: false }])
+      // Polling fetched /api/machines once and synced default without re-fetching /api/machines.
+      expect(api.fetchMachines.mock.calls.length).toBe(listCallsBeforePoll + 1)
       expect(api.fetchDefaultMachine.mock.calls.length).toBe(defaultReadsBeforePoll + 1)
     } finally {
       off()

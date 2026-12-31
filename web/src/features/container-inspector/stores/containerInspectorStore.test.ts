@@ -1,5 +1,5 @@
 import { usePreviewRevocations } from '@/shared/stores/previewRevocations'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createHttpStatusError } from '@/shared/api/errors'
 import type { ContainerDetail, PreviewGrant } from '../types'
@@ -67,15 +67,29 @@ const makePreview = (overrides: Partial<PreviewGrant> = {}): PreviewGrant => ({
   ...overrides,
 })
 
+type DisposablePinia = ReturnType<typeof createPinia> & { _e?: { stop: () => void } }
+let activePinia: DisposablePinia | undefined
+const resetPinia = () => {
+  activePinia?._e?.stop()
+  activePinia = createPinia() as DisposablePinia
+  setActivePinia(activePinia)
+  return activePinia
+}
+
 describe('useContainerInspectorStore', () => {
   beforeEach(() => {
-    setActivePinia(createPinia())
+    resetPinia()
     vi.clearAllMocks()
     external.navigate.mockResolvedValue(undefined)
     external.prepareExternalWindow.mockReturnValue({
       navigate: external.navigate,
       close: external.close,
     })
+  })
+
+  afterEach(() => {
+    activePinia?._e?.stop()
+    activePinia = undefined
   })
 
   it('groups environments into persistent workspaces, ephemeral sandboxes, and user machines', async () => {

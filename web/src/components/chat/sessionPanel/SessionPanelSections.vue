@@ -213,7 +213,7 @@ const addableRows = computed<AddableEnvRow[]>(() => {
       id: machines.hostId,
       name: hostView?.name ?? '本机',
       subtitle: '运行 Mochy 的这台电脑',
-      online: hostView?.online ?? true,
+      online: hostView?.online ?? false,
     })
   }
   for (const m of machines.machines) {
