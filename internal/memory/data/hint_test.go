@@ -2,6 +2,7 @@ package data_test
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func testHintOnChangeOnly(t *testing.T, db store.DB) {
 	_, err := svc.Set(ctx, kernel.Principal{Owner: o}, &on, nil)
 	must(t, "enable", err)
 	got := heard(t, db, ch)
-	if len(got) != 1 || got[0] != (kernel.PrefHint{Owner: o, Topic: memorydata.HintTopic}) {
+	if len(got) != 1 || !reflect.DeepEqual(got[0], kernel.PrefHint{Owner: o, Topic: memorydata.HintTopic}) {
 		t.Fatalf("after enable heard %+v; want one {%s %s}", got, o, memorydata.HintTopic)
 	}
 	_, err = svc.Set(ctx, kernel.Principal{Owner: o}, &on, nil)

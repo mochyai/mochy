@@ -1,6 +1,14 @@
 import { useContainerInspectorStore } from '../stores/containerInspectorStore'
 import { fetchContainerFiles } from '../api/containerApi'
-import { environmentTargetId, isUserMachine, type ContainerDetail } from '../types'
+import {
+  environmentTargetId,
+  isUserMachine,
+  type ContainerDetail,
+  type ContainerFileEntry,
+} from '../types'
+import { reconcileKeyedList } from '@/shared/lib/reconcileList'
+
+const FILES_PAGE_SIZE = 100
 
 export function useContainerInspector() {
   const store = useContainerInspectorStore()
@@ -15,7 +23,9 @@ export function useContainerInspector() {
     if (append && store.isFilesLoading && store.selectedContainerId === containerId) return
     const gen = store.nextFilesRequestGeneration()
     const cursor = append ? store.nextCursor || undefined : undefined
-    if (!append) {
+    const sameDirectory =
+      !append && store.selectedContainerId === containerId && store.currentPath === path
+    if (!append && !sameDirectory) {
       store.selectedContainerId = containerId
       store.currentPath = path
       store.parentPath = '/'
@@ -26,13 +36,42 @@ export function useContainerInspector() {
     store.isFilesLoading = true
     store.filesError = ''
     try {
-      const response = await fetchContainerFiles(containerId, path, 100, cursor)
-      if (!store.isFilesRequestCurrent(gen) || store.selectedContainerId !== containerId) return
-      store.currentPath = response.current_path
-      store.parentPath = response.parent_path
-      store.entries = append ? [...store.entries, ...response.entries] : response.entries
-      store.nextCursor = response.next_cursor
-      store.directoryTruncated = response.truncated
+      if (append) {
+        const response = await fetchContainerFiles(containerId, path, FILES_PAGE_SIZE, cursor)
+        if (!store.isFilesRequestCurrent(gen) || store.selectedContainerId !== containerId) return
+        store.currentPath = response.current_path
+        store.parentPath = response.parent_path
+        store.entries = [...store.entries, ...response.entries]
+        store.nextCursor = response.next_cursor
+        store.directoryTruncated = response.truncated
+        return
+      }
+      const targetCount = sameDirectory
+        ? Math.max(FILES_PAGE_SIZE, store.entries.length)
+        : FILES_PAGE_SIZE
+      const collected: ContainerFileEntry[] = []
+      let pageCursor: string | undefined
+      let currentPath = path
+      let parentPath = store.parentPath
+      let nextCursor = ''
+      let truncated = false
+      let pageLen = 0
+      do {
+        const response = await fetchContainerFiles(containerId, path, FILES_PAGE_SIZE, pageCursor)
+        if (!store.isFilesRequestCurrent(gen) || store.selectedContainerId !== containerId) return
+        currentPath = response.current_path
+        parentPath = response.parent_path
+        collected.push(...response.entries)
+        pageLen = response.entries.length
+        nextCursor = response.next_cursor
+        truncated = response.truncated
+        pageCursor = nextCursor || undefined
+      } while (pageCursor && pageLen > 0 && collected.length < targetCount)
+      store.currentPath = currentPath
+      store.parentPath = parentPath
+      store.entries = reconcileKeyedList(store.entries, collected, (e) => e.path)
+      store.nextCursor = nextCursor
+      store.directoryTruncated = truncated
     } catch (error) {
       if (!store.isFilesRequestCurrent(gen)) return
       store.filesError = error instanceof Error ? error.message : 'Failed to load files.'

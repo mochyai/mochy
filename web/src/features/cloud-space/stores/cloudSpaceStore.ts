@@ -1,6 +1,7 @@
 import { ref, computed, onScopeDispose } from 'vue'
 import { defineStore } from 'pinia'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { reconcileKeyedList } from '@/shared/lib/reconcileList'
 import type { CloudFile, FileReference } from '../types'
 
 export const useCloudSpaceStore = defineStore('cloudSpace', () => {
@@ -35,11 +36,11 @@ export const useCloudSpaceStore = defineStore('cloudSpace', () => {
   })
 
   const setFiles = (newFiles: CloudFile[]) => {
-    files.value = newFiles
+    files.value = reconcileKeyedList(files.value, newFiles, (f) => f.id)
   }
 
   const setTotal = (n: number) => {
-    total.value = n
+    if (total.value !== n) total.value = n
   }
 
   const setLoading = (loading: boolean) => {

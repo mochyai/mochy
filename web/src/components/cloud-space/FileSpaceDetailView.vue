@@ -27,7 +27,13 @@ import {
   type PreviewFile,
   useInspectorMetrics,
 } from '@/features/file-preview'
-import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
+import {
+  createCoalescedSpaceRefresh,
+  isSpaceDirectoryAffected,
+  isSpaceSearchAffected,
+  onSpaceChanged,
+  type SpaceChangedEvent,
+} from '@/shared/lib/spaceEvents'
 import MotionList from '@/shared/ui/MotionList.vue'
 import SharedFileInspector from './SharedFileInspector.vue'
 import FileSpaceEntryRow from './FileSpaceEntryRow.vue'
@@ -38,6 +44,7 @@ import { useFileSpaceActions } from './useFileSpaceActions'
 import {
   bumpFileSpaceTree,
   fileSpaceDetailRevision,
+  fileSpaceLastBumpEvent,
   fileSpaceShowHidden,
   fileSpaceUploading,
   formatSpaceUploadProgress,
@@ -142,28 +149,44 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 let copyPathTimer: ReturnType<typeof setTimeout> | undefined
 const completingUpload = ref(false)
 
-const handleUploadComplete = async () => {
+let pendingUploadScopes: string[] | undefined
+
+const handleUploadComplete = async (explicitPaths?: readonly string[]) => {
   completingUpload.value = true
   // Clear space-changed triggers accumulated from our own upload commits before reloading;
   // any new event arriving while reload() is in flight will flush in finally.
   spaceRefresh.clearPending()
   try {
     await reload()
-    bumpFileSpaceTree({ detailSynced: true })
+    const paths = explicitPaths ?? pendingUploadScopes
+    bumpFileSpaceTree({ detailSynced: true, ...(paths ? { paths } : {}) })
   } finally {
     completingUpload.value = false
     spaceRefresh.flushIfPending()
   }
 }
 
-const { isUploading, progress, uploadItems } = useFolderUpload(handleUploadComplete)
+const { isUploading, progress, uploadItems } = useFolderUpload(() => handleUploadComplete())
 const uploadSummary = computed(() => formatSpaceUploadProgress(progress))
+
+const isDetailViewAffected = (event: SpaceChangedEvent): boolean =>
+  store.searchQuery
+    ? isSpaceSearchAffected(normalizedPath.value, event)
+    : isSpaceDirectoryAffected(
+        normalizedPath.value,
+        event,
+        store.files.length > 0
+          ? (name: string) => store.files.some((f) => f.is_dir && f.name === name)
+          : undefined
+      )
 
 const spaceRefresh = createCoalescedSpaceRefresh(() => reload({ silent: true }), {
   canRun: () => !isUploading.value && !completingUpload.value,
 })
-const unsubscribeSpaceChanged = onSpaceChanged(() => {
-  spaceRefresh.trigger()
+const unsubscribeSpaceChanged = onSpaceChanged((event) => {
+  if (isDetailViewAffected(event)) {
+    spaceRefresh.trigger()
+  }
 })
 
 watch(
@@ -178,7 +201,9 @@ watch(
 )
 
 watch(fileSpaceDetailRevision, () => {
-  spaceRefresh.triggerImmediate()
+  if (isDetailViewAffected(fileSpaceLastBumpEvent.value)) {
+    spaceRefresh.triggerImmediate()
+  }
 })
 
 const goingUp = ref(false)
@@ -187,6 +212,7 @@ watch(
   (path, previous) => {
     goingUp.value = !!previous && (!path || previous.startsWith(path + '/'))
     clearTimeout(searchTimer)
+    spaceRefresh.clearPending()
     store.pageSize = 100
     store.navigateTo(path)
     searchInput.value = ''
@@ -202,6 +228,7 @@ watch(searchInput, (val) => {
   const expectedPath = normalizedPath.value
   searchTimer = setTimeout(() => {
     if (normalizedPath.value !== expectedPath) return
+    spaceRefresh.clearPending()
     store.searchQuery = val.trim()
     store.page = 1
     void loadFiles(store.searchQuery || undefined)
@@ -307,8 +334,22 @@ const handleQuote = (entry: {
 const runUpload = async (items: ReturnType<typeof itemsFromFileList>) => {
   if (!items.length) return
   actionError.value = ''
-  const result = await uploadItems(items)
-  if (result.failed) actionError.value = t('files.uploadFailedCount', { count: result.failed })
+  const base = normalizedPath.value
+  const scopes = new Set<string>()
+  for (const item of items) {
+    const slash = item.rel.lastIndexOf('/')
+    const relDir = slash < 0 ? '' : item.rel.slice(0, slash)
+    const fullDir = [base, relDir].filter(Boolean).join('/')
+    scopes.add(fullDir || '.')
+    if (scopes.size > 32) break
+  }
+  pendingUploadScopes = scopes.size > 0 && scopes.size <= 32 ? [...scopes] : undefined
+  try {
+    const result = await uploadItems(items)
+    if (result.failed) actionError.value = t('files.uploadFailedCount', { count: result.failed })
+  } finally {
+    pendingUploadScopes = undefined
+  }
 }
 
 const handleUploadFiles = (files: FileList) => {
@@ -600,7 +641,7 @@ onBeforeUnmount(() => {
       @closed="handleInspectorClosed"
       @grow="grow"
       @shrink="shrink"
-      @saved="handleUploadComplete"
+      @saved="handleUploadComplete([normalizedPath || '.'])"
     >
       <template #extra-actions>
         <button

@@ -12,13 +12,14 @@ import (
 // wake is a gathered burst: the trees and preference topics named, or a Resync.
 type wake struct {
 	trees  map[kernel.TreeID]bool
-	topics map[string]bool
+	topics map[string][]string
 	resync bool
 }
 
 func (w *wake) add(sig Signal) {
 	if sig.Resync {
 		w.resync = true
+		w.topics = nil
 		return
 	}
 	if w.resync {
@@ -27,8 +28,8 @@ func (w *wake) add(sig Signal) {
 	for _, t := range sig.Trees {
 		w.trees[t] = true
 	}
-	for _, topic := range sig.Topics {
-		w.topics[topic] = true
+	if len(sig.Topics) > 0 {
+		w.topics = MergeTopicScopes(w.topics, sig.Topics)
 	}
 }
 
@@ -53,8 +54,7 @@ func (s *FollowFeed) run(ctx context.Context, o kernel.OwnerID, f *ownerFeed) {
 				return
 			}
 			w := wake{
-				trees:  map[kernel.TreeID]bool{},
-				topics: map[string]bool{},
+				trees: map[kernel.TreeID]bool{},
 			}
 			w.add(sig)
 			if !s.gather(ctx, sigs, &w) {
@@ -93,12 +93,16 @@ func (s *FollowFeed) gather(ctx context.Context, sigs <-chan Signal, w *wake) bo
 }
 
 func (s *FollowFeed) emitTopics(f *ownerFeed, w wake) {
-	if w.resync || w.topics[PrefTopicAll] {
+	if _, all := w.topics[PrefTopicAll]; w.resync || all {
 		s.broadcast(f, prefAll(f.owner))
 		return
 	}
 	for _, topic := range slices.Sorted(maps.Keys(w.topics)) {
-		s.broadcast(f, Frame{PrefChanged: &domain.PrefChanged{Owner: f.owner, Topic: topic}})
+		s.broadcast(f, Frame{PrefChanged: &domain.PrefChanged{
+			Owner: f.owner,
+			Topic: topic,
+			Paths: w.topics[topic],
+		}})
 	}
 }
 

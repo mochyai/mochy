@@ -88,7 +88,10 @@ func TestSubscribeRoutesByOwnerOnSingleUpstreamSubscription(t *testing.T) {
 
 	select {
 	case sig := <-chB:
-		if sig.Resync || len(sig.Trees) != 0 || !slices.Equal(sig.Topics, []string{"agent.presets"}) {
+		if sig.Resync || len(sig.Trees) != 0 || len(sig.Topics) != 1 {
+			t.Fatalf("bob got %+v, want pref agent.presets", sig)
+		}
+		if _, ok := sig.Topics["agent.presets"]; !ok {
 			t.Fatalf("bob got %+v, want pref agent.presets", sig)
 		}
 	case <-time.After(testkit.Patience):
@@ -196,7 +199,7 @@ func TestSubscribePreservesMixedTreeAndTopicHintsWithoutResync(t *testing.T) {
 			for _, tr := range sig.Trees {
 				gotTrees[tr] = true
 			}
-			for _, tp := range sig.Topics {
+			for tp := range sig.Topics {
 				gotTopics[tp] = true
 			}
 		case <-deadline:

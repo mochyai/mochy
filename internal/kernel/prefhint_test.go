@@ -1,6 +1,7 @@
 package kernel_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/mochyai/mochy/internal/kernel"
@@ -22,6 +23,11 @@ func TestPrefHintGoldenJSON(t *testing.T) {
 			hint: kernel.PrefHint{Owner: "o2", Topic: "agent.draft", Tree: "t9"},
 			want: `{"owner":"o2","topic":"agent.draft","tree":"t9"}`,
 		},
+		{
+			name: "with paths includes paths field",
+			hint: kernel.PrefHint{Owner: "o3", Topic: "space", Paths: []string{"docs", "notes/"}},
+			want: `{"owner":"o3","topic":"space","paths":["docs","notes/"]}`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -36,7 +42,7 @@ func TestPrefHintGoldenJSON(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DecodePrefHint: %v", err)
 			}
-			if got != tc.hint {
+			if !reflect.DeepEqual(got, tc.hint) {
 				t.Fatalf("DecodePrefHint = %+v, want %+v", got, tc.hint)
 			}
 		})

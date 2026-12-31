@@ -100,10 +100,12 @@ type FeedSubscriber interface {
 
 // Signal wakes a stream with three orthogonal facts: whether the stream must
 // resync all state, which trees changed, and which preference topics changed.
+// Topics maps each changed topic to its optional path scopes: a nil slice
+// invalidates the whole topic; a non-empty sorted slice narrows it.
 type Signal struct {
 	Resync bool
 	Trees  []kernel.TreeID
-	Topics []string
+	Topics map[string][]string
 }
 
 // PrefTopicAll tells the client to re-read every preference.

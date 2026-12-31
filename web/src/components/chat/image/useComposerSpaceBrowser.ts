@@ -6,6 +6,7 @@ import {
   type CloudFile,
 } from '@/features/cloud-space'
 import {
+  fileSpaceLastBumpEvent,
   fileSpaceShowHidden,
   fileSpaceTreeRevision,
   isSpaceEntryVisible,
@@ -15,7 +16,13 @@ import { chatImageType, inferAttachmentMime } from '@/features/chat/utils/chatIm
 import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
-import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
+import { reconcileKeyedList } from '@/shared/lib/reconcileList'
+import {
+  createCoalescedSpaceRefresh,
+  isSpaceDirectoryAffected,
+  onSpaceChanged,
+  type SpaceChangedEvent,
+} from '@/shared/lib/spaceEvents'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
 import { buildPickedAttachment, type SpacePickedAttachment } from './useComposerAttachments'
 
@@ -36,15 +43,43 @@ let rootPrefetchPromise: Promise<void> | null = null
 let rootPrefetchVersion = 0
 let cacheEpoch = 0
 
-function invalidateDirCache() {
-  dirCache.clear()
-  rootPrefetchPromise = null
-  rootPrefetchVersion += 1
+function nonAgentsEvent(event: SpaceChangedEvent): SpaceChangedEvent | null {
+  if (!event.paths?.length) return event
+  const paths = event.paths.filter((raw) => {
+    const clean = raw.replace(/\/\.$|\/+$/g, '').replace(/^\/+/g, '')
+    return !clean || !isAgentsSpacePath(clean)
+  })
+  return paths.length > 0 ? { paths } : null
+}
+
+function invalidateDirCache(event?: SpaceChangedEvent) {
+  const scoped = event ? nonAgentsEvent(event) : {}
+  if (!scoped) return
+  if (!scoped.paths?.length) {
+    dirCache.clear()
+    rootPrefetchPromise = null
+    rootPrefetchVersion += 1
+    cacheEpoch += 1
+    return
+  }
+  const rootCached = dirCache.get('')
+  const rootHasFolder = rootCached
+    ? (name: string) => rootCached.entries.some((f) => f.is_dir && f.name === name)
+    : undefined
+  if (isSpaceDirectoryAffected('', scoped, rootHasFolder)) {
+    rootPrefetchPromise = null
+    rootPrefetchVersion += 1
+  }
+  for (const [cachedPath, cachedEntry] of [...dirCache.entries()]) {
+    const hasFolder = (name: string) => cachedEntry.entries.some((f) => f.is_dir && f.name === name)
+    if (isSpaceDirectoryAffected(cachedPath, scoped, hasFolder)) {
+      dirCache.delete(cachedPath)
+    }
+  }
 }
 
 function clearDirCache() {
   invalidateDirCache()
-  cacheEpoch += 1
 }
 
 onAccountReset(clearDirCache)
@@ -58,15 +93,6 @@ function writeDirCache(path: string, entry: DirCacheEntry) {
     if (oldest !== undefined) dirCache.delete(oldest)
   }
   dirCache.set(path, entry)
-}
-
-function entriesSignature(files: CloudFile[]): string {
-  return files
-    .map(
-      (f) =>
-        `${f.id}:${f.path}:${f.is_dir ? 1 : 0}:${f.size ?? 0}:${f.version ?? 0}:${f.created_at}:${f.session_title ?? ''}`
-    )
-    .join('\n')
 }
 
 export function primeComposerSpaceRoot(): void {
@@ -239,12 +265,17 @@ export function useComposerSpaceBrowser(options: {
           total: nextTotal,
         })
       }
-      const changed =
-        committedPath.value !== targetPath ||
-        committedQuery.value !== targetQuery ||
-        !hasCommitted.value ||
-        entriesSignature(entries.value) !== entriesSignature(nextFiles)
-      if (changed) {
+      const sameView =
+        hasCommitted.value &&
+        committedPath.value === targetPath &&
+        committedQuery.value === targetQuery
+      if (sameView) {
+        entries.value = reconcileKeyedList(
+          entries.value,
+          nextFiles,
+          (entry) => cloudEntryKey(entry) || entry.path
+        )
+      } else {
         entries.value = nextFiles
         committedPath.value = targetPath
         committedQuery.value = targetQuery
@@ -339,7 +370,13 @@ export function useComposerSpaceBrowser(options: {
     }
   }
 
+  const spaceRefresh = createCoalescedSpaceRefresh(async () => {
+    if (!options.open()) return
+    await runLoad(currentPath.value, searchQuery.value.trim(), false, true)
+  })
+
   const loadDirectory = (targetPath: string, targetQuery: string, forceSpinner = false) => {
+    spaceRefresh.clearPending()
     const cached = !targetQuery && !forceSpinner ? dirCache.get(targetPath) : undefined
     if (cached) {
       entries.value = cached.entries
@@ -357,20 +394,35 @@ export function useComposerSpaceBrowser(options: {
     void runLoad(targetPath, targetQuery, forceSpinner)
   }
 
+  const isActiveViewAffected = (scoped: SpaceChangedEvent): boolean => {
+    const activeQuery = searchQuery.value.trim()
+    const activePath = currentPath.value
+    // Search queries run globally across all non-.agents files regardless of currentPath.
+    return activeQuery
+      ? true
+      : isSpaceDirectoryAffected(
+          activePath,
+          scoped,
+          hasCommitted.value && committedPath.value === activePath && !committedQuery.value
+            ? (name: string) => entries.value.some((f) => f.is_dir && f.name === name)
+            : undefined
+        )
+  }
+
   watch(fileSpaceTreeRevision, () => {
-    clearDirCache()
-    if (options.open()) {
+    const event = fileSpaceLastBumpEvent.value
+    invalidateDirCache(event)
+    if (!options.open()) return
+    const scoped = nonAgentsEvent(event)
+    if (scoped && isActiveViewAffected(scoped)) {
       loadDirectory(currentPath.value, searchQuery.value.trim(), false)
     }
   })
 
-  const spaceRefresh = createCoalescedSpaceRefresh(async () => {
+  const unsubscribeSpaceChanged = onSpaceChanged((event) => {
     if (!options.open()) return
-    await runLoad(currentPath.value, searchQuery.value.trim(), false, true)
-  })
-
-  const unsubscribeSpaceChanged = onSpaceChanged(() => {
-    if (options.open()) {
+    const scoped = nonAgentsEvent(event)
+    if (scoped && isActiveViewAffected(scoped)) {
       spaceRefresh.trigger()
     }
   })
@@ -385,6 +437,7 @@ export function useComposerSpaceBrowser(options: {
     (isOpen) => {
       clearTimeout(searchTimer)
       if (!isOpen) {
+        spaceRefresh.clearPending()
         requestSeq += 1
         isRefreshing = false
         isLoadingMore.value = false

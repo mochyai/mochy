@@ -4,7 +4,13 @@ import { BookOpenText, Folder, FolderOpen, Home, Loader2, Search, X, Zap } from 
 import { useI18n } from '@/shared/i18n'
 import { cloudEntryKey, fetchCloudFiles, type CloudFile } from '@/features/cloud-space'
 import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
-import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
+import {
+  createCoalescedSpaceRefresh,
+  isSpaceDirectoryAffected,
+  onSpaceChanged,
+  type SpaceChangedEvent,
+} from '@/shared/lib/spaceEvents'
+import { reconcileKeyedList } from '@/shared/lib/reconcileList'
 import { springDriver } from '@/shared/motion/springAnimate'
 import FileSpaceModals from './FileSpaceModals.vue'
 import FileSpaceTreeBranch from './FileSpaceTreeBranch.vue'
@@ -12,6 +18,7 @@ import FileSpaceTreeContextMenu from './FileSpaceTreeContextMenu.vue'
 import FileSpaceTreeFileRow from './FileSpaceTreeFileRow.vue'
 import { useFileSpaceActions } from './useFileSpaceActions'
 import {
+  fileSpaceLastBumpEvent,
   fileSpaceShowHidden,
   fileSpaceTreeRevision,
   fileSpaceUploading,
@@ -131,7 +138,13 @@ const TREE_PAGE_LIMIT = 100
 const TREE_MAX_PAGES = 50
 const directoryGenerations = new Map<string, number>()
 
-const loadDirectoryChildren = async (path: string) => {
+interface DirectoryFetchResult {
+  norm: string
+  gen: number
+  files: CloudFile[]
+}
+
+const fetchDirectoryChildren = async (path: string): Promise<DirectoryFetchResult | null> => {
   const norm = normalizeSpacePath(path)
   const gen = (directoryGenerations.get(norm) ?? 0) + 1
   directoryGenerations.set(norm, gen)
@@ -140,25 +153,56 @@ const loadDirectoryChildren = async (path: string) => {
     let offset = 0
     for (let page = 0; page < TREE_MAX_PAGES; page += 1) {
       const res = await fetchCloudFiles(undefined, TREE_PAGE_LIMIT, offset, norm || undefined)
-      if (directoryGenerations.get(norm) !== gen) return
+      if (directoryGenerations.get(norm) !== gen) return null
       allFiles.push(...res.files)
       const received = res.files.length
       if (received === 0) break
       offset += received
       if (offset >= res.total) break
     }
-    if (directoryGenerations.get(norm) !== gen) return
-    if (!norm) {
-      rootEntries.value = sortSpaceEntries(allFiles, true)
-    } else {
-      childrenByPath.value = {
-        ...childrenByPath.value,
-        [norm]: allFiles,
-      }
-    }
+    if (directoryGenerations.get(norm) !== gen) return null
+    return { norm, gen, files: allFiles }
   } catch {
     // Keep last loaded tree state on transient errors.
+    return null
   }
+}
+
+const commitRootEntries = (files: CloudFile[]) => {
+  rootEntries.value = reconcileKeyedList(
+    rootEntries.value,
+    sortSpaceEntries(files, true),
+    (f) => f.path
+  )
+}
+
+const commitDirectoryResults = (results: ReadonlyArray<DirectoryFetchResult | null>) => {
+  let nextChildren: Record<string, CloudFile[]> | null = null
+  for (const result of results) {
+    if (!result || directoryGenerations.get(result.norm) !== result.gen) continue
+    if (!result.norm) {
+      commitRootEntries(result.files)
+      continue
+    }
+    const base = nextChildren ?? childrenByPath.value
+    const existing = base[result.norm]
+    if (existing) {
+      const reconciled = reconcileKeyedList(existing, result.files, (f) => f.path)
+      if (reconciled === existing) continue
+      if (!nextChildren) nextChildren = { ...childrenByPath.value }
+      nextChildren[result.norm] = reconciled
+    } else {
+      if (!nextChildren) nextChildren = { ...childrenByPath.value }
+      nextChildren[result.norm] = result.files
+    }
+  }
+  if (nextChildren) {
+    childrenByPath.value = nextChildren
+  }
+}
+
+const loadDirectoryChildren = async (path: string) => {
+  commitDirectoryResults([await fetchDirectoryChildren(path)])
 }
 
 let initialRootLoaded = false
@@ -191,7 +235,8 @@ const runSearch = async (query: string, options?: { silent?: boolean }) => {
   try {
     const res = await fetchCloudFiles(trimmed, 50, 0)
     if (seq !== searchSeq) return
-    searchResults.value = (res.files ?? []).filter((f) => !f.is_dir)
+    const nextResults = (res.files ?? []).filter((f) => !f.is_dir)
+    searchResults.value = reconcileKeyedList(searchResults.value, nextResults, (f) => f.path)
     searchError.value = ''
   } catch (error) {
     if (seq === searchSeq && !silent) {
@@ -217,12 +262,38 @@ watch(searchQuery, (val) => {
   }, 200)
 })
 
+const isExpandedVisible = (path: string): boolean => {
+  if (path === '') return true
+  const segs = splitSpacePath(path)
+  for (let i = 1; i <= segs.length; i++) {
+    if (!expandedPaths.value[segs.slice(0, i).join('/')]) return false
+  }
+  return true
+}
+
 const handleToggleFolder = async (path: string) => {
   const norm = normalizeSpacePath(path)
   const next = !expandedPaths.value[norm]
   expandedPaths.value = { ...expandedPaths.value, [norm]: next }
-  if (next && !childrenByPath.value[norm]) {
-    await loadDirectoryChildren(norm)
+  if (!next) return
+  const toFetch: string[] = []
+  const candidates = [
+    norm,
+    ...Object.entries(expandedPaths.value)
+      .filter(
+        ([candidate, open]) =>
+          open && candidate.startsWith(`${norm}/`) && isExpandedVisible(candidate)
+      )
+      .map(([candidate]) => candidate),
+  ]
+  for (const dir of candidates) {
+    if (!childrenByPath.value[dir] || dirtyAll || dirtyDirs.has(dir)) {
+      toFetch.push(dir)
+      dirtyDirs.delete(dir)
+    }
+  }
+  if (toFetch.length > 0) {
+    commitDirectoryResults(await Promise.all(toFetch.map((dir) => fetchDirectoryChildren(dir))))
   }
 }
 
@@ -245,32 +316,59 @@ watch(
   { immediate: true }
 )
 
-const pruneCollapsedDirectoryCache = () => {
-  const current = childrenByPath.value
-  const next: Record<string, CloudFile[]> = {}
-  let pruned = false
-  for (const [path, entries] of Object.entries(current)) {
-    if (expandedPaths.value[path]) {
-      next[path] = entries
-    } else {
-      pruned = true
-    }
-  }
-  if (pruned) {
-    childrenByPath.value = next
-  }
+let dirtyAll = false
+const dirtyDirs = new Set<string>()
+let dirtySearch = false
+
+const hasFolderIn = (dir: string): ((name: string) => boolean) | undefined => {
+  const list =
+    dir === '' ? (initialRootLoaded ? rootEntries.value : undefined) : childrenByPath.value[dir]
+  if (!list) return undefined
+  return (name: string) => list.some((f) => f.is_dir && f.name === name)
 }
 
 const refreshTreeSilently = async () => {
-  pruneCollapsedDirectoryCache()
-  const tasks: Promise<void>[] = [loadDirectoryChildren('')]
-  for (const [path, open] of Object.entries(expandedPaths.value)) {
-    if (open) tasks.push(loadDirectoryChildren(path))
+  const refreshAll = dirtyAll
+  const snapshotDirtyDirs = new Set(dirtyDirs)
+  const shouldRefreshSearch = dirtySearch && Boolean(searchQuery.value.trim())
+
+  dirtyAll = false
+  dirtyDirs.clear()
+  dirtySearch = false
+
+  const dirsToRefresh: string[] = []
+  const dirsToEvict: string[] = []
+  if (refreshAll) {
+    dirsToRefresh.push('')
+    for (const [p, open] of Object.entries(expandedPaths.value)) {
+      if (open && isExpandedVisible(p)) dirsToRefresh.push(p)
+    }
+    for (const cachedPath of Object.keys(childrenByPath.value)) {
+      if (!isExpandedVisible(cachedPath)) dirsToEvict.push(cachedPath)
+    }
+  } else {
+    for (const dir of snapshotDirtyDirs) {
+      if (isExpandedVisible(dir)) {
+        dirsToRefresh.push(dir)
+      } else if (dir in childrenByPath.value) {
+        dirsToEvict.push(dir)
+      }
+    }
   }
-  if (searchQuery.value.trim()) {
-    tasks.push(runSearch(searchQuery.value, { silent: true }))
+
+  if (dirsToEvict.length > 0) {
+    const next = { ...childrenByPath.value }
+    for (const dir of dirsToEvict) {
+      delete next[dir]
+    }
+    childrenByPath.value = next
   }
-  await Promise.all(tasks)
+
+  const fetchTasks = dirsToRefresh.map((dir) => fetchDirectoryChildren(dir))
+  const searchTask = shouldRefreshSearch ? runSearch(searchQuery.value, { silent: true }) : null
+
+  const [dirResults] = await Promise.all([Promise.all(fetchTasks), searchTask])
+  commitDirectoryResults(dirResults)
 }
 
 const isTreeActive = computed(() => !props.collapsed && !props.inactive)
@@ -279,9 +377,35 @@ const spaceRefresh = createCoalescedSpaceRefresh(refreshTreeSilently, {
   canRun: () => initialRootLoaded && isTreeActive.value && !fileSpaceUploading.value,
 })
 
-const unsubscribeSpaceChanged = onSpaceChanged(() => {
-  pruneCollapsedDirectoryCache()
-  spaceRefresh.trigger()
+const recordSpaceChange = (event: SpaceChangedEvent, immediate: boolean) => {
+  if (!event.paths?.length) {
+    dirtyAll = true
+    dirtyDirs.clear()
+  } else if (!dirtyAll) {
+    const candidates = new Set<string>(['', ...Object.keys(childrenByPath.value)])
+    for (const [path, open] of Object.entries(expandedPaths.value)) {
+      if (open) candidates.add(path)
+    }
+    for (const dir of candidates) {
+      if (isSpaceDirectoryAffected(dir, event, hasFolderIn(dir))) {
+        dirtyDirs.add(dir)
+      }
+    }
+  }
+  if (searchQuery.value.trim()) {
+    dirtySearch = true
+  }
+  if (dirtyAll || dirtyDirs.size > 0 || dirtySearch) {
+    if (immediate) {
+      spaceRefresh.triggerImmediate()
+    } else {
+      spaceRefresh.trigger()
+    }
+  }
+}
+
+const unsubscribeSpaceChanged = onSpaceChanged((event) => {
+  recordSpaceChange(event, false)
 })
 
 watch([isTreeActive, fileSpaceUploading], ([active, uploading]) => {
@@ -296,7 +420,7 @@ watch([isTreeActive, fileSpaceUploading], ([active, uploading]) => {
 })
 
 watch(fileSpaceTreeRevision, () => {
-  spaceRefresh.triggerImmediate()
+  recordSpaceChange(fileSpaceLastBumpEvent.value, true)
 })
 
 // Finder-style Cmd+Shift+. / Ctrl+Shift+. shortcut toggles hidden dot-entries.

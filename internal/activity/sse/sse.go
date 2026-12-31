@@ -39,9 +39,10 @@ type Watcher interface {
 }
 
 // PrefJSON is a pref-changed frame; topic "*" asks the client to re-read
-// every preference.
+// every preference, and paths optionally narrows the topic.
 type PrefJSON struct {
-	Topic string `json:"topic"`
+	Topic string   `json:"topic"`
+	Paths []string `json:"paths,omitempty"`
 }
 
 type streamRequestJSON struct {
@@ -167,7 +168,7 @@ func (s stream) frame(f app.Frame) error {
 	case f.Trees != nil:
 		return s.event(EventTrees, app.TreesView(f.Trees))
 	case f.PrefChanged != nil:
-		return s.event(EventPref, PrefJSON{Topic: f.PrefChanged.Topic})
+		return s.event(EventPref, PrefJSON{Topic: f.PrefChanged.Topic, Paths: f.PrefChanged.Paths})
 	}
 	return nil
 }

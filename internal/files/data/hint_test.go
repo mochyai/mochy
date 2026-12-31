@@ -3,6 +3,9 @@ package data_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,11 +46,11 @@ func TestSpaceHints(t *testing.T) {
 				return fn(rows(tx))
 			})
 		}
-		wantOne := func(what string, owner kernel.OwnerID) {
+		wantOne := func(what string, owner kernel.OwnerID, wantPaths ...string) {
 			t.Helper()
 			got := heardPrefHints(t, db, ch)
-			want := kernel.PrefHint{Owner: owner, Topic: filesdata.HintTopic}
-			if len(got) != 1 || got[0] != want {
+			want := kernel.PrefHint{Owner: owner, Topic: filesdata.HintTopic, Paths: wantPaths}
+			if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 				t.Fatalf("%s: heard %+v; want [%+v]", what, got, want)
 			}
 		}
@@ -110,7 +113,7 @@ func TestSpaceHints(t *testing.T) {
 		must(t, "entry create", inTx(func(s app.Store) error {
 			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pA, Entry: v1}}})
 		}))
-		wantOne("entry create", owner)
+		wantOne("entry create", owner, "docs")
 
 		// Duplicate entry create (CAS conflict) publishes no hint.
 		if err := inTx(func(s app.Store) error {
@@ -149,7 +152,7 @@ func TestSpaceHints(t *testing.T) {
 		must(t, "entry overwrite", inTx(func(s app.Store) error {
 			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pA, Entry: v2, Expected: v1.Token, ExpectedFileID: fid}}})
 		}))
-		wantOne("entry overwrite", owner)
+		wantOne("entry overwrite", owner, "docs")
 
 		// Overwrite with stale token (CAS conflict) publishes no hint.
 		if err := inTx(func(s app.Store) error {
@@ -167,24 +170,32 @@ func TestSpaceHints(t *testing.T) {
 		}
 		wantNone("entry move conflict")
 
-		must(t, "entry move", inTx(func(s app.Store) error {
+		must(t, "entry rename in same dir", inTx(func(s app.Store) error {
 			return s.MoveEntryRow(owner, pA, pB, v2.Token, fid, 3, t0.Add(2*time.Second))
 		}))
-		wantOne("entry move", owner)
+		wantOne("entry rename in same dir", owner, "docs")
+
+		// Cross-directory move emits delete-entry scope for src and upsert scope for dst.
+		pCross := mustPath("moved-dst/b.txt")
+		tok3 := domain.FormatEntryToken(o2.ID(), 3)
+		must(t, "entry cross-dir move", inTx(func(s app.Store) error {
+			return s.MoveEntryRow(owner, pB, pCross, tok3, fid, 4, t0.Add(3*time.Second))
+		}))
+		wantOne("entry cross-dir move", owner, "docs/.", "moved-dst")
 
 		// Entry delete conflict publishes no hint; valid delete publishes {owner, "space"}.
 		if err := inTx(func(s app.Store) error {
-			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pB, Expected: v2.Token, Delete: true}}})
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pCross, Expected: v2.Token, Delete: true}}})
 		}); !errors.Is(err, domain.ErrVersionConflict) {
 			t.Fatalf("stale delete = %v; want ErrVersionConflict", err)
 		}
 		wantNone("entry delete conflict")
 
-		tok3 := domain.FormatEntryToken(o2.ID(), 3)
+		tok4 := domain.FormatEntryToken(o2.ID(), 4)
 		must(t, "entry delete", inTx(func(s app.Store) error {
-			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pB, Expected: tok3, ExpectedFileID: fid, Delete: true}}})
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pCross, Expected: tok4, ExpectedFileID: fid, Delete: true}}})
 		}))
-		wantOne("entry delete", owner)
+		wantOne("entry delete", owner, "moved-dst/.")
 
 		// Rolled-back Tx publishes no hint even when writes succeeded inside the tx.
 		rollbackErr := errors.New("abort tx")
@@ -208,7 +219,7 @@ func TestSpaceHints(t *testing.T) {
 		must(t, "folder create", inTx(func(s app.Store) error {
 			return s.PutFolder(owner, fSub)
 		}))
-		wantOne("folder create", owner)
+		wantOne("folder create", owner, "notes/sub")
 
 		must(t, "duplicate folder create", inTx(func(s app.Store) error {
 			return s.PutFolder(owner, fSub)
@@ -219,7 +230,7 @@ func TestSpaceHints(t *testing.T) {
 		must(t, "folder move", inTx(func(s app.Store) error {
 			return s.MoveFolders(owner, fSrc, fDst)
 		}))
-		wantOne("folder move", owner)
+		wantOne("folder move", owner, "archive/", "notes/")
 
 		// MoveFolders on missing tree publishes no hint.
 		must(t, "missing folder move", inTx(func(s app.Store) error {
@@ -231,12 +242,130 @@ func TestSpaceHints(t *testing.T) {
 		must(t, "folder non-empty drop", inTx(func(s app.Store) error {
 			return s.DropFolders(owner, fDst)
 		}))
-		wantOne("folder non-empty drop", owner)
+		wantOne("folder non-empty drop", owner, "archive/")
 
 		must(t, "folder missing drop", inTx(func(s app.Store) error {
 			return s.DropFolders(owner, fDst)
 		}))
 		wantNone("folder missing drop")
+
+		// Root entry create & delete publish ["."]; multi-dir Apply batches into
+		// one hint, and >32 distinct scopes collapse to unscoped (Paths == nil).
+		pRoot := mustPath("top.txt")
+		oRoot := pending(t, owner, domain.UseEntry, pRoot.String(), "root")
+		must(t, "insert oRoot", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Objects: []app.ObjectWrite{{Obj: oRoot}}})
+		}))
+		wantNone("insert oRoot")
+
+		rootFID := domain.NewFileID()
+		rootEntry := domain.EntryView{
+			Owner: owner, Path: pRoot, FileID: rootFID, ObjectID: oRoot.ID(), Version: 1,
+			Token: domain.FormatEntryToken(oRoot.ID(), 1),
+			Size:  4, Hash: domain.HashOf([]byte("root")), MediaType: "text/plain",
+			CreatedAt: t0, Modified: t0,
+		}
+		must(t, "root entry create", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pRoot, Entry: rootEntry}}})
+		}))
+		wantOne("root entry create", owner, ".")
+
+		must(t, "root entry delete", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: pRoot, Expected: rootEntry.Token, ExpectedFileID: rootFID, Delete: true}}})
+		}))
+		wantOne("root entry delete", owner, ".")
+
+		// Multi-directory Apply batches into one sorted hint with exact scopes.
+		oBatch1 := pending(t, owner, domain.UseEntry, "alpha/one.txt", "1")
+		oBatch2 := pending(t, owner, domain.UseEntry, "beta/two.txt", "2")
+		must(t, "insert batch objects", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Objects: []app.ObjectWrite{{Obj: oBatch1}, {Obj: oBatch2}}})
+		}))
+		wantNone("insert batch objects")
+
+		must(t, "batch apply two dirs", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{
+				{Owner: owner, Path: mustPath("beta/two.txt"), Entry: domain.EntryView{
+					Owner: owner, Path: mustPath("beta/two.txt"), FileID: domain.NewFileID(), ObjectID: oBatch2.ID(), Version: 1,
+					Token: domain.FormatEntryToken(oBatch2.ID(), 1), Size: 1, Hash: domain.HashOf([]byte("2")), MediaType: "text/plain", CreatedAt: t0, Modified: t0,
+				}},
+				{Owner: owner, Path: mustPath("alpha/one.txt"), Entry: domain.EntryView{
+					Owner: owner, Path: mustPath("alpha/one.txt"), FileID: domain.NewFileID(), ObjectID: oBatch1.ID(), Version: 1,
+					Token: domain.FormatEntryToken(oBatch1.ID(), 1), Size: 1, Hash: domain.HashOf([]byte("1")), MediaType: "text/plain", CreatedAt: t0, Modified: t0,
+				}},
+			}})
+		}))
+		wantOne("batch apply two dirs", owner, "alpha", "beta")
+
+		// Writing >32 distinct directories in one Apply collapses Paths to nil.
+		var manyObjs []app.ObjectWrite
+		var manyEntries []app.EntryWrite
+		for i := range 33 {
+			p := mustPath(fmt.Sprintf("many-%02d/f.txt", i))
+			o := pending(t, owner, domain.UseEntry, p.String(), "x")
+			manyObjs = append(manyObjs, app.ObjectWrite{Obj: o})
+			manyEntries = append(manyEntries, app.EntryWrite{
+				Owner: owner, Path: p, Entry: domain.EntryView{
+					Owner: owner, Path: p, FileID: domain.NewFileID(), ObjectID: o.ID(), Version: 1,
+					Token: domain.FormatEntryToken(o.ID(), 1), Size: 1, Hash: domain.HashOf([]byte("x")), MediaType: "text/plain", CreatedAt: t0, Modified: t0,
+				},
+			})
+		}
+		must(t, "insert 33 objects", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Objects: manyObjs})
+		}))
+		wantNone("insert 33 objects")
+		must(t, "apply 33 dirs collapses paths", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Entries: manyEntries})
+		}))
+		wantOne("apply 33 dirs collapses paths", owner)
+
+		// MoveSubtree moves entries across nested subfolders and publishes one combined subtree hint.
+		oSub1 := pending(t, owner, domain.UseEntry, "tree-src/sub1/a.txt", "a")
+		oSub2 := pending(t, owner, domain.UseEntry, "tree-src/sub2/b.txt", "b")
+		must(t, "insert subtree objects", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Objects: []app.ObjectWrite{{Obj: oSub1}, {Obj: oSub2}}})
+		}))
+		wantNone("insert subtree objects")
+		fidSub1, fidSub2 := domain.NewFileID(), domain.NewFileID()
+		tokSub1, tokSub2 := domain.FormatEntryToken(oSub1.ID(), 1), domain.FormatEntryToken(oSub2.ID(), 1)
+		must(t, "seed subtree entries", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{
+				{Owner: owner, Path: mustPath("tree-src/sub1/a.txt"), Entry: domain.EntryView{
+					Owner: owner, Path: mustPath("tree-src/sub1/a.txt"), FileID: fidSub1, ObjectID: oSub1.ID(), Version: 1,
+					Token: tokSub1, Size: 1, Hash: domain.HashOf([]byte("a")), MediaType: "text/plain", CreatedAt: t0, Modified: t0,
+				}},
+				{Owner: owner, Path: mustPath("tree-src/sub2/b.txt"), Entry: domain.EntryView{
+					Owner: owner, Path: mustPath("tree-src/sub2/b.txt"), FileID: fidSub2, ObjectID: oSub2.ID(), Version: 1,
+					Token: tokSub2, Size: 1, Hash: domain.HashOf([]byte("b")), MediaType: "text/plain", CreatedAt: t0, Modified: t0,
+				}},
+			}})
+		}))
+		wantOne("seed subtree entries", owner, "tree-src/sub1", "tree-src/sub2")
+
+		must(t, "MoveSubtree", inTx(func(s app.Store) error {
+			return s.MoveSubtree(owner, mustPath("tree-src"), mustPath("tree-dst"), []app.EntryMove{
+				{Src: mustPath("tree-src/sub1/a.txt"), Dst: mustPath("tree-dst/sub1/a.txt"), Expected: tokSub1, ExpectedFileID: fidSub1, NewVersion: 2},
+				{Src: mustPath("tree-src/sub2/b.txt"), Dst: mustPath("tree-dst/sub2/b.txt"), Expected: tokSub2, ExpectedFileID: fidSub2, NewVersion: 2},
+			}, t0.Add(4*time.Second))
+		}))
+		wantOne("MoveSubtree", owner, "tree-dst/", "tree-src/")
+
+		// Single very long directory path whose JSON exceeds store.MaxHintBytes falls
+		// back to an unscoped hint instead of failing the transaction with ErrHintTooLarge.
+		longPath := mustPath(strings.Repeat("a", 110) + "/" + strings.Repeat("b", 110) + "/f.txt")
+		oLong := pending(t, owner, domain.UseEntry, longPath.String(), "long")
+		must(t, "insert long path object", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Objects: []app.ObjectWrite{{Obj: oLong}}})
+		}))
+		wantNone("insert long path object")
+		must(t, "apply long path falls back to unscoped", inTx(func(s app.Store) error {
+			return s.Apply(app.Changes{Entries: []app.EntryWrite{{Owner: owner, Path: longPath, Entry: domain.EntryView{
+				Owner: owner, Path: longPath, FileID: domain.NewFileID(), ObjectID: oLong.ID(), Version: 1,
+				Token: domain.FormatEntryToken(oLong.ID(), 1), Size: 4, Hash: domain.HashOf([]byte("long")), MediaType: "text/plain", CreatedAt: t0, Modified: t0,
+			}}}})
+		}))
+		wantOne("apply long path falls back to unscoped", owner)
 
 		// Read-only snapshot bound via Binder publishes no hint.
 		must(t, "read snapshot", db.Read(ctx, func(_ context.Context, sn store.Snapshot) error {

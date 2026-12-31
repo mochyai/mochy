@@ -25,6 +25,7 @@ import type {
 } from '../types'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { notifyMachinesChanged, onMachinesChanged } from '@/shared/lib/machineEvents'
+import { patchRecordInPlace, reconcileKeyedList } from '@/shared/lib/reconcileList'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import {
   createBranchEnvironmentState,
@@ -141,7 +142,7 @@ export const useMachineStore = defineStore('machines', () => {
         try {
           const data = await fetchMachines()
           if (version !== accountVersion) return
-          machines.value = data
+          machines.value = reconcileKeyedList(machines.value, data, (m) => m.id)
           error.value = ''
         } catch (e) {
           if (version !== accountVersion) return
@@ -213,7 +214,11 @@ export const useMachineStore = defineStore('machines', () => {
       const here = await fetchHostMachine()
       if (version !== hostVersion) return
       pairing.value = here.pairing
-      host.value = here.host
+      if (host.value && here.host && host.value.id === here.host.id) {
+        patchRecordInPlace(host.value, here.host)
+      } else {
+        host.value = here.host
+      }
       hostError.value = ''
     } catch (e) {
       if (version !== hostVersion) return

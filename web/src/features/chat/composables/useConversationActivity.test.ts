@@ -94,7 +94,7 @@ describe('feed state, silence and manual sync', () => {
     signal: AbortSignal
     apply: (value: ActivityUpdate) => void
     alive: () => void
-    topicChanged: (topic: ActivityTopic) => void
+    topicChanged: (topic: ActivityTopic, paths?: string[]) => void
     params?: ActivityStreamParams
     finish: () => void
     fail: (error: Error) => void
@@ -498,35 +498,35 @@ describe('feed state, silence and manual sync', () => {
 
   it('dispatches machine and space events only from the active connection', () => {
     const machineEvents: Array<{ resync: boolean }> = []
-    let spaceEventCount = 0
+    const spaceEvents: Array<{ paths?: readonly string[] }> = []
     const offMachines = onMachinesChanged((event) => machineEvents.push(event))
-    const offSpace = onSpaceChanged(() => {
-      spaceEventCount += 1
+    const offSpace = onSpaceChanged((event) => {
+      spaceEvents.push(event)
     })
     const wrapper = mountFeed()
 
     connections[0]!.topicChanged('machines')
-    connections[0]!.topicChanged('space')
+    connections[0]!.topicChanged('space', ['docs', '.agents/memories'])
     connections[0]!.topicChanged('*')
     expect(machineEvents).toEqual([{ resync: false }, { resync: true }])
-    expect(spaceEventCount).toBe(2)
+    expect(spaceEvents).toEqual([{ paths: ['docs', '.agents/memories'] }, {}])
 
     // Superseded connection events are dropped.
     void feed.sync()
     connections[0]!.topicChanged('machines')
-    connections[0]!.topicChanged('space')
+    connections[0]!.topicChanged('space', ['docs'])
     expect(machineEvents).toHaveLength(2)
-    expect(spaceEventCount).toBe(2)
+    expect(spaceEvents).toHaveLength(2)
 
     connections[1]!.topicChanged('machines')
     connections[1]!.topicChanged('space')
     expect(machineEvents).toEqual([{ resync: false }, { resync: true }, { resync: false }])
-    expect(spaceEventCount).toBe(3)
+    expect(spaceEvents).toEqual([{ paths: ['docs', '.agents/memories'] }, {}, {}])
 
     wrapper.unmount()
     connections[1]!.topicChanged('*')
     expect(machineEvents).toHaveLength(3)
-    expect(spaceEventCount).toBe(3)
+    expect(spaceEvents).toHaveLength(3)
     offMachines()
     offSpace()
   })

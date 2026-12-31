@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func wantAccountHints(t *testing.T, what string, got []kernel.PrefHint, wantOwne
 	}
 	for i, owner := range wantOwners {
 		want := kernel.PrefHint{Owner: owner, Topic: machinesql.AccountHintTopic}
-		if got[i] != want {
+		if !reflect.DeepEqual(got[i], want) {
 			t.Fatalf("%s: hint[%d] = %+v, want %+v", what, i, got[i], want)
 		}
 	}

@@ -157,6 +157,11 @@ describe('activityApi (native)', () => {
         })
         options.onMessage?.({
           event: 'pref-changed',
+          data: JSON.stringify({ topic: 'space', paths: ['docs', '.agents/memories'] }),
+          id: '',
+        })
+        options.onMessage?.({
+          event: 'pref-changed',
           data: JSON.stringify({ topic: '*' }),
           id: '',
         })
@@ -184,6 +189,7 @@ describe('activityApi (native)', () => {
       ['agent.presets'],
       ['machines'],
       ['space'],
+      ['space', ['docs', '.agents/memories']],
       ['*'],
     ])
   })

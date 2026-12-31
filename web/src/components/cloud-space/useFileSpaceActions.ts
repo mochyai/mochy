@@ -13,7 +13,13 @@ import {
   useInspectorPreviewStore,
   type MovedCloudEntryMeta,
 } from '@/features/file-preview'
-import { bumpFileSpaceTree } from './fileSpaceState'
+import { bumpFileSpaceTree, normalizeSpacePath } from './fileSpaceState'
+
+const parentDirOf = (raw?: string | null): string => {
+  const clean = normalizeSpacePath(raw)
+  const idx = clean.lastIndexOf('/')
+  return idx < 0 ? '' : clean.slice(0, idx)
+}
 
 const resolveMovedPathMeta = async (path: string): Promise<MovedCloudEntryMeta | null> => {
   const files = await resolveCloudSpacePaths([path])
@@ -33,8 +39,15 @@ export function useFileSpaceActions(options: {
   activeFileId?: Ref<string | null>
   menuEntryId: Ref<string | null>
 }) {
-  const { moveEntry, moveFolder, getDeleteImpact, deleteWithImpact, createFolder, download } =
-    useCloudSpace()
+  const {
+    store,
+    moveEntry,
+    moveFolder,
+    getDeleteImpact,
+    deleteWithImpact,
+    createFolder,
+    download,
+  } = useCloudSpace()
   const inspectorPreview = useInspectorPreviewStore()
   const chatPreview = useFilePreviewStore()
 
@@ -57,7 +70,8 @@ export function useFileSpaceActions(options: {
     actionError.value = ''
     try {
       await createFolder(name)
-      bumpFileSpaceTree({ detailSynced: true })
+      const dir = normalizeSpacePath(store?.currentPath)
+      bumpFileSpaceTree({ detailSynced: true, paths: [dir || '.'] })
       newFolderOpen.value = false
     } catch (error) {
       actionError.value = localizeApiErrorMessage(error, t('files.errCreateFolder'))
@@ -78,9 +92,13 @@ export function useFileSpaceActions(options: {
     moveError.value = ''
     try {
       const key = cloudEntryKey(payload.entry)
+      let bumpPaths: string[]
       if (payload.entry.is_dir) {
         const movedFolder = await moveFolder(payload.entry.id, payload.destPath)
         const nextDirPath = movedFolder?.path || payload.destPath
+        const src = normalizeSpacePath(payload.entry.path)
+        const dst = normalizeSpacePath(nextDirPath)
+        bumpPaths = [src ? `${src}/` : '/', dst ? `${dst}/` : '/']
         for (const previewStore of [inspectorPreview, chatPreview]) {
           void previewStore.syncMovedCloudFolder(
             payload.entry.path,
@@ -103,6 +121,10 @@ export function useFileSpaceActions(options: {
           name: moved?.name || fallbackName,
           path: moved?.path || payload.destPath,
         }
+        const srcDir = parentDirOf(payload.entry.path)
+        const dstDir = parentDirOf(movedTarget.path)
+        bumpPaths =
+          srcDir === dstDir ? [dstDir || '.'] : [srcDir ? `${srcDir}/.` : '.', dstDir || '.']
         for (const previewStore of [inspectorPreview, chatPreview]) {
           previewStore.syncMovedCloudEntry(
             { id: payload.entry.id, fileId: payload.entry.file_id, path: payload.entry.path },
@@ -116,7 +138,7 @@ export function useFileSpaceActions(options: {
           options.activeFileId.value = movedTarget.id
         }
       }
-      bumpFileSpaceTree({ detailSynced: true })
+      bumpFileSpaceTree({ detailSynced: true, paths: bumpPaths })
       moveTarget.value = null
     } catch (error) {
       moveError.value = localizeApiErrorMessage(error, t('files.errMove'))
@@ -168,7 +190,16 @@ export function useFileSpaceActions(options: {
         impactDrifted.value = result.drifted || result.impact.total_refs > 0
         return
       }
-      bumpFileSpaceTree({ detailSynced: true })
+      const clean = normalizeSpacePath(target.path)
+      const deleteScope = target.is_dir
+        ? clean
+          ? `${clean}/`
+          : '/'
+        : (() => {
+            const dir = parentDirOf(clean)
+            return dir ? `${dir}/.` : '.'
+          })()
+      bumpFileSpaceTree({ detailSynced: true, paths: [deleteScope] })
       for (const previewStore of [inspectorPreview, chatPreview]) {
         previewStore.syncDeletedCloudEntry({
           id: target.id,

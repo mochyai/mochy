@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
@@ -131,81 +133,124 @@ func (s txStore) Folders(owner kernel.OwnerID, dir domain.Path) ([]domain.Path, 
 	return out, rows.Err()
 }
 
-// PutFolder records a folder; one already recorded is kept.
-func (s txStore) PutFolder(owner kernel.OwnerID, p domain.Path) error {
+func (s txStore) putFolderNoHint(owner kernel.OwnerID, p domain.Path) (bool, error) {
 	r, err := query.Of(s.q).Exec(`INSERT INTO files_folders (owner, path) VALUES (?, ?) ON CONFLICT DO NOTHING`,
 		string(owner), p.String())
 	if err != nil {
-		return err
+		return false, err
 	}
 	n, err := r.RowsAffected()
 	if err != nil {
-		return err
+		return false, err
 	}
-	if n > 0 {
-		return s.emitSpaceChanged(owner)
-	}
-	return nil
+	return n > 0, nil
 }
 
-// DropFolders forgets the folder dir and every folder below it.
-func (s txStore) DropFolders(owner kernel.OwnerID, dir domain.Path) error {
+// PutFolder records a folder; one already recorded is kept.
+func (s txStore) PutFolder(owner kernel.OwnerID, p domain.Path) error {
+	inserted, err := s.putFolderNoHint(owner, p)
+	if err != nil || !inserted {
+		return err
+	}
+	return s.emitSpaceChanged(owner, upsertScope(p))
+}
+
+func (s txStore) dropFoldersNoHint(owner kernel.OwnerID, dir domain.Path) (bool, error) {
 	if dir.IsRoot() {
-		return fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
+		return false, fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
 	}
 	r, err := query.Of(s.q).Exec(`DELETE FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?))`,
 		string(owner), dir.String(), dir.String()+"/", dir.String()+"0")
 	if err != nil {
-		return err
+		return false, err
 	}
 	n, err := r.RowsAffected()
 	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// DropFolders forgets the folder dir and every folder below it.
+func (s txStore) DropFolders(owner kernel.OwnerID, dir domain.Path) error {
+	deleted, err := s.dropFoldersNoHint(owner, dir)
+	if err != nil || !deleted {
 		return err
 	}
-	if n > 0 {
-		return s.emitSpaceChanged(owner)
-	}
-	return nil
+	return s.emitSpaceChanged(owner, subtreeScope(dir))
 }
 
 // MoveFolders moves dir and every recorded folder below it to dstDir.
 func (s txStore) MoveFolders(owner kernel.OwnerID, srcDir, dstDir domain.Path) error {
+	moved, err := s.moveFoldersNoHint(owner, srcDir, dstDir)
+	if err != nil || !moved {
+		return err
+	}
+	return s.emitSpaceChanged(owner, subtreeScope(srcDir), subtreeScope(dstDir))
+}
+
+// MoveSubtree relocates entry rows and recorded folders from srcDir to dstDir,
+// ensures dstDir exists as a folder, and publishes one combined subtree hint.
+func (s txStore) MoveSubtree(owner kernel.OwnerID, srcDir, dstDir domain.Path, moves []app.EntryMove, now time.Time) error {
 	if srcDir.IsRoot() || dstDir.IsRoot() {
 		return fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
+	}
+	for _, m := range moves {
+		if err := s.moveEntryRowNoHint(owner, m.Src, m.Dst, m.Expected, m.ExpectedFileID, m.NewVersion, now); err != nil {
+			return err
+		}
+	}
+	movedFolders, err := s.moveFoldersNoHint(owner, srcDir, dstDir)
+	if err != nil {
+		return err
+	}
+	putDst, err := s.putFolderNoHint(owner, dstDir)
+	if err != nil {
+		return err
+	}
+	if len(moves) > 0 || movedFolders || putDst {
+		return s.emitSpaceChanged(owner, subtreeScope(srcDir), subtreeScope(dstDir))
+	}
+	return nil
+}
+
+func (s txStore) moveFoldersNoHint(owner kernel.OwnerID, srcDir, dstDir domain.Path) (bool, error) {
+	if srcDir.IsRoot() || dstDir.IsRoot() {
+		return false, fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
 	}
 	rows, err := query.Of(s.q).Query(`SELECT path FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?)) ORDER BY path`,
 		string(owner), srcDir.String(), srcDir.String()+"/", srcDir.String()+"0")
 	if err != nil {
-		return err
+		return false, err
 	}
 	var oldPaths []string
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
 			rows.Close()
-			return err
+			return false, err
 		}
 		oldPaths = append(oldPaths, p)
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	if len(oldPaths) == 0 {
-		return nil
+		return false, nil
 	}
-	if err := s.DropFolders(owner, srcDir); err != nil {
-		return err
+	if _, err := s.dropFoldersNoHint(owner, srcDir); err != nil {
+		return false, err
 	}
 	prefix := srcDir.String()
 	for _, old := range oldPaths {
 		moved := dstDir.String() + strings.TrimPrefix(old, prefix)
 		p, err := domain.ParsePath(moved)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if err := s.PutFolder(owner, p); err != nil {
-			return err
+		if _, err := s.putFolderNoHint(owner, p); err != nil {
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }

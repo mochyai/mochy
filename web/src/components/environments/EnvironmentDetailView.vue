@@ -420,7 +420,8 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
           {{ t('env.computerOfflineHint') }}
         </p>
         <EnvironmentFilesTab
-          v-else-if="activeTab === 'files'"
+          v-if="activeTab === 'files'"
+          v-show="!isComputer || isRunning"
           ref="filesTab"
           v-model:preview="preview"
           :env="activeEnv"
@@ -436,14 +437,14 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
           @shrink="shrink"
         />
         <EnvironmentTerminalTab
-          v-else-if="activeTab === 'terminal'"
+          v-else-if="activeTab === 'terminal' && (!isComputer || isRunning)"
           :env="activeEnv"
           :busy="activeEnvBusy"
           @wake="handleToggleSleep(activeEnv)"
           @open-conversation="handleOpenConversation"
         />
         <EnvironmentPreviewsTab
-          v-else-if="showPreviews"
+          v-else-if="showPreviews && (!isComputer || isRunning)"
           :key="activeEnvKey"
           :env="activeEnv"
           :preview-available="previewAvailable"

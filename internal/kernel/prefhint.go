@@ -7,11 +7,13 @@ import "encoding/json"
 const PrefTopic = "account-pref-changed"
 
 // PrefHint is the payload of PrefTopic. Topic names which preference to
-// re-read; Tree narrows an agent draft's hint to its tree.
+// re-read; Tree narrows an agent draft's hint to its tree; Paths narrows a
+// topic's hint to specific scope tokens (empty means the whole topic).
 type PrefHint struct {
-	Owner OwnerID `json:"owner"`
-	Topic string  `json:"topic"`
-	Tree  TreeID  `json:"tree,omitempty"`
+	Owner OwnerID  `json:"owner"`
+	Topic string   `json:"topic"`
+	Tree  TreeID   `json:"tree,omitempty"`
+	Paths []string `json:"paths,omitempty"`
 }
 
 // Encode serializes h as JSON for store.Hints.Publish.

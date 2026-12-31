@@ -188,8 +188,10 @@ func RouteFact(f Fact) kernel.BranchID {
 }
 
 // PrefChanged is a forwarded account-pref-changed Hint; it is never
-// stored. Topic "*" asks the client to re-read every preference.
+// stored. Topic "*" asks the client to re-read every preference; Paths
+// narrows the topic when non-empty.
 type PrefChanged struct {
 	Owner kernel.OwnerID
 	Topic string
+	Paths []string
 }
