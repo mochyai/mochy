@@ -27,6 +27,7 @@ import {
   type PreviewFile,
   useInspectorMetrics,
 } from '@/features/file-preview'
+import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
 import MotionList from '@/shared/ui/MotionList.vue'
 import SharedFileInspector from './SharedFileInspector.vue'
 import FileSpaceEntryRow from './FileSpaceEntryRow.vue'
@@ -36,7 +37,9 @@ import FileSpaceToolbar from './FileSpaceToolbar.vue'
 import { useFileSpaceActions } from './useFileSpaceActions'
 import {
   bumpFileSpaceTree,
+  fileSpaceDetailRevision,
   fileSpaceShowHidden,
+  fileSpaceUploading,
   formatSpaceUploadProgress,
   formatSpaceUri,
   getAgentSpaceKind,
@@ -137,14 +140,46 @@ const {
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let copyPathTimer: ReturnType<typeof setTimeout> | undefined
+const completingUpload = ref(false)
 
 const handleUploadComplete = async () => {
-  await reload()
-  bumpFileSpaceTree()
+  completingUpload.value = true
+  // Clear space-changed triggers accumulated from our own upload commits before reloading;
+  // any new event arriving while reload() is in flight will flush in finally.
+  spaceRefresh.clearPending()
+  try {
+    await reload()
+    bumpFileSpaceTree({ detailSynced: true })
+  } finally {
+    completingUpload.value = false
+    spaceRefresh.flushIfPending()
+  }
 }
 
 const { isUploading, progress, uploadItems } = useFolderUpload(handleUploadComplete)
 const uploadSummary = computed(() => formatSpaceUploadProgress(progress))
+
+const spaceRefresh = createCoalescedSpaceRefresh(() => reload({ silent: true }), {
+  canRun: () => !isUploading.value && !completingUpload.value,
+})
+const unsubscribeSpaceChanged = onSpaceChanged(() => {
+  spaceRefresh.trigger()
+})
+
+watch(
+  [isUploading, completingUpload],
+  ([uploading, completing]) => {
+    fileSpaceUploading.value = uploading || completing
+    if (!uploading && !completing) {
+      spaceRefresh.flushIfPending()
+    }
+  },
+  { immediate: true }
+)
+
+watch(fileSpaceDetailRevision, () => {
+  spaceRefresh.triggerImmediate()
+})
 
 const goingUp = ref(false)
 watch(
@@ -353,6 +388,9 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   unmounting = true
+  fileSpaceUploading.value = false
+  unsubscribeSpaceChanged()
+  spaceRefresh.dispose()
   selection.value =
     previewOpen.value && activeFileId.value && currentFile.value
       ? { directory: normalizedPath.value, entryId: activeFileId.value, file: currentFile.value }
@@ -466,7 +504,7 @@ onBeforeUnmount(() => {
             type="button"
             class="ms-btn ms-btn-quiet ms-btn-sm"
             data-testid="file-space-retry-btn"
-            @click="reload"
+            @click="() => void reload()"
           >
             <RefreshCw :size="14" aria-hidden="true" />
             <span>{{ t('files.retry') }}</span>

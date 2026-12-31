@@ -74,7 +74,7 @@ func buildFiles(db store.DB, plan hostdomain.DeploymentPlan, cat app.ProviderCat
 	if opt.Memory.Enabled && !opt.DisableCloudSpace {
 		cfg = cfg.WithNamespaceGates(memoryapp.NewNamespaceGate(memorydata.Binder(db), memorydata.ReadBinder(db), work, clk))
 	}
-	bind := filesapp.Binder{Rows: filesdata.Bind, Work: work}
+	bind := filesapp.Binder{Rows: filesdata.Binder(db), Work: work}
 	b := bp.Store
 	return &filesStack{Blob: bp, DB: db, Bind: bind, Config: cfg, Clock: clk, Keys: filesapp.NewKeys(db, bind, b, b.Capabilities().PublicURLReachable, clk, cfg),
 		Space:   filesapp.NewSpace(db, bind, b, clk, cfg, putKey, plan.Cfg.PresignExpiry),

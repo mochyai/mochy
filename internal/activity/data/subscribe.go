@@ -55,10 +55,11 @@ func (sub *ownerSub) take() (app.Signal, bool) {
 }
 
 // Subscribe turns the tree and pref Hints of owner o into Signals. One
-// signal waits at a time; later ones merge into it: Changed ones into one
-// set of trees, equal prefs collapse, and any other mix becomes Resync. The
-// channel closes when ctx ends or the store subscription does. activity/app's
-// FollowFeed calls it once per owner, so every client of an owner shares this
+// signal waits at a time; later ones merge into it: tree IDs and pref topics
+// merge independently without degrading into Resync, PrefTopicAll collapses
+// Topics to ["*"], and any Resync supersedes everything. The channel closes
+// when ctx ends or the store subscription does. activity/app's FollowFeed
+// calls it once per owner, so every client of an owner shares this
 // subscription, and all owners share one underlying hint-bus subscription.
 func (s *Store) Subscribe(ctx context.Context, o kernel.OwnerID) <-chan app.Signal {
 	out := make(chan app.Signal)
@@ -195,36 +196,56 @@ func (s *Store) deliverSub(ctx context.Context, sub *ownerSub) {
 func decodeHint(h store.Hint) (owner kernel.OwnerID, sig app.Signal, broadcast, ok bool) {
 	switch {
 	case h.IsResync():
-		return "", app.Signal{Kind: app.SignalResync}, true, true
+		return "", app.Signal{Resync: true}, true, true
 	case h.Topic == TreeTopic:
 		var th treeHint
 		if json.Unmarshal(h.Payload, &th) != nil || th.Owner == "" {
 			return "", app.Signal{}, false, false
 		}
-		return th.Owner, app.Signal{Kind: app.SignalChanged, Trees: []kernel.TreeID{th.Tree}}, false, true
+		return th.Owner, app.Signal{Trees: []kernel.TreeID{th.Tree}}, false, true
 	case h.Topic == kernel.PrefTopic:
 		ph, err := kernel.DecodePrefHint(h.Payload)
 		if err != nil || ph.Owner == "" {
 			return "", app.Signal{}, false, false
 		}
-		return ph.Owner, app.Signal{Kind: app.SignalPref, Topic: ph.Topic}, false, true
+		return ph.Owner, app.Signal{Topics: []string{ph.Topic}}, false, true
 	}
 	return "", app.Signal{}, false, false
 }
 
 func merge(cur app.Signal, has bool, sig app.Signal) app.Signal {
-	switch {
-	case !has:
-		return sig
-	case cur.Kind == app.SignalChanged && sig.Kind == app.SignalChanged:
-		for _, t := range sig.Trees {
-			if !slices.Contains(cur.Trees, t) {
-				cur.Trees = append(cur.Trees, t)
-			}
+	if sig.Resync || (has && cur.Resync) {
+		return app.Signal{Resync: true}
+	}
+	if !has {
+		cur = app.Signal{}
+	}
+	for _, t := range sig.Trees {
+		if !slices.Contains(cur.Trees, t) {
+			cur.Trees = append(cur.Trees, t)
 		}
-		return cur
-	case cur.Kind == app.SignalPref && sig.Kind == app.SignalPref && cur.Topic == sig.Topic:
+	}
+	cur.Topics = mergeTopics(cur.Topics, sig.Topics)
+	return cur
+}
+
+func mergeTopics(cur, add []string) []string {
+	if len(add) == 0 {
 		return cur
 	}
-	return app.Signal{Kind: app.SignalResync}
+	if slices.Contains(cur, app.PrefTopicAll) {
+		if len(cur) == 1 {
+			return cur
+		}
+		return []string{app.PrefTopicAll}
+	}
+	for _, topic := range add {
+		if topic == app.PrefTopicAll {
+			return []string{app.PrefTopicAll}
+		}
+		if !slices.Contains(cur, topic) {
+			cur = append(cur, topic)
+		}
+	}
+	return cur
 }

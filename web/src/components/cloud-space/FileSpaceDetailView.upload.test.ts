@@ -3,8 +3,13 @@ import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nativeTransport, setTransport } from '@/shared/api/transport'
+import { notifySpaceChanged } from '@/shared/lib/spaceEvents'
 import FileSpaceDetailView from './FileSpaceDetailView.vue'
-import { formatSpaceUploadProgress } from './fileSpaceState'
+import {
+  fileSpaceDetailRevision,
+  fileSpaceTreeRevision,
+  formatSpaceUploadProgress,
+} from './fileSpaceState'
 
 const reply = (config: InternalAxiosRequestConfig, data: unknown = {}): AxiosResponse => ({
   config,
@@ -37,6 +42,9 @@ let wrapper: ReturnType<typeof mount<typeof FileSpaceDetailView>> | undefined
 afterEach(async () => {
   wrapper?.unmount()
   wrapper = undefined
+  vi.useRealTimers()
+  fileSpaceTreeRevision.value = 0
+  fileSpaceDetailRevision.value = 0
   setTransport()
   await flushPromises()
 })
@@ -257,5 +265,125 @@ describe('FileSpaceDetailView upload progress', () => {
         totalBytes: 1000,
       })
     ).toEqual({ pct: 99, label: '正在上传 · 999 B / 1000 B' })
+  })
+
+  it('defers space-changed reloads while an upload is active and flushes once upload finishes', async () => {
+    let putConfig: InternalAxiosRequestConfig | undefined
+    let finishPut: (() => void) | undefined
+    let listRequests = 0
+
+    setTransport({
+      ...nativeTransport,
+      adapter: async (config) => {
+        if (config.url === '/api/cloud-space/files') {
+          listRequests += 1
+          return reply(config, { files: [], total: 0, limit: 100, offset: 0, current_path: '' })
+        }
+        if (config.url === '/api/cloud-space/upload-plan') {
+          return reply(config, {
+            expires_in: 600,
+            files: [
+              {
+                rel: 'clip.bin',
+                status: 'upload',
+                mode: 'direct',
+                object_id: 'obj-clip',
+                upload_url: 'https://storage.test/clip.bin',
+                content_type: 'application/octet-stream',
+              },
+            ],
+          })
+        }
+        if (config.url === 'https://storage.test/clip.bin') {
+          putConfig = config
+          await new Promise<void>((resolve) => {
+            finishPut = resolve
+          })
+          return reply(config)
+        }
+        if (config.url === '/api/cloud-space/commit') {
+          throw new Error('commit failed')
+        }
+        throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+      },
+    })
+
+    const w = await mountDetailView()
+    expect(listRequests).toBe(1)
+
+    await pickFiles(w, [
+      new File([new Uint8Array(1024)], 'clip.bin', { type: 'application/octet-stream' }),
+    ])
+    await vi.waitFor(() => expect(putConfig).toBeDefined())
+
+    // Space-changed events arriving mid-upload must not trigger list fetches while uploading.
+    vi.useFakeTimers()
+    notifySpaceChanged()
+    notifySpaceChanged()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(listRequests).toBe(1)
+    vi.useRealTimers()
+
+    // Finishing the upload (with 0 committed uploads) flushes the deferred refresh once.
+    finishPut?.()
+    await vi.waitFor(() => expect(w.find('[role="progressbar"]').exists()).toBe(false))
+    await vi.waitFor(() => expect(listRequests).toBe(2))
+  })
+
+  it('does not double-reload when a space-changed event arrives during a successful upload', async () => {
+    let putConfig: InternalAxiosRequestConfig | undefined
+    let finishPut: (() => void) | undefined
+    let listRequests = 0
+
+    setTransport({
+      ...nativeTransport,
+      adapter: async (config) => {
+        if (config.url === '/api/cloud-space/files') {
+          listRequests += 1
+          return reply(config, { files: [], total: 0, limit: 100, offset: 0, current_path: '' })
+        }
+        if (config.url === '/api/cloud-space/upload-plan') {
+          return reply(config, {
+            expires_in: 600,
+            files: [
+              {
+                rel: 'ok.bin',
+                status: 'upload',
+                mode: 'direct',
+                object_id: 'obj-ok',
+                upload_url: 'https://storage.test/ok.bin',
+                content_type: 'application/octet-stream',
+              },
+            ],
+          })
+        }
+        if (config.url === 'https://storage.test/ok.bin') {
+          putConfig = config
+          await new Promise<void>((resolve) => {
+            finishPut = resolve
+          })
+          return reply(config)
+        }
+        if (config.url === '/api/cloud-space/commit') {
+          notifySpaceChanged()
+          return reply(config, { files: [] })
+        }
+        throw new Error(`Unexpected request: ${config.method} ${config.url}`)
+      },
+    })
+
+    const w = await mountDetailView()
+    expect(listRequests).toBe(1)
+
+    await pickFiles(w, [
+      new File([new Uint8Array(1024)], 'ok.bin', { type: 'application/octet-stream' }),
+    ])
+    await vi.waitFor(() => expect(putConfig).toBeDefined())
+
+    finishPut?.()
+    await vi.waitFor(() => expect(w.find('[role="progressbar"]').exists()).toBe(false))
+    await flushPromises()
+    // Exactly 1 mount fetch + 1 handleUploadComplete reload (no duplicate flush from watch(isUploading)).
+    expect(listRequests).toBe(2)
   })
 })

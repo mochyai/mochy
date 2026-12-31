@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onScopeDispose, ref, watch } from 'vue'
 import {
   cloudEntryKey,
   cloudFileContentUrl,
@@ -15,6 +15,7 @@ import { chatImageType, inferAttachmentMime } from '@/features/chat/utils/chatIm
 import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
+import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
 import { buildPickedAttachment, type SpacePickedAttachment } from './useComposerAttachments'
 
@@ -32,15 +33,22 @@ interface DirCacheEntry {
 
 const dirCache = new Map<string, DirCacheEntry>()
 let rootPrefetchPromise: Promise<void> | null = null
+let rootPrefetchVersion = 0
 let cacheEpoch = 0
 
-function clearDirCache() {
+function invalidateDirCache() {
   dirCache.clear()
   rootPrefetchPromise = null
+  rootPrefetchVersion += 1
+}
+
+function clearDirCache() {
+  invalidateDirCache()
   cacheEpoch += 1
 }
 
 onAccountReset(clearDirCache)
+onSpaceChanged(invalidateDirCache)
 
 function writeDirCache(path: string, entry: DirCacheEntry) {
   if (dirCache.has(path)) {
@@ -63,10 +71,10 @@ function entriesSignature(files: CloudFile[]): string {
 
 export function primeComposerSpaceRoot(): void {
   if (dirCache.has('') || rootPrefetchPromise) return
-  const epoch = cacheEpoch
+  const version = rootPrefetchVersion
   rootPrefetchPromise = fetchCloudFiles(undefined, PAGE_SIZE, 0, '')
     .then((res) => {
-      if (epoch !== cacheEpoch) return
+      if (version !== rootPrefetchVersion) return
       const rawFiles = res.files ?? []
       const nextFiles = rawFiles.filter((entry) => !isAgentsEntry(entry))
       const nextTotal =
@@ -81,7 +89,7 @@ export function primeComposerSpaceRoot(): void {
       // Silent prefetch; opening the popover runs the normal load path and surfaces errors.
     })
     .finally(() => {
-      if (epoch === cacheEpoch) rootPrefetchPromise = null
+      if (version === rootPrefetchVersion) rootPrefetchPromise = null
     })
 }
 
@@ -170,34 +178,64 @@ export function useComposerSpaceBrowser(options: {
 
   let isRefreshing = false
 
-  const runLoad = async (targetPath: string, targetQuery: string, forceSpinner: boolean) => {
+  const runLoad = async (
+    targetPath: string,
+    targetQuery: string,
+    forceSpinner: boolean,
+    silent = false
+  ) => {
     const seq = ++requestSeq
     const epoch = cacheEpoch
     isRefreshing = true
     isLoadingMore.value = false
-    errorMessage.value = ''
+    if (!silent) {
+      errorMessage.value = ''
+    }
     // Only show a loading placeholder when nothing is committed yet (or on explicit reload),
     // keeping the current list height steady until the next view resolves.
-    if (forceSpinner || !hasCommitted.value) {
+    if (!silent && (forceSpinner || !hasCommitted.value)) {
       isLoading.value = true
     }
 
+    const targetRawCount =
+      silent &&
+      hasCommitted.value &&
+      committedPath.value === targetPath &&
+      committedQuery.value === targetQuery
+        ? Math.max(PAGE_SIZE, rawLoadedCount.value)
+        : PAGE_SIZE
+
     try {
-      const res = await fetchCloudFiles(
-        targetQuery || undefined,
-        PAGE_SIZE,
-        0,
-        targetQuery ? undefined : targetPath
-      )
-      if (seq !== requestSeq || epoch !== cacheEpoch) return
-      const rawFiles = res.files ?? []
-      const nextFiles = rawFiles.filter((entry) => !isAgentsEntry(entry))
-      const nextTotal =
-        typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
+      const nextFiles: CloudFile[] = []
+      const seen = new Set<string>()
+      let offset = 0
+      let nextTotal = 0
+
+      while (offset < targetRawCount) {
+        const res = await fetchCloudFiles(
+          targetQuery || undefined,
+          PAGE_SIZE,
+          offset,
+          targetQuery ? undefined : targetPath
+        )
+        if (seq !== requestSeq || epoch !== cacheEpoch) return
+        const rawFiles = res.files ?? []
+        for (const entry of rawFiles) {
+          if (isAgentsEntry(entry)) continue
+          const key = cloudEntryKey(entry) || entry.path
+          if (seen.has(key)) continue
+          seen.add(key)
+          nextFiles.push(entry)
+        }
+        offset += rawFiles.length
+        nextTotal =
+          typeof res.total === 'number' && Number.isFinite(res.total) ? res.total : nextFiles.length
+        if (rawFiles.length < PAGE_SIZE || offset >= nextTotal) break
+      }
       if (!targetQuery) {
         writeDirCache(targetPath, {
           entries: nextFiles,
-          rawLoaded: rawFiles.length,
+          rawLoaded: offset,
           total: nextTotal,
         })
       }
@@ -212,19 +250,21 @@ export function useComposerSpaceBrowser(options: {
         committedQuery.value = targetQuery
         hasCommitted.value = true
       }
-      rawLoadedCount.value = rawFiles.length
+      rawLoadedCount.value = offset
       totalCount.value = nextTotal
       errorMessage.value = ''
       isLoading.value = false
       isRefreshing = false
     } catch (error) {
       if (seq !== requestSeq || epoch !== cacheEpoch) return
-      committedPath.value = targetPath
-      committedQuery.value = targetQuery
       isLoading.value = false
       isLoadingMore.value = false
       isRefreshing = false
-      errorMessage.value = localizeApiErrorMessage(error, t('files.loadSpaceFailed'))
+      if (!silent || !hasCommitted.value) {
+        committedPath.value = targetPath
+        committedQuery.value = targetQuery
+        errorMessage.value = localizeApiErrorMessage(error, t('files.loadSpaceFailed'))
+      }
     }
   }
 
@@ -322,6 +362,22 @@ export function useComposerSpaceBrowser(options: {
     if (options.open()) {
       loadDirectory(currentPath.value, searchQuery.value.trim(), false)
     }
+  })
+
+  const spaceRefresh = createCoalescedSpaceRefresh(async () => {
+    if (!options.open()) return
+    await runLoad(currentPath.value, searchQuery.value.trim(), false, true)
+  })
+
+  const unsubscribeSpaceChanged = onSpaceChanged(() => {
+    if (options.open()) {
+      spaceRefresh.trigger()
+    }
+  })
+
+  onScopeDispose(() => {
+    unsubscribeSpaceChanged()
+    spaceRefresh.dispose()
   })
 
   watch(

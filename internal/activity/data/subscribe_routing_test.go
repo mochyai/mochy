@@ -3,6 +3,7 @@ package data_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -74,7 +75,7 @@ func TestSubscribeRoutesByOwnerOnSingleUpstreamSubscription(t *testing.T) {
 
 	select {
 	case sig := <-chA:
-		if sig.Kind != app.SignalChanged || len(sig.Trees) != 1 || sig.Trees[0] != kernel.TreeID("t-alice") {
+		if sig.Resync || !slices.Equal(sig.Trees, []kernel.TreeID{"t-alice"}) || len(sig.Topics) != 0 {
 			t.Fatalf("alice got %+v", sig)
 		}
 	case <-time.After(testkit.Patience):
@@ -87,7 +88,7 @@ func TestSubscribeRoutesByOwnerOnSingleUpstreamSubscription(t *testing.T) {
 
 	select {
 	case sig := <-chB:
-		if sig.Kind != app.SignalPref || sig.Topic != "agent.presets" {
+		if sig.Resync || len(sig.Trees) != 0 || !slices.Equal(sig.Topics, []string{"agent.presets"}) {
 			t.Fatalf("bob got %+v, want pref agent.presets", sig)
 		}
 	case <-time.After(testkit.Patience):
@@ -104,8 +105,8 @@ func TestSubscribeRoutesByOwnerOnSingleUpstreamSubscription(t *testing.T) {
 	for name, ch := range map[string]<-chan app.Signal{"alice": chA, "bob": chB} {
 		select {
 		case sig := <-ch:
-			if sig.Kind != app.SignalResync {
-				t.Fatalf("%s got %+v, want SignalResync", name, sig)
+			if !sig.Resync || len(sig.Trees) != 0 || len(sig.Topics) != 0 {
+				t.Fatalf("%s got %+v, want Resync", name, sig)
 			}
 		case <-time.After(testkit.Patience):
 			t.Fatalf("%s did not receive resync", name)
@@ -137,10 +138,72 @@ func TestSubscribeRoutesByOwnerOnSingleUpstreamSubscription(t *testing.T) {
 	sh.ch <- store.Hint{Topic: activitydata.TreeTopic, Payload: pC}
 	select {
 	case sig := <-chC:
-		if sig.Kind != app.SignalChanged || len(sig.Trees) != 1 || sig.Trees[0] != "t-carol" {
+		if sig.Resync || !slices.Equal(sig.Trees, []kernel.TreeID{"t-carol"}) || len(sig.Topics) != 0 {
 			t.Fatalf("carol got %+v", sig)
 		}
 	case <-time.After(testkit.Patience):
 		t.Fatal("carol did not receive signal after hub restart")
+	}
+}
+
+func TestSubscribePreservesMixedTreeAndTopicHintsWithoutResync(t *testing.T) {
+	t.Parallel()
+	sh := &spyHints{ch: make(chan store.Hint, 32)}
+	st := activitydata.New(spyDB{hints: sh})
+
+	chAlice := st.Subscribe(t.Context(), "alice")
+	chSentinel := st.Subscribe(t.Context(), "sentinel")
+
+	treePayload := func(tree string) []byte {
+		b, err := json.Marshal(map[string]string{"owner": "alice", "tree": tree})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	prefPayload := func(owner kernel.OwnerID, topic string) []byte {
+		b, err := (kernel.PrefHint{Owner: owner, Topic: topic}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	// Push tree + distinct topics + duplicate topic while chAlice is not read,
+	// then send a sentinel for another owner to confirm runSubHub drained all of them.
+	sh.ch <- store.Hint{Topic: activitydata.TreeTopic, Payload: treePayload("t1")}
+	sh.ch <- store.Hint{Topic: kernel.PrefTopic, Payload: prefPayload("alice", "machines")}
+	sh.ch <- store.Hint{Topic: kernel.PrefTopic, Payload: prefPayload("alice", "space")}
+	sh.ch <- store.Hint{Topic: kernel.PrefTopic, Payload: prefPayload("alice", "space")}
+	sh.ch <- store.Hint{Topic: activitydata.TreeTopic, Payload: treePayload("t2")}
+	sh.ch <- store.Hint{Topic: kernel.PrefTopic, Payload: prefPayload("sentinel", "done")}
+
+	select {
+	case <-chSentinel:
+	case <-time.After(testkit.Patience):
+		t.Fatal("sentinel did not arrive")
+	}
+
+	gotTrees := map[kernel.TreeID]bool{}
+	gotTopics := map[string]bool{}
+	deadline := time.After(testkit.Patience)
+	for len(gotTrees) < 2 || len(gotTopics) < 2 {
+		select {
+		case sig := <-chAlice:
+			if sig.Resync {
+				t.Fatalf("mixed tree+topic hints degraded into Resync: %+v", sig)
+			}
+			for _, tr := range sig.Trees {
+				gotTrees[tr] = true
+			}
+			for _, tp := range sig.Topics {
+				gotTopics[tp] = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for merged hints: trees=%v topics=%v", gotTrees, gotTopics)
+		}
+	}
+	if !gotTrees["t1"] || !gotTrees["t2"] || !gotTopics["machines"] || !gotTopics["space"] {
+		t.Fatalf("unexpected merged result: trees=%v topics=%v", gotTrees, gotTopics)
 	}
 }

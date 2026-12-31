@@ -80,15 +80,21 @@ const revokeMachineTarget = ref<UserMachine | null>(null)
 const modalSubmitting = ref(false)
 
 let clockTimer: ReturnType<typeof setInterval> | undefined
+let releaseContainerView: (() => void) | undefined
 
 onMounted(() => {
+  releaseContainerView = containerStore.retainEnvironmentView()
   if (sandboxesEnabled.value) void machineStore.ensureDefaultLoaded()
   clockTimer = setInterval(() => {
     nowMs.value = Date.now()
   }, 30000)
 })
 
-onBeforeUnmount(() => clearInterval(clockTimer))
+onBeforeUnmount(() => {
+  releaseContainerView?.()
+  releaseContainerView = undefined
+  clearInterval(clockTimer)
+})
 
 const previewAvailable = computed(() => capabilities.previewMode === 'isolated_proxy')
 const { sandboxesEnabled, workspaces, ephemerals, defaultId } = useEnvironmentSelection()

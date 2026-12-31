@@ -67,7 +67,7 @@ func TestStreamSnapshotThenTrees(t *testing.T) {
 		done := open(ctx, app.NewFollowFeed(v, v, realClock{}, app.DefaultCoalesce), rec)
 		synctest.Wait()
 		v.put("t2", "b", "B2")
-		v.sigs <- app.Signal{Kind: app.SignalChanged, Trees: []kernel.TreeID{"t2"}}
+		v.sigs <- app.Signal{Trees: []kernel.TreeID{"t2"}}
 		time.Sleep(time.Second)
 		synctest.Wait()
 		ev := rec.events()
@@ -263,7 +263,7 @@ func TestPostStreamAnchoredWindowAndKnown(t *testing.T) {
 		// both broadcast full branches in trees deltas.
 		v.putAt("t1", "b1", "One updated", base.Add(4*time.Second))
 		v.putAt("t3", "b3", "Three updated", base.Add(5*time.Second))
-		v.sigs <- app.Signal{Kind: app.SignalChanged, Trees: []kernel.TreeID{"t1", "t3"}}
+		v.sigs <- app.Signal{Trees: []kernel.TreeID{"t1", "t3"}}
 		synctest.Wait()
 
 		ev := rec.events()

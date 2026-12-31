@@ -4,9 +4,15 @@ import { defineComponent } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { ACTIVITY_SILENCE_MS, useConversationActivity } from './useConversationActivity'
 import { useChatStore } from '../stores/chatStore'
-import { streamActivity, type ActivityStreamParams, type ActivityUpdate } from '../api/activityApi'
+import {
+  streamActivity,
+  type ActivityStreamParams,
+  type ActivityTopic,
+  type ActivityUpdate,
+} from '../api/activityApi'
+import { onMachinesChanged } from '@/shared/lib/machineEvents'
+import { onSpaceChanged } from '@/shared/lib/spaceEvents'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
-import type { PreferenceTopic } from '@/shared/api/preferencesApi'
 import { useAgentStore } from '@/features/agent'
 vi.mock('../api/activityApi', () => ({ streamActivity: vi.fn() }))
 vi.mock('@/shared/api/base', () => ({ onRuntimeApiOriginChange: vi.fn(() => () => {}) }))
@@ -88,8 +94,7 @@ describe('feed state, silence and manual sync', () => {
     signal: AbortSignal
     apply: (value: ActivityUpdate) => void
     alive: () => void
-    prefChanged: (topic: PreferenceTopic) => void
-    presetsChanged: () => void
+    topicChanged: (topic: ActivityTopic) => void
     params?: ActivityStreamParams
     finish: () => void
     fail: (error: Error) => void
@@ -99,14 +104,13 @@ describe('feed state, silence and manual sync', () => {
   const mountFeed = () => {
     connections = []
     vi.mocked(streamActivity).mockImplementation(
-      (signal, apply, alive, onPrefChanged, onPresetsChanged, params) =>
+      (signal, apply, alive, onTopicChanged, params) =>
         new Promise<void>((finish, fail) => {
           connections.push({
             signal,
             apply,
             alive: alive ?? (() => {}),
-            prefChanged: onPrefChanged ?? (() => {}),
-            presetsChanged: onPresetsChanged ?? (() => {}),
+            topicChanged: onTopicChanged ?? (() => {}),
             params,
             finish,
             fail,
@@ -453,20 +457,23 @@ describe('feed state, silence and manual sync', () => {
     const reload = vi.spyOn(prefs, 'reloadPreferenceTopic').mockResolvedValue(true)
     const wrapper = mountFeed()
 
-    connections[0]!.prefChanged('memory')
+    connections[0]!.topicChanged('memory')
+    connections[0]!.topicChanged('machines')
+    connections[0]!.topicChanged('space')
+    connections[0]!.topicChanged('agent.presets')
     expect(reload).toHaveBeenCalledExactlyOnceWith('memory')
 
     // Reconnecting supersedes connection 0: late events from the old stream are dropped.
     void feed.sync()
-    connections[0]!.prefChanged('model')
+    connections[0]!.topicChanged('model')
     expect(reload).toHaveBeenCalledTimes(1)
 
     // Active connection 1 dispatches, then unmounting blocks subsequent events.
-    connections[1]!.prefChanged('model')
+    connections[1]!.topicChanged('model')
     expect(reload).toHaveBeenCalledTimes(2)
     expect(reload).toHaveBeenLastCalledWith('model')
     wrapper.unmount()
-    connections[1]!.prefChanged('memory')
+    connections[1]!.topicChanged('memory')
     expect(reload).toHaveBeenCalledTimes(2)
   })
 
@@ -475,17 +482,52 @@ describe('feed state, silence and manual sync', () => {
     const refresh = vi.spyOn(agents, 'refreshInBackground').mockResolvedValue(true)
     const wrapper = mountFeed()
 
-    connections[0]!.presetsChanged()
+    connections[0]!.topicChanged('agent.presets')
     expect(refresh).toHaveBeenCalledTimes(1)
 
     void feed.sync()
-    connections[0]!.presetsChanged()
+    connections[0]!.topicChanged('agent.presets')
     expect(refresh).toHaveBeenCalledTimes(1)
 
-    connections[1]!.presetsChanged()
+    connections[1]!.topicChanged('*')
     expect(refresh).toHaveBeenCalledTimes(2)
     wrapper.unmount()
-    connections[1]!.presetsChanged()
+    connections[1]!.topicChanged('agent.presets')
     expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  it('dispatches machine and space events only from the active connection', () => {
+    const machineEvents: Array<{ resync: boolean }> = []
+    let spaceEventCount = 0
+    const offMachines = onMachinesChanged((event) => machineEvents.push(event))
+    const offSpace = onSpaceChanged(() => {
+      spaceEventCount += 1
+    })
+    const wrapper = mountFeed()
+
+    connections[0]!.topicChanged('machines')
+    connections[0]!.topicChanged('space')
+    connections[0]!.topicChanged('*')
+    expect(machineEvents).toEqual([{ resync: false }, { resync: true }])
+    expect(spaceEventCount).toBe(2)
+
+    // Superseded connection events are dropped.
+    void feed.sync()
+    connections[0]!.topicChanged('machines')
+    connections[0]!.topicChanged('space')
+    expect(machineEvents).toHaveLength(2)
+    expect(spaceEventCount).toBe(2)
+
+    connections[1]!.topicChanged('machines')
+    connections[1]!.topicChanged('space')
+    expect(machineEvents).toEqual([{ resync: false }, { resync: true }, { resync: false }])
+    expect(spaceEventCount).toBe(3)
+
+    wrapper.unmount()
+    connections[1]!.topicChanged('*')
+    expect(machineEvents).toHaveLength(3)
+    expect(spaceEventCount).toBe(3)
+    offMachines()
+    offSpace()
   })
 })

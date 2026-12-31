@@ -13,12 +13,16 @@ import (
 	"github.com/mochyai/mochy/internal/store/query"
 )
 
+// AccountHintTopic is the pref hint topic published whenever an owner's
+// machine list or connection status changes.
+const AccountHintTopic = "machines"
+
 // tx implements app.Tx on one store transaction.
 type tx struct {
 	reader
 	s  *Store
 	tx store.Tx
-	// err is the first failed Emit; it fails the commit.
+	// err is the first failed hint publish; it fails the commit.
 	err error
 }
 
@@ -61,7 +65,10 @@ func (t *tx) CreateMachine(m *domain.Machine) error {
 	if err := t.insert("machine_machines", machineCols, append(margs, int64(1))); err != nil {
 		return err
 	}
-	return t.insertLegacyHolder(m.ID())
+	if err := t.insertLegacyHolder(m.ID()); err != nil {
+		return err
+	}
+	return t.emitAccountHint(m.Owner())
 }
 
 // insertLegacyHolder writes the offline machine_holders row the previous
@@ -78,15 +85,25 @@ func (t *tx) SaveMachine(m *domain.Machine, version int64) error {
 	if err != nil {
 		return err
 	}
-	return t.update("machine_machines", machineCols, "id", args, version)
+	if err := t.update("machine_machines", machineCols, "id", args, version); err != nil {
+		return err
+	}
+	return t.emitAccountHint(m.Owner())
 }
 
 // EndHolding moves the recorded end forward only, and leaves the version
 // alone: it is not a write of the machine aggregate.
 func (t *tx) EndHolding(id kernel.MachineID, end domain.HoldingEnd) error {
-	_, err := query.Of(t.tx).Exec(`UPDATE machine_machines SET ended_epoch = ?, ended_at = ? WHERE id = ? AND ended_epoch < ?`,
-		int64(end.Epoch), nullTime(end.At), string(id), int64(end.Epoch))
-	return err
+	var owner string
+	err := query.Of(t.tx).QueryRow(`UPDATE machine_machines SET ended_epoch = ?, ended_at = ? WHERE id = ? AND ended_epoch < ? RETURNING owner`,
+		int64(end.Epoch), nullTime(end.At), string(id), int64(end.Epoch)).Scan(&owner)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return t.emitAccountHint(kernel.OwnerID(owner))
 }
 
 func (t *tx) CreatePairing(p *domain.Pairing, now time.Time, max int) error {
@@ -238,6 +255,25 @@ func (t *tx) Emit(topic string) {
 	if err := t.s.db.Hints().Publish(t.tx, topic, nil); err != nil && t.err == nil {
 		t.err = fmt.Errorf("machine: emit %s: %w", topic, err)
 	}
+}
+
+func (t *tx) emitAccountHint(owner kernel.OwnerID) error {
+	b, err := kernel.PrefHint{Owner: owner, Topic: AccountHintTopic}.Encode()
+	if err != nil {
+		err = fmt.Errorf("machine: encode %s hint: %w", AccountHintTopic, err)
+		if t.err == nil {
+			t.err = err
+		}
+		return err
+	}
+	if err := t.s.db.Hints().Publish(t.tx, kernel.PrefTopic, b); err != nil {
+		err = fmt.Errorf("machine: emit %s hint: %w", AccountHintTopic, err)
+		if t.err == nil {
+			t.err = err
+		}
+		return err
+	}
+	return nil
 }
 
 // lostVerdict names why lease failed its Check before an append to key, as

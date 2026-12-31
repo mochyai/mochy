@@ -31,13 +31,51 @@ func sub(dir string) fs.FS {
 	return f
 }
 
+// HintTopic is the pref hint topic published when an owner's file space
+// namespace (entries or folders) changes.
+const HintTopic = "space"
+
 // Bind returns files' rows bound to s (a store.Tx or read-only store.Snapshot);
 // it is app.Binder's Rows.
 func Bind(s store.Snapshot) app.Store { return txStore{q: s} }
 
-type txStore struct{ q store.Snapshot }
+// Binder returns an app.Binder Rows function over db whose write methods
+// publish HintTopic on commit when file space entries or folders change.
+func Binder(db store.DB) func(store.Snapshot) app.Store {
+	if db == nil {
+		return Bind
+	}
+	hints := db.Hints()
+	if hints == nil {
+		return Bind
+	}
+	return func(s store.Snapshot) app.Store { return txStore{q: s, hints: hints} }
+}
+
+type txStore struct {
+	q     store.Snapshot
+	hints store.Hints
+}
 
 var _ app.Store = txStore{}
+
+func (s txStore) emitSpaceChanged(owner kernel.OwnerID) error {
+	if s.hints == nil {
+		return nil
+	}
+	tx, ok := s.q.(store.Tx)
+	if !ok {
+		return nil
+	}
+	b, err := kernel.PrefHint{Owner: owner, Topic: HintTopic}.Encode()
+	if err != nil {
+		return err
+	}
+	if err := s.hints.Publish(tx, kernel.PrefTopic, b); err != nil {
+		return fmt.Errorf("files: publish space hint: %w", err)
+	}
+	return nil
+}
 
 // Apply writes ch's rows in order: objects, entries, dropped objects.
 // Reclaim is app's to queue.

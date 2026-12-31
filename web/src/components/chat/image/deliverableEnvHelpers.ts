@@ -1,9 +1,8 @@
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { isAuthEnabled } from '@/shared/api/base'
 import { localizeApiErrorCode } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
 import { t } from '@/shared/i18n'
-import { onAccountReset } from '@/shared/lib/accountReset'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 import { useAuthStore } from '@/features/auth'
 import {
@@ -30,52 +29,25 @@ export interface ActiveFocusEnv {
   status: FocusEnvStatus
 }
 
-// Tracks whether read-only GET /api/environments has succeeded at least once for this account.
-const envContainersPrimed = ref(false)
-let envContainersLoadPromise: Promise<void> | null = null
-
-onAccountReset(() => {
-  envContainersPrimed.value = false
-  envContainersLoadPromise = null
-})
-
 export function isEnvContainersLoaded(
   containerStore: ReturnType<typeof useContainerInspectorStore>
 ): boolean {
-  return (
-    containerStore.containers.length > 0 || (envContainersPrimed.value && !containerStore.isLoading)
-  )
+  if (containerStore.isLoading) return false
+  return containerStore.containersPrimed || containerStore.containers.length > 0
 }
 
 /**
  * Triggers a deduped read-only `GET /api/environments` load when containers have not been
- * fetched yet (e.g. cold chat open). Never wakes sleeping sandboxes, and never marks the
- * cache primed if the request fails so online sandboxes are not misreported as sleeping.
+ * fetched yet (e.g. cold chat open). Single-flight deduplication and `containersPrimed`
+ * ownership live exclusively in `containerInspectorStore`.
  */
 export function ensureEnvContainersLoaded(
   containerStore: ReturnType<typeof useContainerInspectorStore>
 ): void {
-  if (
-    isEnvContainersLoaded(containerStore) ||
-    containerStore.isLoading ||
-    envContainersLoadPromise
-  ) {
+  if (isEnvContainersLoaded(containerStore) || containerStore.isLoading) {
     return
   }
-  let succeeded = false
-  const task = containerStore
-    .loadContainers()
-    .then(() => {
-      succeeded = !containerStore.globalError
-    })
-    .catch(() => {
-      succeeded = false
-    })
-    .finally(() => {
-      if (succeeded) envContainersPrimed.value = true
-      if (envContainersLoadPromise === task) envContainersLoadPromise = null
-    })
-  envContainersLoadPromise = task
+  void containerStore.loadContainers()
 }
 
 /**
@@ -135,6 +107,48 @@ function envWorkDir(
   return isEphemeralSandbox(env) ? '/tmp/work' : '/workspace'
 }
 
+function resolveMachineFocusStatus(params: {
+  machineId: string
+  env: ContainerDetail | undefined
+  machineStore: ReturnType<typeof useMachineStore>
+  containerStore: ReturnType<typeof useContainerInspectorStore>
+  containersLoaded: boolean
+  unloadedStatus: FocusEnvStatus
+  missingEnvStatus: 'offline' | 'unavailable'
+}): FocusEnvStatus {
+  const {
+    machineId,
+    env,
+    machineStore,
+    containerStore,
+    containersLoaded,
+    unloadedStatus,
+    missingEnvStatus,
+  } = params
+  const isHost = Boolean(machineId && machineId === machineStore.hostId)
+  const view = machineStore.machineView(machineId)
+  const hostKnown = isHost && (machineStore.host !== null || machineStore.pairing !== null)
+  const machineKnown = isHost ? hostKnown : machineStore.loaded
+
+  // Authoritative offline or confirmed-missing device status always wins over stale env cache.
+  if (isHost ? hostKnown && !view?.online : Boolean(view && !view.online)) {
+    return 'offline'
+  }
+  if (!isHost && machineStore.loaded && !view) {
+    return 'offline'
+  }
+  if (env) {
+    if (isRunningState(env.state)) {
+      return 'online'
+    }
+    if (containerStore.isLoading && (!machineKnown || Boolean(view?.online))) {
+      return 'loading'
+    }
+    return 'offline'
+  }
+  return containersLoaded ? missingEnvStatus : unloadedStatus
+}
+
 /**
  * Resolves the active focus execution environment for `branchId` by composing
  * `machineStore` + `containerInspectorStore`. Never falls back blindly to
@@ -158,16 +172,15 @@ export function resolveActiveFocusEnv(
     if (!machineId) return null
     const env = containers.find((c) => c.id === machineId || c.world_id === machineId)
     const view = machineStore.machineView(machineId)
-    let status: FocusEnvStatus
-    if (env) {
-      status = isRunningState(env.state) ? 'online' : 'offline'
-    } else if (view && !view.online) {
-      status = 'offline'
-    } else if (!containersLoaded) {
-      status = unloadedStatus
-    } else {
-      status = 'offline'
-    }
+    const status = resolveMachineFocusStatus({
+      machineId,
+      env,
+      machineStore,
+      containerStore,
+      containersLoaded,
+      unloadedStatus,
+      missingEnvStatus: 'offline',
+    })
     const name = env
       ? environmentDisplayName(env)
       : branchEnv.focusName || view?.name || t('session.panel.personalComputer')
@@ -227,13 +240,15 @@ export function resolveActiveFocusEnv(
     const env = containers.find(
       (c) => c.id === machineStore.hostId || c.world_id === machineStore.hostId
     )
-    const status: FocusEnvStatus = env
-      ? isRunningState(env.state)
-        ? 'online'
-        : 'offline'
-      : containersLoaded
-        ? 'unavailable'
-        : unloadedStatus
+    const status = resolveMachineFocusStatus({
+      machineId: machineStore.hostId,
+      env,
+      machineStore,
+      containerStore,
+      containersLoaded,
+      unloadedStatus,
+      missingEnvStatus: 'unavailable',
+    })
     return {
       envId: env ? environmentTargetId(env) : machineStore.hostId,
       name: env ? environmentDisplayName(env) : t('devices.thisDevice'),

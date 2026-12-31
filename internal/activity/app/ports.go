@@ -90,27 +90,20 @@ type ListView interface {
 }
 
 // FeedSubscriber gives each subscriber a buffer of one with non-blocking,
-// merging sends: Changed signals merge into one set of trees, and Pref
-// merged with Changed becomes Resync. When the underlying subscription
-// recovers every subscriber gets Resync. The channel closes when ctx ends.
+// merging sends: tree IDs and preference topics merge independently without
+// degrading into Resync, PrefTopicAll collapses Topics to ["*"], and any
+// Resync supersedes everything. When the underlying subscription recovers
+// every subscriber gets Resync. The channel closes when ctx ends.
 type FeedSubscriber interface {
 	Subscribe(ctx context.Context, o kernel.OwnerID) <-chan Signal
 }
 
-type SignalKind uint8
-
-const (
-	SignalChanged SignalKind = iota + 1
-	SignalPref
-	SignalResync
-)
-
-// Signal wakes a stream; Trees is set for SignalChanged, Topic for
-// SignalPref.
+// Signal wakes a stream with three orthogonal facts: whether the stream must
+// resync all state, which trees changed, and which preference topics changed.
 type Signal struct {
-	Kind  SignalKind
-	Trees []kernel.TreeID
-	Topic string
+	Resync bool
+	Trees  []kernel.TreeID
+	Topics []string
 }
 
 // PrefTopicAll tells the client to re-read every preference.

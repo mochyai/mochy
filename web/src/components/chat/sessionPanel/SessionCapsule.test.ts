@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   fetchSessionMachine: vi.fn(),
   putSessionMachine: vi.fn(),
   fetchDefaultMachine: vi.fn(),
+  fetchHostMachine: vi.fn(),
 }))
 vi.mock('@/features/machines/api/machineApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/machines/api/machineApi')>()),
@@ -31,6 +32,10 @@ describe('SessionCapsule: the header says what the session holds', () => {
     api.fetchSessionMachine.mockResolvedValue('m-1')
     // A server with a sandbox: a computer is a choice, so its mount shows.
     api.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
+    api.fetchHostMachine.mockResolvedValue({
+      pairing: false,
+      host: machine({ id: 'm-host', name: '', hostname: '', online: true }),
+    })
   })
 
   it('reads only the current mount once a parked chat becomes active', async () => {

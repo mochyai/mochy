@@ -4,6 +4,7 @@ import { BookOpenText, Folder, FolderOpen, Home, Loader2, Search, X, Zap } from 
 import { useI18n } from '@/shared/i18n'
 import { cloudEntryKey, fetchCloudFiles, type CloudFile } from '@/features/cloud-space'
 import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
+import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
 import { springDriver } from '@/shared/motion/springAnimate'
 import FileSpaceModals from './FileSpaceModals.vue'
 import FileSpaceTreeBranch from './FileSpaceTreeBranch.vue'
@@ -13,6 +14,7 @@ import { useFileSpaceActions } from './useFileSpaceActions'
 import {
   fileSpaceShowHidden,
   fileSpaceTreeRevision,
+  fileSpaceUploading,
   formatSpaceUri,
   getAgentSpaceKind,
   isHiddenSegment,
@@ -28,6 +30,7 @@ const props = withDefaults(
     activePath?: string
     activeFileId?: string | null
     collapsed?: boolean
+    inactive?: boolean
     embedded?: boolean
     fullBleed?: boolean
     inChat?: boolean
@@ -36,6 +39,7 @@ const props = withDefaults(
     activePath: '',
     activeFileId: null,
     collapsed: false,
+    inactive: false,
     embedded: false,
     fullBleed: false,
     inChat: false,
@@ -157,16 +161,21 @@ const loadDirectoryChildren = async (path: string) => {
   }
 }
 
+let initialRootLoaded = false
+
 const loadRootTree = async () => {
   loadingRoot.value = true
   try {
     await loadDirectoryChildren('')
   } finally {
+    initialRootLoaded = true
     loadingRoot.value = false
+    spaceRefresh.flushIfPending()
   }
 }
 
-const runSearch = async (query: string) => {
+const runSearch = async (query: string, options?: { silent?: boolean }) => {
+  const silent = Boolean(options?.silent)
   const seq = ++searchSeq
   const trimmed = query.trim()
   if (!trimmed) {
@@ -175,14 +184,17 @@ const runSearch = async (query: string) => {
     searchResults.value = []
     return
   }
-  searching.value = true
-  searchError.value = ''
+  if (!silent) {
+    searching.value = true
+    searchError.value = ''
+  }
   try {
     const res = await fetchCloudFiles(trimmed, 50, 0)
     if (seq !== searchSeq) return
     searchResults.value = (res.files ?? []).filter((f) => !f.is_dir)
+    searchError.value = ''
   } catch (error) {
-    if (seq === searchSeq) {
+    if (seq === searchSeq && !silent) {
       searchResults.value = []
       searchError.value = localizeApiErrorMessage(error, t('files.searchFailedRetry'))
     }
@@ -233,14 +245,58 @@ watch(
   { immediate: true }
 )
 
-watch(fileSpaceTreeRevision, () => {
-  void loadDirectoryChildren('')
+const pruneCollapsedDirectoryCache = () => {
+  const current = childrenByPath.value
+  const next: Record<string, CloudFile[]> = {}
+  let pruned = false
+  for (const [path, entries] of Object.entries(current)) {
+    if (expandedPaths.value[path]) {
+      next[path] = entries
+    } else {
+      pruned = true
+    }
+  }
+  if (pruned) {
+    childrenByPath.value = next
+  }
+}
+
+const refreshTreeSilently = async () => {
+  pruneCollapsedDirectoryCache()
+  const tasks: Promise<void>[] = [loadDirectoryChildren('')]
   for (const [path, open] of Object.entries(expandedPaths.value)) {
-    if (open) void loadDirectoryChildren(path)
+    if (open) tasks.push(loadDirectoryChildren(path))
   }
   if (searchQuery.value.trim()) {
-    void runSearch(searchQuery.value)
+    tasks.push(runSearch(searchQuery.value, { silent: true }))
   }
+  await Promise.all(tasks)
+}
+
+const isTreeActive = computed(() => !props.collapsed && !props.inactive)
+
+const spaceRefresh = createCoalescedSpaceRefresh(refreshTreeSilently, {
+  canRun: () => initialRootLoaded && isTreeActive.value && !fileSpaceUploading.value,
+})
+
+const unsubscribeSpaceChanged = onSpaceChanged(() => {
+  pruneCollapsedDirectoryCache()
+  spaceRefresh.trigger()
+})
+
+watch([isTreeActive, fileSpaceUploading], ([active, uploading]) => {
+  if (!active) return
+  if (!initialRootLoaded) {
+    if (!loadingRoot.value) void loadRootTree()
+    return
+  }
+  if (!uploading) {
+    spaceRefresh.flushIfPending()
+  }
+})
+
+watch(fileSpaceTreeRevision, () => {
+  spaceRefresh.triggerImmediate()
 })
 
 // Finder-style Cmd+Shift+. / Ctrl+Shift+. shortcut toggles hidden dot-entries.
@@ -253,11 +309,15 @@ const handleKeydown = (e: KeyboardEvent) => {
 }
 
 onMounted(() => {
-  void loadRootTree()
+  if (isTreeActive.value) {
+    void loadRootTree()
+  }
   window.addEventListener('keydown', handleKeydown)
 })
 
 onBeforeUnmount(() => {
+  unsubscribeSpaceChanged()
+  spaceRefresh.dispose()
   clearTimeout(searchTimer)
   window.removeEventListener('keydown', handleKeydown)
 })

@@ -5,6 +5,7 @@ import { useI18n } from '@/shared/i18n'
 import { getRuntimeApiOrigin } from '@/shared/api/base'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import { fetchDownloadURL } from '@/features/machines/api/machineApi'
+import { usePairCompletion } from '@/features/machines/composables/usePairCompletion'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { buildInstallCommand, normalizePairingUrl } from '@/features/machines/utils/installCommand'
 import { platformLabel } from '@/features/machines/utils/platform'
@@ -20,9 +21,6 @@ const emit = defineEmits<{
   paired: [machine: UserMachine]
 }>()
 
-const PAIR_POLL_MS = 3000
-const PAIR_POLL_MAX = 60
-
 const { t } = useI18n()
 const store = useMachineStore()
 
@@ -35,9 +33,7 @@ const downloadError = ref('')
 const windowsInstall = ref(/Windows/i.test(navigator.userAgent))
 const commandCopied = ref(false)
 
-let pollTimer: ReturnType<typeof setInterval> | undefined
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
-let knownIds = new Set<string>()
 let openGeneration = 0
 
 const server = getRuntimeApiOrigin() || window.location.origin
@@ -45,11 +41,6 @@ const server = getRuntimeApiOrigin() || window.location.origin
 const installCommand = computed(
   () => buildInstallCommand(downloadURL.value, server, windowsInstall.value) ?? ''
 )
-
-const stopPolling = () => {
-  clearInterval(pollTimer)
-  pollTimer = undefined
-}
 
 const loadDownloadURL = async () => {
   if (downloadURL.value) return
@@ -82,7 +73,7 @@ const copyCommand = async () => {
 
 const resetState = () => {
   openGeneration += 1
-  stopPolling()
+  pairCompletion.stop()
   store.resetPair()
   code.value = ''
   pairName.value = ''
@@ -93,6 +84,14 @@ const handleClose = () => {
   resetState()
   emit('close')
 }
+
+const pairCompletion = usePairCompletion({
+  onPaired: (added) => {
+    emit('paired', added)
+    handleClose()
+  },
+  onTimeout: handleClose,
+})
 
 watch(
   () => [props.isOpen, props.initialToken] as const,
@@ -128,38 +127,17 @@ const submitCode = async () => {
 
 const submitConfirm = async () => {
   const gen = openGeneration
-  if (!store.loaded) await store.load()
+  const known = await pairCompletion.snapshotKnown()
   if (!props.isOpen || gen !== openGeneration) return
-  knownIds = new Set(store.machines.map((m) => m.id))
   if (!(await store.confirmPair(pairName.value))) return
   if (!props.isOpen || gen !== openGeneration) return
   step.value = 'waiting'
-  let polls = 0
-  pollTimer = setInterval(async () => {
-    if (!props.isOpen || gen !== openGeneration) {
-      stopPolling()
-      return
-    }
-    polls += 1
-    await store.load()
-    if (!props.isOpen || gen !== openGeneration) {
-      stopPolling()
-      return
-    }
-    const added = store.machines.find((m) => !knownIds.has(m.id))
-    if (!added && polls < PAIR_POLL_MAX) return
-    stopPolling()
-    if (added) {
-      void store.loadDefault()
-      emit('paired', added)
-    }
-    handleClose()
-  }, PAIR_POLL_MS)
+  pairCompletion.startWaiting(known)
 }
 
 onBeforeUnmount(() => {
   openGeneration += 1
-  stopPolling()
+  pairCompletion.stop()
   clearTimeout(copiedTimer)
 })
 </script>

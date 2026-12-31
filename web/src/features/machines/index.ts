@@ -1,4 +1,5 @@
 export * from './types'
 export * from './api/machineApi'
+export * from './composables/usePairCompletion'
 export * from './stores/machineStore'
 export * from './utils/modelRequests'

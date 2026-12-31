@@ -418,16 +418,12 @@ import Collapse from '@/shared/ui/Collapse.vue'
 import MotionList from '@/shared/ui/MotionList.vue'
 import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import { fetchDownloadURL } from '../api/machineApi'
+import { usePairCompletion } from '../composables/usePairCompletion'
 import { useMachineStore } from '../stores/machineStore'
 import type { UserMachine } from '../types'
 import { buildInstallCommand, normalizePairingUrl } from '../utils/installCommand'
 import { platformLabel } from '../utils/platform'
 import DeviceOsTag from './DeviceOsTag.vue'
-
-// While waiting for the local CLI confirmation, poll the list until the device
-// appears. Capped so an abandoned pairing does not poll forever.
-const PAIR_POLL_MS = 3000
-const PAIR_POLL_MAX = 60
 
 const { t, locale } = useI18n()
 const store = useMachineStore()
@@ -449,8 +445,6 @@ const pairSection = ref<HTMLElement>()
 useFollowHeight(pairBox, () => pairSection.value)
 const code = ref('')
 const pairName = ref('')
-let pollTimer: ReturnType<typeof setInterval> | undefined
-let knownIds = new Set<string>()
 
 // The client comes from the deployment's download URL (a release folder);
 // the command tells it which server to pair with, the one this page is on.
@@ -507,14 +501,9 @@ const lastSeen = (value: string | null): string => {
   return new Date(time).toLocaleDateString(locale.value)
 }
 
-const stopPolling = () => {
-  clearInterval(pollTimer)
-  pollTimer = undefined
-}
-
 const startPairing = () => {
   if (store.pairing !== true) return
-  stopPolling()
+  pairCompletion.stop()
   store.resetPair()
   code.value = ''
   pairName.value = ''
@@ -524,10 +513,18 @@ const startPairing = () => {
 }
 
 const cancelPairing = () => {
-  stopPolling()
+  pairCompletion.stop()
   store.resetPair()
   step.value = 'idle'
 }
+
+const pairCompletion = usePairCompletion({
+  onPaired: (added) => {
+    cancelPairing()
+    addedName.value = added.name || added.hostname
+  },
+  onTimeout: cancelPairing,
+})
 
 // mochy opens <devices page>?pair=<token>. Drop the token from the URL
 // at once, so a reload or a shared screenshot does not carry it, and hold it
@@ -576,22 +573,12 @@ const submitCode = async () => {
 }
 
 const submitConfirm = async () => {
-  if (!store.loaded) await store.load()
-  knownIds = new Set(store.machines.map((m) => m.id))
+  const known = await pairCompletion.snapshotKnown()
+  if (step.value !== 'preview') return
   if (!(await store.confirmPair(pairName.value))) return
+  if (step.value !== 'preview') return
   step.value = 'waiting'
-  let polls = 0
-  pollTimer = setInterval(async () => {
-    polls += 1
-    await store.load()
-    const added = store.machines.find((m) => !knownIds.has(m.id))
-    if (!added && polls < PAIR_POLL_MAX) return
-    cancelPairing()
-    if (!added) return
-    addedName.value = added.name || added.hostname
-    // A new device can change the effective default (a server's only one).
-    void store.loadDefault()
-  }, PAIR_POLL_MS)
+  pairCompletion.startWaiting(known)
 }
 
 // --- rename ---
@@ -635,7 +622,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  stopPolling()
+  pairCompletion.stop()
   clearTimeout(copiedTimer)
 })
 </script>

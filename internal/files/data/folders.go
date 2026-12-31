@@ -133,9 +133,19 @@ func (s txStore) Folders(owner kernel.OwnerID, dir domain.Path) ([]domain.Path, 
 
 // PutFolder records a folder; one already recorded is kept.
 func (s txStore) PutFolder(owner kernel.OwnerID, p domain.Path) error {
-	_, err := query.Of(s.q).Exec(`INSERT INTO files_folders (owner, path) VALUES (?, ?) ON CONFLICT DO NOTHING`,
+	r, err := query.Of(s.q).Exec(`INSERT INTO files_folders (owner, path) VALUES (?, ?) ON CONFLICT DO NOTHING`,
 		string(owner), p.String())
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return s.emitSpaceChanged(owner)
+	}
+	return nil
 }
 
 // DropFolders forgets the folder dir and every folder below it.
@@ -143,9 +153,19 @@ func (s txStore) DropFolders(owner kernel.OwnerID, dir domain.Path) error {
 	if dir.IsRoot() {
 		return fmt.Errorf("%w: the root is no folder", domain.ErrInvalidPath)
 	}
-	_, err := query.Of(s.q).Exec(`DELETE FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?))`,
+	r, err := query.Of(s.q).Exec(`DELETE FROM files_folders WHERE owner = ? AND (path = ? OR (path >= ? AND path < ?))`,
 		string(owner), dir.String(), dir.String()+"/", dir.String()+"0")
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return s.emitSpaceChanged(owner)
+	}
+	return nil
 }
 
 // MoveFolders moves dir and every recorded folder below it to dstDir.

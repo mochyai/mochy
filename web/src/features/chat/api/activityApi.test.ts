@@ -113,9 +113,8 @@ describe('activityApi (native)', () => {
     expect(mocks.post).toHaveBeenLastCalledWith('/api/activity/branches/branch%2F1/unread')
   })
 
-  it('streams POST /api/activity/stream for snapshot, trees, pref-changed, and agent.presets events', async () => {
-    const onPrefChanged = vi.fn()
-    const onPresetsChanged = vi.fn()
+  it('streams POST /api/activity/stream for snapshot, trees, and valid pref-changed topics', async () => {
+    const onTopicChanged = vi.fn()
     const updates: unknown[] = []
     mocks.streamSse.mockImplementationOnce(
       async (url: string, init: RequestInit, options: StreamSseOptions) => {
@@ -138,7 +137,22 @@ describe('activityApi (native)', () => {
         })
         options.onMessage?.({
           event: 'pref-changed',
+          data: JSON.stringify({ topic: 'model' }),
+          id: '',
+        })
+        options.onMessage?.({
+          event: 'pref-changed',
           data: JSON.stringify({ topic: 'agent.presets' }),
+          id: '',
+        })
+        options.onMessage?.({
+          event: 'pref-changed',
+          data: JSON.stringify({ topic: 'machines' }),
+          id: '',
+        })
+        options.onMessage?.({
+          event: 'pref-changed',
+          data: JSON.stringify({ topic: 'space' }),
           id: '',
         })
         options.onMessage?.({
@@ -158,16 +172,20 @@ describe('activityApi (native)', () => {
       new AbortController().signal,
       (u) => updates.push(u),
       undefined,
-      onPrefChanged,
-      onPresetsChanged
+      onTopicChanged
     )
     expect(updates).toEqual([
       { activities: {}, snapshot: true },
       { activities: { t1: { version: 2, branches: [] } } },
     ])
-    // agent.presets triggers only onPresetsChanged; '*' triggers all.
-    expect(onPrefChanged.mock.calls).toEqual([['memory'], ['*']])
-    expect(onPresetsChanged).toHaveBeenCalledTimes(2)
+    expect(onTopicChanged.mock.calls).toEqual([
+      ['memory'],
+      ['model'],
+      ['agent.presets'],
+      ['machines'],
+      ['space'],
+      ['*'],
+    ])
   })
 
   it('sends limit and known versions on POST /api/activity/stream and maps unchanged trees and next_cursor', async () => {
@@ -213,8 +231,10 @@ describe('activityApi (native)', () => {
       (u) => updates.push(u),
       undefined,
       undefined,
-      undefined,
-      { limit: 80, known: { t1: 3, t2: 7 } }
+      {
+        limit: 80,
+        known: { t1: 3, t2: 7 },
+      }
     )
     expect(updates).toEqual([
       {

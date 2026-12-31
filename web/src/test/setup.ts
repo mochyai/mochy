@@ -1,7 +1,7 @@
 import { ReadableStream } from 'node:stream/web'
 import { config } from '@vue/test-utils'
-import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, vi } from 'vitest'
+import { createPinia, getActivePinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, vi } from 'vitest'
 import { initLocale, setLocalePreference } from '@/shared/i18n'
 import { getAppStorageKey, resetAppStorageMigrationForTest } from '@/shared/lib/storage/appStorage'
 
@@ -99,13 +99,22 @@ const resetTestLocale = () => {
   resetAppStorageMigrationForTest()
 }
 
+const stopActivePinia = () => {
+  ;(getActivePinia() as { _e?: { stop: () => void } } | undefined)?._e?.stop()
+}
+
 // Reset Pinia + reinstall browser API mocks before each test.
 beforeEach(() => {
   if (typeof sessionStorage !== 'undefined') sessionStorage.clear()
+  stopActivePinia()
   setActivePinia(createPinia())
   installBrowserApiMocks()
   resetTestLocale()
   installLayoutMocks()
+})
+
+afterEach(() => {
+  stopActivePinia()
 })
 
 // Install once up-front too, for module-load-time access.

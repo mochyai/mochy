@@ -6,6 +6,7 @@ import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { useContainerInspectorStore, type ContainerDetail } from '@/features/container-inspector'
 
 const containerApi = vi.hoisted(() => ({
+  fetchContainers: vi.fn(),
   createEnvironment: vi.fn(),
   renameEnvironment: vi.fn(),
   wakeEnvironment: vi.fn(),
@@ -17,14 +18,26 @@ const containerApi = vi.hoisted(() => ({
   createEnvironmentPreview: vi.fn(),
 }))
 
+const machineApi = vi.hoisted(() => ({
+  fetchMachines: vi.fn(),
+  fetchDefaultMachine: vi.fn(),
+  fetchHostMachine: vi.fn(),
+}))
+
 vi.mock('@/features/container-inspector/api/containerApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/container-inspector/api/containerApi')>()),
   ...containerApi,
 }))
 
+vi.mock('@/features/machines/api/machineApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/machines/api/machineApi')>()),
+  ...machineApi,
+}))
+
 import EnvironmentDetailView from './EnvironmentDetailView.vue'
 import { useMachineStore } from '@/features/machines/stores/machineStore'
 import { environmentStatus, VIRTUAL_EMPTY_ID } from './envDisplay'
+import { notifyMachinesChanged } from '@/shared/lib/machineEvents'
 
 const makeEnv = (overrides: Partial<ContainerDetail> = {}): ContainerDetail => ({
   id: 'c-1',
@@ -60,6 +73,10 @@ describe('EnvironmentDetailView', () => {
       history: createMemoryHistory(),
       routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
     })
+    containerApi.fetchContainers.mockResolvedValue([])
+    machineApi.fetchMachines.mockResolvedValue([])
+    machineApi.fetchDefaultMachine.mockResolvedValue({ machineId: '', hostId: '', sandbox: true })
+    machineApi.fetchHostMachine.mockResolvedValue({ pairing: true, host: null })
     containerApi.fetchContainerFiles.mockResolvedValue({
       current_path: '/workspace',
       parent_path: '/',
@@ -71,6 +88,7 @@ describe('EnvironmentDetailView', () => {
 
     const capabilities = useCapabilitiesStore()
     capabilities.loaded = true
+    capabilities.machinesEnabled = true
     capabilities.sandboxes = ['docker']
     capabilities.sandboxTiers = ['standard']
     capabilities.sandboxProfiles = ['default']
@@ -364,5 +382,46 @@ describe('EnvironmentDetailView', () => {
     await flushPromises()
 
     expect(containerApi.deleteEnvironment).toHaveBeenCalledWith('w-1')
+  })
+
+  it('refreshes paired computer environment on machine push so files and online state appear immediately', async () => {
+    const machine = {
+      id: 'pc-new',
+      name: 'Studio',
+      hostname: 'studio',
+      os: 'darwin',
+      arch: 'arm64',
+      online: true,
+      fingerprint: '',
+      client_version: '',
+      created_at: '',
+      last_seen_at: null,
+    }
+    useMachineStore().machines = [machine]
+    machineApi.fetchMachines.mockResolvedValue([machine])
+    wrapper = mountView('pc-new')
+    await flushPromises()
+    expect(wrapper.text()).toContain('正在获取设备状态')
+
+    containerApi.fetchContainers.mockResolvedValueOnce([
+      makeEnv({
+        id: 'pc-new',
+        world_id: undefined,
+        kind: 'user_machine',
+        state: 'running',
+        work_dir: '/Users/studio',
+      }),
+    ])
+    notifyMachinesChanged({ resync: false })
+    await flushPromises()
+
+    expect(containerApi.fetchContainers).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('header').text()).toContain('在线')
+    expect(containerApi.fetchContainerFiles).toHaveBeenCalledWith(
+      'pc-new',
+      '/Users/studio',
+      100,
+      undefined
+    )
   })
 })

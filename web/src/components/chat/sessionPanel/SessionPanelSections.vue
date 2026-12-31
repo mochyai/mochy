@@ -164,7 +164,7 @@ const mountedRows = computed<MountedEnvRow[]>(() => {
         : machineRecord
           ? `${machineRecord.online ? t('session.panel.online') : t('session.panel.offline')} · ${machineRecord.os}/${machineRecord.arch}`
           : t('session.panel.personalComputer'),
-      online: view?.online ?? true,
+      online: view?.online ?? false,
       focused: focusMachineId.value === id,
       removable: true,
     })
@@ -215,13 +215,14 @@ const addableRows = computed<AddableEnvRow[]>(() => {
   const mountedWorldSet = new Set(mountedWorlds.value.map((w) => w.world_id))
   const rows: AddableEnvRow[] = []
   if (machines.hostId && !mountedSet.has(machines.hostId)) {
+    const hostView = machines.machineView(machines.hostId)
     rows.push({
       key: `add:${machines.hostId}`,
       kind: 'machine',
       id: machines.hostId,
-      name: machines.machineView(machines.hostId)?.name ?? t('session.panel.thisComputer'),
+      name: hostView?.name ?? t('session.panel.thisComputer'),
       subtitle: t('session.panel.hostComputerDesc'),
-      online: true,
+      online: hostView?.online ?? false,
     })
   }
   for (const m of machines.machines) {
