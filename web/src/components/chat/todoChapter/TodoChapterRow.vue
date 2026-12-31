@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   AlertCircle,
   AnimatedCheck,
@@ -101,20 +102,21 @@ const titleClass = computed(() => {
 
 const abnormalStatusBadge = computed(() => {
   if (props.chapter.status === 'blocked')
-    return { label: '待你确认', cls: 'font-medium text-accent-ink' }
+    return { label: t('chatUi.chapter.pendingConfirm'), cls: 'font-medium text-accent-ink' }
   if (props.chapter.status === 'failed')
-    return { label: '失败', cls: 'font-medium text-danger-ink' }
-  if (props.chapter.status === 'aborted') return { label: '已中止', cls: 'text-ink-3' }
+    return { label: t('chatUi.chapter.failed'), cls: 'font-medium text-danger-ink' }
+  if (props.chapter.status === 'aborted')
+    return { label: t('chatUi.chapter.aborted'), cls: 'text-ink-3' }
   return null
 })
 
 const triggerTitle = computed(() => {
   if (props.chapter.status === 'blocked' && props.chapter.forceExpanded) {
-    return '包含待确认内容，保持展开以防遗漏'
+    return t('chatUi.chapter.keepExpandedHint')
   }
-  if (props.chapter.status === 'cancelled') return '已取消'
-  if (props.chapter.status === 'failed') return '执行失败'
-  if (props.chapter.status === 'aborted') return '已中止'
+  if (props.chapter.status === 'cancelled') return t('chatUi.chapter.cancelled')
+  if (props.chapter.status === 'failed') return t('chatUi.chapter.executionFailed')
+  if (props.chapter.status === 'aborted') return t('chatUi.chapter.aborted')
   return undefined
 })
 
@@ -294,13 +296,13 @@ const handleToggle = () => {
           v-if="canRetry"
           type="button"
           data-testid="todo-chapter-retry"
-          aria-label="重试本轮"
-          title="重试本轮"
+          :aria-label="t('chatUi.chapter.retryTurn')"
+          :title="t('chatUi.chapter.retryTurn')"
           class="ml-1 inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink"
           @click="emit('retry', chapter.lastMessageId)"
         >
           <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>重试</span>
+          <span>{{ t('chatUi.chapter.retry') }}</span>
         </button>
       </div>
     </div>

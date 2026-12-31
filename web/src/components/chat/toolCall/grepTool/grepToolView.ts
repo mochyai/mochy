@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { GrepToolDisplayMeta } from '@/features/chat/types'
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from '../toolCallFormat'
 
@@ -26,7 +27,7 @@ export interface FriendlyGrepCount {
 
 export interface FriendlyGrepView extends GrepResult {
   kind: 'grep'
-  displayName: '搜索关键词'
+  displayName: string
   pattern: string
   path: string
   glob: string
@@ -330,7 +331,7 @@ export function buildGrepView(
   const args = isPlainObject(parsedArgs) ? parsedArgs : {}
   return {
     kind: 'grep',
-    displayName: '搜索关键词',
+    displayName: t('tools.name.grep'),
     pattern: getStringField(args, ['pattern']).trim(),
     path: getStringField(args, ['path']).trim(),
     glob: getStringField(args, ['glob']).trim(),

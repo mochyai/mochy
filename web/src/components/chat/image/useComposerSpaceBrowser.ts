@@ -12,7 +12,8 @@ import {
   sortSpaceEntries,
 } from '@/components/cloud-space/fileSpaceState'
 import { chatImageType, inferAttachmentMime } from '@/features/chat/utils/chatImages'
-import { normalizeApiError } from '@/shared/api/errors'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
@@ -264,7 +265,7 @@ export function useComposerSpaceBrowser(options: {
       if (!silent || !hasCommitted.value) {
         committedPath.value = targetPath
         committedQuery.value = targetQuery
-        errorMessage.value = normalizeApiError(error, '加载文件空间失败').message
+        errorMessage.value = localizeApiErrorMessage(error, t('files.loadSpaceFailed'))
       }
     }
   }

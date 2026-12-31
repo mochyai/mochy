@@ -1,5 +1,6 @@
 import { selectionModel, selectionPresetId } from '@/features/chat/composables/chatRunHelpers'
 import type { Message } from '@/features/chat/types'
+import { t } from '@/shared/i18n'
 import type { NativeAgentSelection } from '@/shared/types'
 import type { TurnInput } from '@/features/chat/wire'
 
@@ -36,7 +37,7 @@ export function createCompactRunner<V extends CompactTargetView>(deps: {
   return async (conversationId, selection) => {
     const view = deps.resolveView(conversationId)
     const msgList = view ? view.messages : deps.messagesOf(conversationId)
-    if (!msgList) return { ok: false, error: '当前会话不可压缩' }
+    if (!msgList) return { ok: false, error: t('chat.error.cannotCompact') }
     if (!view) deps.cancelResume(conversationId)
     const branch = deps.branchFields(conversationId)
     let rejectedError = ''

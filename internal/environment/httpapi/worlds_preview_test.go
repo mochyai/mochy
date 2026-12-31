@@ -233,6 +233,32 @@ func TestWorldsAndPreviewsHTTPAPI(t *testing.T) {
 	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "/_mochy_preview_auth?ticket=") {
 		t.Fatalf("open-ticket = %d cc=%q body=%s", w.Code, w.Header().Get("Cache-Control"), w.Body.String())
 	}
+	for _, tc := range []struct {
+		acceptLang []string
+		wantSuffix string
+	}{
+		{[]string{"en-US;q=0.1, zh-CN;q=0.9"}, "&lang=zh-CN"},
+		{[]string{"zh-CN;q=0, en-US;q=1"}, "&lang=en"},
+		{[]string{"zh_CN"}, "&lang=zh-CN"},
+		{[]string{"en;q=0.2", "zh;q=0.8"}, "&lang=zh-CN"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/environments/previews/"+pid+"/open-ticket", nil)
+		req = req.WithContext(identity.WithPrincipal(req.Context(), kernel.Principal{Owner: "alice"}))
+		for _, value := range tc.acceptLang {
+			req.Header.Add("Accept-Language", value)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var ticket struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ticket); err != nil {
+			t.Fatalf("open-ticket decode: %v", err)
+		}
+		if rec.Code != http.StatusOK || !strings.HasSuffix(ticket.URL, tc.wantSuffix) {
+			t.Fatalf("open-ticket Accept-Language=%q -> %d url=%q, want suffix %q", tc.acceptLang, rec.Code, ticket.URL, tc.wantSuffix)
+		}
+	}
 	w = doReq(http.MethodDelete, "/environments/previews/"+pid, "")
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("revoke preview = %d %s", w.Code, w.Body.String())

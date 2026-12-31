@@ -60,12 +60,13 @@ func (w *windows) requestQuit() {
 	if w.quitting() {
 		return // already draining
 	}
+	cp := copyForLocale(w.currentLocale())
 	w.confirmIfBusy(
-		"Quit Mochy?",
-		"Quit",
-		"1 task is running. Quitting interrupts it.",
-		"%d tasks are running. Quitting interrupts them.",
-		"Tasks may still be running. Quitting interrupts them.",
+		cp.QuitConfirmTitle,
+		cp.Quit,
+		cp.QuitConfirmOne,
+		cp.QuitConfirmMany,
+		cp.QuitConfirmUnknown,
 		w.drain,
 	)
 }
@@ -101,6 +102,7 @@ func (w *windows) confirmIfBusy(title, actionLabel, msgOne, msgMany, msgUnknown 
 		default:
 			what = fmt.Sprintf(msgMany, n)
 		}
+		cancelLabel := copyForLocale(w.currentLocale()).Cancel
 		show := func() {
 			w.resyncMenus()
 			var answered atomic.Bool
@@ -119,7 +121,7 @@ func (w *windows) confirmIfBusy(title, actionLabel, msgOne, msgMany, msgUnknown 
 			} else {
 				d := w.app.Dialog.Question().SetTitle(title).SetMessage(what)
 				d.AddButton(actionLabel).OnClick(confirm)
-				stay := d.AddButton("Cancel").OnClick(cancel)
+				stay := d.AddButton(cancelLabel).OnClick(cancel)
 				d.SetDefaultButton(stay)
 				d.SetCancelButton(stay)
 				d.Show()

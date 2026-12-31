@@ -3,10 +3,12 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
+	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 )
@@ -166,6 +168,9 @@ func (h handler) mintPreviewOpenTicket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.previewError(w, r, err)
 		return
+	}
+	if lang := httpkit.ResolveAcceptLanguage(strings.Join(r.Header.Values("Accept-Language"), ",")); lang != "" && strings.Contains(res.URL, "?") {
+		res.URL += "&lang=" + lang
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, res)

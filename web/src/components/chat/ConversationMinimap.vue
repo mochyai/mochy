@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
+import { t } from '@/shared/i18n'
 import { conversationStackShape, STACK_STEP } from '@/features/chat/utils/conversationStackShape'
 import { minimapProjection } from '@/features/chat/utils/conversationMinimap'
 import type { ConversationMapRect } from '@/features/chat/utils/conversationMapZoom'
@@ -128,7 +129,7 @@ function keydown(event: KeyboardEvent) {
     class="conversation-minimap workspace-popover shadow-0"
     viewBox="0 0 180 120"
     role="group"
-    aria-label="地图缩略图，点击或拖动定位，方向键平移，Home 居中"
+    :aria-label="t('chatUi.map.minimapAria')"
     :tabindex="disabled ? -1 : 0"
     :aria-disabled="disabled"
     @pointerdown.stop.prevent="start"

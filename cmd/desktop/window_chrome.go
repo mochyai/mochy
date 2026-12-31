@@ -24,6 +24,9 @@ const frameActionMessageType = "mochy:frame-action"
 // chrome overlay via window.__mochyUpdateDesktopFrame(snap).
 type frameSnapshot struct {
 	OS              string          `json:"os"`
+	Locale          desktopLocale   `json:"locale,omitempty"`
+	LocalePref      string          `json:"localePref,omitempty"`
+	ExpectedOrigin  string          `json:"expectedOrigin,omitempty"`
 	Mode            shellMode       `json:"mode"`
 	WebURL          string          `json:"webURL"`
 	Host            string          `json:"host"`
@@ -37,13 +40,14 @@ type frameSnapshot struct {
 }
 
 // frameAction is a validated control action posted from the closed Shadow Root
-// chrome overlay or double-click/theme listeners.
+// chrome overlay or double-click/theme/locale listeners.
 type frameAction struct {
-	Type   string `json:"type"`
-	Token  string `json:"token"`
-	Action string `json:"action"`
-	Mode   string `json:"mode,omitempty"`
-	Dark   bool   `json:"dark,omitempty"`
+	Type       string `json:"type"`
+	Token      string `json:"token"`
+	Action     string `json:"action"`
+	Mode       string `json:"mode,omitempty"`
+	Dark       bool   `json:"dark,omitempty"`
+	LocalePref string `json:"localePref,omitempty"`
 }
 
 func windowBackgroundColor(dark bool) application.RGBA {
@@ -51,6 +55,48 @@ func windowBackgroundColor(dark bool) application.RGBA {
 		return application.NewRGB(13, 13, 14)
 	}
 	return application.NewRGB(237, 237, 241)
+}
+
+// windowsDocumentCreatedJS combines the origin-scoped initial desktop locale
+// seed (so index.html's first-paint script reads the authoritative shell.json
+// + OS locale before painting) with windowsNavGuardJS for WebView2's
+// AddScriptToExecuteOnDocumentCreated.
+func (w *windows) windowsDocumentCreatedJS(targetURL string) string {
+	w.mu.Lock()
+	loc := w.locale
+	pref := w.localePref
+	origin := ""
+	if w.mode == modeWeb {
+		origin = webOriginOf(w.webURL)
+	} else {
+		origin = webOriginOf(w.base)
+	}
+	w.mu.Unlock()
+	if loc != localeZhCN {
+		loc = localeEn
+	}
+	if normalized, ok := normalizeLocalePref(pref); ok {
+		pref = normalized
+	} else {
+		pref = "system"
+	}
+	if origin == "" {
+		origin = webOriginOf(targetURL)
+	}
+	if origin == "" {
+		return windowsNavGuardJS
+	}
+	originJSON, err1 := json.Marshal(origin)
+	locJSON, err2 := json.Marshal(string(loc))
+	prefJSON, err3 := json.Marshal(pref)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return windowsNavGuardJS
+	}
+	seed := fmt.Sprintf(
+		`(function(o,l,p){if(window.location.origin!==o)return;var s=null;try{var r=sessionStorage.getItem('mochy:desktop-locale');if(r){var d=JSON.parse(r);if(d&&(d.locale==='zh-CN'||d.locale==='en')&&(d.localePref==='zh-CN'||d.localePref==='en'||d.localePref==='system'))s={locale:d.locale,localePref:d.localePref};}}catch(_){}if(!window.__mochyDesktopLocale){window.__mochyDesktopLocale=s||{locale:l,localePref:p};}})(%s,%s,%s);`+"\n",
+		originJSON, locJSON, prefJSON,
+	)
+	return seed + windowsNavGuardJS
 }
 
 func (w *windows) buildWindowOptions(goos string, dark bool, title, u string) application.WebviewWindowOptions {
@@ -76,7 +122,7 @@ func (w *windows) buildWindowOptions(goos string, dark bool, title, u string) ap
 		},
 	}
 	if goos == "windows" {
-		opts.JS = windowsNavGuardJS
+		opts.JS = w.windowsDocumentCreatedJS(u)
 		if u != "" {
 			opts.HTML = windowsBootstrapHTML(dark)
 			opts.URL = ""
@@ -189,18 +235,40 @@ func (w *windows) frameSnapshotFor(win application.Window, maximised, fullscreen
 	if mode == "" {
 		mode = modeLocal
 	}
+	loc := localeEn
+	if w.locale == localeZhCN {
+		loc = localeZhCN
+	}
+	localePref := w.localePref
+	if localePref == "" {
+		localePref = "system"
+	}
 	last := w.lastMenu
 	webURL := w.webURL
+	base := w.base
 	onCard := w.card.matchesWindow(win)
+	oneTime := w.oneTime.id != ""
 	hasMenu := w.hasMenu
-	canOpen := w.base != ""
+	canOpen := base != ""
 	if mode == modeWeb {
 		canOpen = webURL != ""
 	}
 	w.mu.Unlock()
 
+	expectedOrigin := ""
+	if !onCard && !oneTime {
+		if mode == modeWeb {
+			expectedOrigin = webOriginOf(webURL)
+		} else {
+			expectedOrigin = webOriginOf(base)
+		}
+	}
+
 	snap := frameSnapshot{
 		OS:             runtime.GOOS,
+		Locale:         loc,
+		LocalePref:     localePref,
+		ExpectedOrigin: expectedOrigin,
 		Mode:           mode,
 		WebURL:         webURL,
 		Host:           hostOf(webURL),
@@ -255,6 +323,13 @@ func (w *windows) pushFrameSnapshotAllOnMain() {
 	}
 }
 
+func (w *windows) pushAllFrameSnapshots() {
+	if w.app == nil {
+		return
+	}
+	w.post(w.pushFrameSnapshotAllOnMain)
+}
+
 func (w *windows) registerFrameHooks(win application.Window) {
 	push := func(*application.WindowEvent) { w.pushFrameSnapshotTo(win) }
 	for _, ev := range []events.WindowEventType{
@@ -290,6 +365,10 @@ func parseFrameActionForOS(goos, message, expectedToken string, originInfo *appl
 		"sync-bg", "edit-server", "toggle-executor", "pair-executor",
 		"reload", "new-window", "open-browser", "show-log":
 		return act, true
+	case "sync-locale":
+		if _, pok := normalizeLocalePref(act.LocalePref); pok {
+			return act, true
+		}
 	case "switch-mode":
 		if act.Mode == string(modeWeb) || act.Mode == string(modeLocal) {
 			return act, true
@@ -298,7 +377,7 @@ func parseFrameActionForOS(goos, message, expectedToken string, originInfo *appl
 	return frameAction{}, false
 }
 
-func (w *windows) handleFrameAction(win application.Window, act frameAction) {
+func (w *windows) handleFrameAction(win application.Window, act frameAction, originInfo *application.OriginInfo) {
 	switch act.Action {
 	case "win-minimise":
 		if win != nil {
@@ -326,6 +405,24 @@ func (w *windows) handleFrameAction(win application.Window, act frameAction) {
 		if win != nil {
 			dark := act.Dark
 			w.post(func() { win.SetBackgroundColour(windowBackgroundColor(dark)) })
+		}
+	case "sync-locale":
+		expectedOrigin := w.activeAppOriginForWindow(win)
+		if expectedOrigin == "" || !mainFrameMatchesOrigin(runtime.GOOS, originInfo, expectedOrigin) {
+			return
+		}
+		if w.ctrl != nil {
+			w.ctrl.syncWebLocale(act.LocalePref)
+		} else {
+			pref, ok := normalizeLocalePref(act.LocalePref)
+			if !ok {
+				pref = "system"
+			}
+			loc := w.currentLocale()
+			if explicit, ok := parseStoredLocale(pref); ok {
+				loc = explicit
+			}
+			w.setLocale(loc, pref)
 		}
 	case "switch-mode":
 		w.onMenuSwitchMode(shellMode(act.Mode))

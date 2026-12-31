@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   backgroundTaskLabels,
   useBackgroundTask,
@@ -12,7 +13,7 @@ const stopping = ref(false)
 const error = ref('')
 const label = computed(() =>
   running.value && task.value?.cancel_requested_at
-    ? '正在停止'
+    ? t('tools.bg.stopping')
     : backgroundTaskLabels[task.value?.status ?? 'running']
 )
 const stop = async () => {
@@ -22,7 +23,7 @@ const stop = async () => {
   try {
     await context.cancel(props.taskId)
   } catch {
-    error.value = '停止失败，请重试'
+    error.value = t('tools.bg.stopFailed')
   } finally {
     stopping.value = false
   }
@@ -40,7 +41,7 @@ const stop = async () => {
       :disabled="stopping"
       @click="stop"
     >
-      {{ stopping ? '正在停止' : '停止' }}
+      {{ stopping ? t('tools.bg.stopping') : t('tools.bg.stop') }}
     </button>
   </span>
 </template>

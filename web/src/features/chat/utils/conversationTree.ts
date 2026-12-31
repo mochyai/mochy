@@ -1,4 +1,6 @@
+import { t } from '@/shared/i18n'
 import { collapseConversationTools } from './collapseConversationTools'
+import { localizeRunFailure } from './localizeRunFailure'
 import type { Message, ToolCallState } from '@/features/chat/types'
 import type {
   BranchActivity,
@@ -16,6 +18,12 @@ import { conversationDisplayMessages } from './conversationDisplayMessages'
 import { liveNodeId, type ConversationMapNode } from './conversationMapLayout'
 
 const BUILTIN_AGENT_PREFIX = 'builtin:'
+
+export const formatMapNodeSummary = (message: Message): string =>
+  message.content ||
+  (message.errorText ? localizeRunFailure(message.errorText) : '') ||
+  message.tool_calls?.map((tool) => tool.name).join(' · ') ||
+  t('chat.messageFallback')
 
 export interface ConversationTreeTarget {
   sessionId: string
@@ -80,7 +88,7 @@ export function addLiveRunPlaceholders(
     nodes.push({
       id,
       parentId: tailId,
-      summary: run.status === 'running' ? '生成中' : '没有新的回复',
+      summary: run.status === 'running' ? t('chat.map.generating') : t('chat.map.noNewReply'),
       message: {
         id,
         conversationId,
@@ -185,11 +193,7 @@ export function buildConversationTree(
       nodes.set(message.id, {
         id: message.id,
         parentId: visible[i - 1]?.id ?? null,
-        summary:
-          message.content ||
-          message.errorText ||
-          message.tool_calls?.map((t) => t.name).join(' · ') ||
-          '消息',
+        summary: formatMapNodeSummary(message),
         message,
       })
       if (anchor !== undefined) anchors.set(message.id, anchor)
@@ -468,11 +472,7 @@ export function buildConversationTreeFromMap(
       nodes.set(message.id, {
         id: message.id,
         parentId: visible[i - 1]?.id ?? null,
-        summary:
-          message.content ||
-          message.errorText ||
-          message.tool_calls?.map((t) => t.name).join(' · ') ||
-          '消息',
+        summary: formatMapNodeSummary(message),
         hasText,
         hasImages,
         hasToolImages,

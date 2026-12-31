@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
+import { markdownLanguage } from '@/shared/lib/markdownLanguage'
 import { ChevronDown, ChevronUp } from '@/shared/icons'
 import { MdPreview } from 'md-editor-v3'
 import { markdownIcons } from '@/shared/icons/markdownIcons'
@@ -25,7 +27,7 @@ const hiddenContentRef = ref<HTMLElement>()
 const toggleBtnRef = ref<HTMLButtonElement | null>(null)
 const { isCollapsed, toggle } = useHiddenContextFold(hiddenContentRef, () => props.autoCollapse)
 // Recognized notices render as a pill; this fold only sees what was not recognized.
-const label = computed(() => (props.notice ? '后台任务通知' : 'system context'))
+const label = computed(() => (props.notice ? t('session.notice.bgTaskDefault') : 'system context'))
 
 watch(
   isCollapsed,
@@ -68,7 +70,7 @@ defineExpose({
         :model-value="hiddenMarkdown"
         :sanitize="sanitizeMarkdownHtml"
         :theme="markdownTheme"
-        language="zh-CN"
+        :language="markdownLanguage"
         :show-code-row-number="false"
         code-theme="github"
         preview-theme="default"
@@ -86,7 +88,7 @@ defineExpose({
     >
       <ChevronDown v-if="isCollapsed" class="w-3 h-3" aria-hidden="true" />
       <ChevronUp v-else class="w-3 h-3" aria-hidden="true" />
-      <span>{{ isCollapsed ? label : '收起' }}</span>
+      <span>{{ isCollapsed ? label : t('tools.bubble.collapse') }}</span>
     </button>
   </div>
 </template>

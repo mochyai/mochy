@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClientError } from '@/shared/api/errors'
+import { setLocalePreference } from '@/shared/i18n'
 
 const containerApi = vi.hoisted(() => ({
   fetchContainers: vi.fn(),
@@ -85,12 +86,22 @@ describe('deliverableEnvHelpers', () => {
     expect(envStatusLabel('offline')).toBe('所在设备已离线')
     expect(envStatusLabel('sleeping')).toBe('所在环境已休眠')
     expect(envStatusLabel('unavailable')).toBe('所在环境不可用')
+
+    try {
+      setLocalePreference('en')
+      expect(envStatusLabel('loading')).toBe('Checking environment status…')
+      expect(envStatusLabel('offline')).toBe('Device is offline')
+      expect(envStatusLabel('sleeping')).toBe('Environment is sleeping')
+      expect(envStatusLabel('unavailable')).toBe('Environment is unavailable')
+    } finally {
+      setLocalePreference('zh-CN')
+    }
   })
 
   it('differentiates environment HTTP error statuses and codes', () => {
     expect(
       formatEnvFileError(new ApiClientError({ kind: 'http', status: 404, message: 'nf' }), 'x')
-    ).toBe('文件不存在')
+    ).toBe('文件不存在或已被删除')
     expect(
       formatEnvFileError(
         new ApiClientError({
@@ -101,13 +112,13 @@ describe('deliverableEnvHelpers', () => {
         }),
         'x'
       )
-    ).toBe('文件在读取期间已变化，请重试')
+    ).toBe('文件在读取期间发生变更，请重试')
     expect(
       formatEnvFileError(
         new ApiClientError({ kind: 'http', status: 409, code: 'machine_offline', message: 'off' }),
         'x'
       )
-    ).toBe('所在设备已离线')
+    ).toBe('设备当前不在线')
     expect(
       formatEnvFileError(
         new ApiClientError({
@@ -118,17 +129,38 @@ describe('deliverableEnvHelpers', () => {
         }),
         'x'
       )
+    ).toBe('环境当前未运行')
+    expect(
+      formatEnvFileError(new ApiClientError({ kind: 'http', status: 409, message: 'sleep' }), 'x')
     ).toBe('所在环境已休眠')
     expect(
       formatEnvFileError(new ApiClientError({ kind: 'http', status: 413, message: 'big' }), 'x')
-    ).toBe('文件超过预览限制')
+    ).toBe('文件过大，无法在线预览')
     expect(
       formatEnvFileError(new ApiClientError({ kind: 'http', status: 415, message: 'no' }), 'x')
-    ).toBe('不支持预览')
+    ).toBe('暂不支持在线预览此文件类型')
     expect(
       formatEnvFileError(new ApiClientError({ kind: 'http', status: 501, message: 'no fs' }), 'x')
     ).toBe('当前环境不支持文件浏览')
+    expect(
+      formatEnvFileError(new ApiClientError({ kind: 'network', message: 'offline' }), 'x')
+    ).toBe('网络异常，请重试')
     expect(formatEnvFileError(new Error('network blip'), '回退')).toBe('network blip')
+
+    try {
+      setLocalePreference('en')
+      expect(
+        formatEnvFileError(
+          new ApiClientError({ kind: 'http', status: 404, code: 'file_not_found', message: 'nf' }),
+          'x'
+        )
+      ).toBe('File not found or already deleted')
+      expect(
+        formatEnvFileError(new ApiClientError({ kind: 'http', status: 409, message: 'sleep' }), 'x')
+      ).toBe('Environment is sleeping')
+    } finally {
+      setLocalePreference('zh-CN')
+    }
   })
 
   it('distinguishes loading vs sleeping on cold chat open and loads containers on demand once', async () => {

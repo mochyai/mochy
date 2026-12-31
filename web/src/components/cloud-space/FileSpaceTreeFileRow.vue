@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { Quote } from '@/shared/icons'
 import { cloudEntryKey, type CloudFile } from '@/features/cloud-space'
 import { filePreviewIcon } from '@/features/file-preview'
@@ -33,6 +34,7 @@ const emit = defineEmits<{
   contextmenu: [payload: { entry: CloudFile; x: number; y: number }]
 }>()
 
+const { t } = useI18n()
 const canQuote = computed(() => !isAgentsSpacePath(props.entry.path))
 const hasSize = computed(() => Boolean(props.showSize && props.entry.size))
 
@@ -87,7 +89,7 @@ const handleContextMenu = (event: MouseEvent) => {
       data-testid="tree-file-item"
       class="tree-file-hit flex min-w-0 flex-1 items-center gap-2 rounded-md text-left"
       :class="props.subtitle ? 'min-h-10 px-2.5 py-1' : 'min-h-9 md:min-h-7 px-2'"
-      :aria-label="`预览文件 ${entry.name}`"
+      :aria-label="t('env.previewFileAria', { name: entry.name })"
       :title="formatSpaceUri(entry.path)"
       @click="emit('preview', entry)"
     >
@@ -122,8 +124,8 @@ const handleContextMenu = (event: MouseEvent) => {
       data-testid="tree-quote-file"
       class="tree-quote-btn grid h-6 w-6 place-items-center rounded-md text-ink-2 hover:bg-fill-2 hover:text-accent-ink"
       :class="{ 'is-backed': !hasSize }"
-      :title="`引用 ${entry.name} 到对话`"
-      :aria-label="`引用 ${entry.name} 到对话`"
+      :title="t('files.quoteFileToChat', { name: entry.name })"
+      :aria-label="t('files.quoteFileToChat', { name: entry.name })"
       @click.stop="emit('quote', entry)"
     >
       <Quote :size="13" aria-hidden="true" />

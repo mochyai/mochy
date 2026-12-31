@@ -4,7 +4,7 @@
       <AgentAvatar :model-id="draft.model || undefined" size="lg" class="ms-avatar-hero" />
       <div class="min-w-0 flex-1">
         <div class="ms-row-title">
-          <span>{{ draft.name.trim() || '新 Agent' }}</span>
+          <span>{{ draft.name.trim() || t('settings.agents.newAgentFallback') }}</span>
         </div>
         <div class="ms-row-sub">
           <span>{{ heroLine }}</span>
@@ -13,29 +13,31 @@
     </div>
 
     <section class="ms-group" aria-labelledby="agent-basic">
-      <div class="ms-group-head"><h3 id="agent-basic" class="ms-group-title">基本</h3></div>
+      <div class="ms-group-head">
+        <h3 id="agent-basic" class="ms-group-title">{{ t('settings.agents.basicSection') }}</h3>
+      </div>
       <div class="ms-fields">
         <label class="ms-field">
-          <span class="ms-label">名称</span>
+          <span class="ms-label">{{ t('settings.agents.nameLabel') }}</span>
           <input
             v-model="draft.name"
             class="ms-input surface-input"
             type="text"
             autocomplete="off"
-            placeholder="代码助手"
+            :placeholder="t('settings.agents.namePlaceholder')"
             :aria-invalid="!!nameError || undefined"
           />
           <p v-if="nameError" class="ms-error">{{ nameError }}</p>
         </label>
         <label class="ms-field">
-          <span class="ms-label">描述</span>
+          <span class="ms-label">{{ t('settings.agents.descLabel') }}</span>
           <input
             v-model="draft.description"
             class="ms-input surface-input"
             type="text"
-            placeholder="简要说明用途"
+            :placeholder="t('settings.agents.descPlaceholder')"
           />
-          <p class="ms-hint">主 Agent 分派子任务时据此选择。</p>
+          <p class="ms-hint">{{ t('settings.agents.descHint') }}</p>
         </label>
       </div>
     </section>
@@ -43,7 +45,7 @@
     <section class="ms-group" aria-labelledby="agent-model">
       <!-- The row picks another model; the link opens the chosen one's own page. -->
       <div class="ms-group-head">
-        <h3 id="agent-model" class="ms-group-title">模型</h3>
+        <h3 id="agent-model" class="ms-group-title">{{ t('settings.agents.modelSection') }}</h3>
         <button
           v-if="chosen"
           type="button"
@@ -51,7 +53,7 @@
           data-testid="agent-model-settings"
           @click="openModel"
         >
-          模型设置
+          {{ t('settings.agents.modelSettings') }}
         </button>
       </div>
       <div class="ms-rows">
@@ -59,22 +61,28 @@
           <AgentAvatar :model-id="draft.model || undefined" size="lg" :mark="false" />
           <span class="ms-row-main">
             <span class="ms-row-title"
-              ><span>{{ draft.model ? modelNameOf(world, draft.model) : '未选择模型' }}</span></span
+              ><span>{{
+                draft.model ? modelNameOf(world, draft.model) : t('settings.agents.unselectedModel')
+              }}</span></span
             >
             <span v-if="problem" class="ms-row-sub ms-warn">
               <AlertCircle :size="12" class="shrink-0" /><span>{{ problem }}</span>
             </span>
             <span v-else class="ms-row-sub"
-              ><span>优先 {{ sendable[0]?.channelName }}</span></span
+              ><span>{{
+                t('settings.agents.preferredChannel', { channel: sendable[0]?.channelName ?? '' })
+              }}</span></span
             >
           </span>
-          <span class="ms-row-value">{{ draft.model ? '更换' : '选择' }}</span>
+          <span class="ms-row-value">{{
+            draft.model ? t('settings.agents.change') : t('settings.agents.choose')
+          }}</span>
           <ChevronRight :size="16" class="ms-chevron" aria-hidden="true" />
         </button>
       </div>
       <div class="ms-fields mt-3">
         <div class="ms-field">
-          <span class="ms-label">思考</span>
+          <span class="ms-label">{{ t('settings.agents.thinkingLabel') }}</span>
           <template v-if="chosen && ladder.length">
             <ThinkingControl
               v-model="draft.thinking"
@@ -82,18 +90,22 @@
               :supported="ladder"
               :model-name="chosen.name"
             />
-            <p class="ms-hint">档位取自模型的思考档位设置；点击灯泡切换自动。</p>
+            <p class="ms-hint">{{ t('settings.agents.thinkingHint') }}</p>
           </template>
-          <p v-else-if="chosen" class="ms-hint">该模型无可选思考档位。</p>
-          <p v-else class="ms-hint">选择模型后可设置思考档位。</p>
+          <p v-else-if="chosen" class="ms-hint">{{ t('settings.agents.thinkingNone') }}</p>
+          <p v-else class="ms-hint">{{ t('settings.agents.thinkingNeedModel') }}</p>
         </div>
       </div>
     </section>
 
     <section class="ms-group" aria-labelledby="agent-prompt">
       <div class="ms-group-head">
-        <h3 id="agent-prompt" class="ms-group-title">系统提示词</h3>
-        <span class="text-xs tabular-nums text-ink-3">{{ draft.system_prompt.length }} 字</span>
+        <h3 id="agent-prompt" class="ms-group-title">
+          {{ t('settings.agents.systemPromptSection') }}
+        </h3>
+        <span class="text-xs tabular-nums text-ink-3">{{
+          t('settings.agents.charCount', { count: draft.system_prompt.length })
+        }}</span>
       </div>
       <div class="px-2">
         <textarea
@@ -101,7 +113,7 @@
           class="ms-input surface-input !min-h-44 !p-3"
           rows="8"
           aria-labelledby="agent-prompt"
-          placeholder="定义 Agent 的角色、工作方式与边界"
+          :placeholder="t('settings.agents.systemPromptPlaceholder')"
         ></textarea>
       </div>
     </section>
@@ -109,10 +121,15 @@
     <section class="ms-group" aria-labelledby="agent-tools">
       <div class="ms-group-head">
         <h3 id="agent-tools" class="ms-group-title tabular-nums">
-          工具 · 已选 {{ toolsChosen }}/{{ registryTools.length }}
+          {{
+            t('settings.agents.toolsTitle', {
+              selected: toolsChosen,
+              total: registryTools.length,
+            })
+          }}
         </h3>
         <button v-if="registryTools.length" type="button" class="ms-link" @click="toggleAllTools">
-          {{ allTools ? '全不选' : '全选' }}
+          {{ allTools ? t('settings.agents.deselectAll') : t('settings.agents.selectAll') }}
         </button>
       </div>
       <div
@@ -136,14 +153,18 @@
           <span class="ms-row-main truncate font-mono text-code text-ink">{{ tool }}</span>
         </button>
       </div>
-      <p v-else class="ms-group-note">暂无可用工具。</p>
+      <p v-else class="ms-group-note">{{ t('settings.agents.noTools') }}</p>
       <div
         v-if="draft.image_model"
         data-testid="agent-legacy-image-model"
         class="mt-2 flex items-center justify-between gap-3 rounded-lg bg-fill-1 px-3 py-2 text-xs text-ink-2"
       >
         <span class="min-w-0 truncate">
-          旧版专属画图模型：{{ modelNameOf(world, draft.image_model) }}
+          {{
+            t('settings.agents.legacyImageModel', {
+              name: modelNameOf(world, draft.image_model),
+            })
+          }}
         </span>
         <button
           type="button"
@@ -151,7 +172,7 @@
           data-testid="clear-legacy-image-model"
           @click="draft.image_model = ''"
         >
-          改用全局默认
+          {{ t('settings.agents.useGlobalDefault') }}
         </button>
       </div>
     </section>
@@ -159,7 +180,12 @@
     <section class="ms-group" aria-labelledby="agent-skills">
       <div class="ms-group-head">
         <h3 id="agent-skills" class="ms-group-title tabular-nums">
-          技能 · 已选 {{ skillsChosen }}/{{ registrySkills.length }}
+          {{
+            t('settings.agents.skillsTitle', {
+              selected: skillsChosen,
+              total: registrySkills.length,
+            })
+          }}
         </h3>
       </div>
       <div v-if="registrySkills.length" class="ms-rows" role="group" aria-labelledby="agent-skills">
@@ -187,9 +213,7 @@
       </div>
       <p class="ms-group-note">
         {{
-          registrySkills.length
-            ? '勾选的技能由 Agent 按需加载；未勾选的技能对此 Agent 不可用。'
-            : '暂无可用技能。'
+          registrySkills.length ? t('settings.agents.skillsNote') : t('settings.agents.noSkills')
         }}
       </p>
     </section>
@@ -235,7 +259,7 @@
               ><span class="font-mono text-code">{{ row.name }}</span></span
             >
             <span v-if="row.missing" class="ms-row-sub"
-              ><span>已不存在（取消勾选即可移除）</span></span
+              ><span>{{ t('settings.agents.memoryMissing') }}</span></span
             >
             <span v-else-if="row.description" class="ms-row-sub"
               ><span>{{ row.description }}</span></span
@@ -253,7 +277,7 @@
           v-if="!fixedVeil"
           class="col-start-1 row-start-1"
           :style="memoryOff ? undefined : hidden"
-          >记忆已关闭，开启后生效。</span
+          >{{ t('settings.agents.memoryOff') }}</span
         >
       </p>
     </section>
@@ -267,7 +291,9 @@
       :data-veiled="envPolicyVeil || undefined"
     >
       <div class="ms-group-head">
-        <h3 id="agent-env-policy" class="ms-group-title">执行环境</h3>
+        <h3 id="agent-env-policy" class="ms-group-title">
+          {{ t('settings.agents.envPolicySection') }}
+        </h3>
       </div>
       <div class="ms-rows">
         <div
@@ -276,9 +302,9 @@
           :data-unavailable="envPolicyLocked || undefined"
         >
           <div class="min-w-0">
-            <span class="text-sm text-ink">默认锁定环境</span>
+            <span class="text-sm text-ink">{{ t('settings.agents.defaultLockTitle') }}</span>
             <p class="mt-1 max-w-md text-xs text-ink-2">
-              新会话开局使用独立沙箱并开启环境锁定：不可申请或切换至未挂载的电脑或常驻虚拟环境（可新建临时沙箱），文件空间仅可读不可写。
+              {{ t('settings.agents.defaultLockDesc') }}
             </p>
           </div>
           <button
@@ -288,7 +314,7 @@
             data-testid="agent-default-lock-switch"
             :aria-checked="draft.envPolicy === 'isolated'"
             :aria-disabled="envPolicyLocked || undefined"
-            aria-label="默认锁定环境"
+            :aria-label="t('settings.agents.defaultLockTitle')"
             :aria-describedby="envPolicyNote ? 'agent-env-policy-note' : undefined"
             @click="toggleDefaultLock"
           />
@@ -302,17 +328,19 @@
     <section v-if="agent" class="ms-group">
       <p v-if="removeError" role="alert" class="ms-error mx-2 mb-2">{{ removeError }}</p>
       <button type="button" class="ms-btn ms-btn-lg ms-btn-danger" @click="remove">
-        <Trash2 :size="16" />删除 Agent
+        <Trash2 :size="16" />{{ t('settings.agents.deleteButton') }}
       </button>
     </section>
 
     <SaveBar
       :shown="creating || dirty"
-      :label="creating ? '添加 Agent' : '未保存的修改'"
-      :message="blocker || (creating ? '' : '有未保存的修改')"
+      :label="creating ? t('settings.agents.addAgent') : t('settings.agents.unsavedLabel')"
+      :message="blocker || (creating ? '' : t('settings.agents.unsavedMessage'))"
       :error="error"
-      :save-label="creating ? '添加' : '保存'"
-      :cancel-label="creating ? '取消' : '放弃'"
+      :save-label="creating ? t('settings.agents.addAction') : t('settings.agents.saveAction')"
+      :cancel-label="
+        creating ? t('settings.agents.cancelAction') : t('settings.agents.discardAction')
+      "
       :disabled="!!blocker || saving"
       @save="save"
       @cancel="creating ? cancel() : reset()"
@@ -328,7 +356,9 @@
 
   <div v-else class="ms-body">
     <p class="px-3 py-8 text-center text-sm text-ink-3">
-      {{ isLoading || !loaded ? '正在加载…' : '此 Agent 不存在或已删除。' }}
+      {{
+        isLoading || !loaded ? t('settings.agents.loading') : t('settings.agents.notFoundOrDeleted')
+      }}
     </p>
   </div>
 </template>
@@ -338,6 +368,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { AlertCircle, Check, ChevronRight, Trash2 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import ThinkingControl from '@/components/chat/agent/ThinkingControl.vue'
 import {
@@ -374,6 +405,7 @@ import ModelPickerSheet from './ModelPickerSheet.vue'
 const props = defineProps<{ id?: string }>()
 const creating = computed(() => !props.id)
 
+const { t } = useI18n()
 const nav = useSettingsNav()
 const router = useRouter()
 const store = useAgentStore()
@@ -463,14 +495,18 @@ const chosen = computed(() => world.value.catalog.find((m) => m.id === draft.val
 const openModel = () => router.push(settingsLocation('models', draft.value.model))
 const ladder = computed(() => (chosen.value ? ladderOf(chosen.value) : []))
 const problem = computed(() =>
-  draft.value.model ? sendProblem(world.value, draft.value.model) : '未选择模型，请选择'
+  draft.value.model
+    ? sendProblem(world.value, draft.value.model)
+    : t('settings.agents.noModelSelected')
 )
 const sendable = computed(() => sendableRoutes(world.value, draft.value.model))
 
 const heroLine = computed(() => {
   const d = draft.value
   const line = agentSummary(world.value, d)
-  return d.skills.length ? `${line} · ${d.skills.length} 个技能` : line
+  return d.skills.length
+    ? t('settings.agents.skillCountSuffix', { summary: line, count: d.skills.length })
+    : line
 })
 
 // Counted against what the server offers now: a tool it no longer has is not one chosen.
@@ -500,9 +536,9 @@ const memoryRows = computed(() => memoryRowsOf(memorySections.value, draft.value
 // no count is given.
 const memoryTitle = computed(() => {
   const listed = memorySections.value
-  if (!listed) return '记忆分区'
+  if (!listed) return t('settings.agents.memorySection')
   const chosen = listed.filter((s) => draft.value.memory_sections.includes(s.name)).length
-  return `记忆分区 · 已选 ${chosen}/${listed.length}`
+  return t('settings.agents.memorySectionCount', { selected: chosen, total: listed.length })
 })
 // Veils that hold for this page as it is; the user's switch can turn while it is open.
 const fixedVeil = computed(() => {
@@ -519,12 +555,13 @@ const memoryLocked = computed(
 )
 const hasFileTools = computed(() => draft.value.tools.some((t) => t === 'runner' || t === 'fs'))
 const memoryNote = computed(() => {
-  if (fixedVeil.value === 'chat') return 'Chat 模式不读取记忆。'
-  if (fixedVeil.value === 'deployment') return '此部署未开启记忆。'
-  if (memorySectionsFailed.value) return '未能读取分区列表，已勾选的分区照常保存。'
-  if (memorySections.value?.length === 0) return '还没有分区，记忆整理时会自动生成。'
-  const loads = '勾选的分区会在对话开始时载入摘要。'
-  return hasFileTools.value ? `${loads}其余分区可按需读取。` : loads
+  if (fixedVeil.value === 'chat') return t('settings.agents.memoryNoteChat')
+  if (fixedVeil.value === 'deployment') return t('settings.agents.memoryNoteDeployment')
+  if (memorySectionsFailed.value) return t('settings.agents.memoryNoteFailed')
+  if (memorySections.value?.length === 0) return t('settings.agents.memoryNoteEmpty')
+  return hasFileTools.value
+    ? t('settings.agents.memoryNoteLoadsOnDemand')
+    : t('settings.agents.memoryNoteLoads')
 })
 const hidden = { visibility: 'hidden' } as const
 
@@ -536,10 +573,9 @@ const envPolicyVeil = computed(() => {
 })
 const envPolicyLocked = computed(() => !!envPolicyVeil.value || !capabilities.loaded)
 const envPolicyNote = computed(() => {
-  if (envPolicyVeil.value === 'chat') return 'Chat 模式不调用工具，不使用执行环境。'
-  if (envPolicyVeil.value === 'deployment')
-    return '默认锁定环境需要沙箱部署，当前部署未启用沙箱；已保存的设置照常保留。'
-  if (!capabilities.loaded) return '正在读取部署能力，已保存的设置照常保留。'
+  if (envPolicyVeil.value === 'chat') return t('settings.agents.envPolicyChat')
+  if (envPolicyVeil.value === 'deployment') return t('settings.agents.envPolicyDeployment')
+  if (!capabilities.loaded) return t('settings.agents.envPolicyLoading')
   return ''
 })
 const toggleDefaultLock = () => {
@@ -557,9 +593,12 @@ const modelMissing = computed(
 )
 // What keeps it from being saved, said where the disabled button is.
 const blocker = computed(() => {
-  if (!draft.value.name.trim()) return creating.value ? '填写名称后可添加' : '名称不能为空'
+  if (!draft.value.name.trim())
+    return creating.value
+      ? t('settings.agents.blockerNeedNameCreate')
+      : t('settings.agents.blockerNeedName')
   if (nameIssue.value) return nameIssue.value
-  if (modelMissing.value) return '请选择模型'
+  if (modelMissing.value) return t('settings.agents.blockerNeedModel')
   return ''
 })
 
@@ -576,7 +615,7 @@ const save = async () => {
       nav.up()
     } else {
       if (baseVersion.value === null || !props.id) {
-        error.value = 'Agent 版本信息缺失，请刷新后重试'
+        error.value = t('settings.agents.versionMissing')
         return
       }
       await editAgent(props.id, { ...req, version: baseVersion.value, mode: baseMode.value })
@@ -585,7 +624,11 @@ const save = async () => {
   } catch (err) {
     done.value = false
     error.value =
-      agentConflictMessage(err) ?? errorText(creating.value ? '未能添加 Agent' : '未能保存', err)
+      agentConflictMessage(err) ??
+      errorText(
+        creating.value ? t('settings.agents.addFailed') : t('settings.agents.saveFailed'),
+        err
+      )
   } finally {
     saving.value = false
   }
@@ -598,9 +641,9 @@ const remove = async () => {
   if (!a) return
   const version = a.version
   const ok = await confirmAction({
-    title: `删除「${a.name}」？`,
-    body: '删除后无法恢复。',
-    confirm: '删除 Agent',
+    title: t('settings.agents.deleteConfirmTitle', { name: a.name }),
+    body: t('settings.agents.deleteConfirmBody'),
+    confirm: t('settings.agents.deleteButton'),
     danger: true,
   })
   if (!ok) return
@@ -611,7 +654,7 @@ const remove = async () => {
     nav.up()
   } catch (err) {
     done.value = false
-    removeError.value = errorText('未能删除 Agent', err)
+    removeError.value = errorText(t('settings.agents.deleteFailed'), err)
   }
 }
 </script>

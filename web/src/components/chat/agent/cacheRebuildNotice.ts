@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { WorkMode } from '@/features/agent/sessionTypes'
 import type { Message } from '@/features/chat/types'
 import type { HeaderNotice } from '../notice/ChatHeaderNotice.vue'
@@ -23,14 +24,14 @@ export function resolveCacheRebuildNotice(input: CacheRebuildNoticeInput): Heade
     return null
   }
   if (input.draftInstructionsHash !== input.activeInstructionsHash.toLowerCase()) {
-    return { kind: 'warning', message: '提示词已变更，下次发送将重建上下文缓存' }
+    return { kind: 'warning', message: t('chatUi.cacheRebuild.promptChanged') }
   }
   if (input.activeEpochHasMemory) {
     const lastRunMode = input.messages.findLast(
       (m) => m.role === 'assistant' && m.mode && !m.hidden
     )?.mode
     if (lastRunMode && input.draftMode !== lastRunMode) {
-      return { kind: 'warning', message: '模式切换将变更记忆上下文，下次发送将重建上下文缓存' }
+      return { kind: 'warning', message: t('chatUi.cacheRebuild.modeChanged') }
     }
   }
   return null

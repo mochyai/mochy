@@ -30,7 +30,6 @@ vi.mock('@/shared/api/sse', () => ({
     ensureCompleted: vi.fn(),
   })),
   streamSse: mockStreamSse,
-  CHAT_STREAM_INTERRUPTED_MESSAGE: 'interrupted',
 }))
 
 import {

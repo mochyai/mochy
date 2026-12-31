@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { formatPercent, formatTokens, type ConversationUsage } from '@/features/chat/usage'
 import { Database } from '@/shared/icons'
 
@@ -13,14 +14,20 @@ const label = computed(() => {
   const used = formatTokens(u.context)
   const parts = [
     u.share !== undefined && u.limit
-      ? `上下文已用 ${used} / ${formatTokens(u.limit)}（${formatPercent(u.share)}）`
-      : `上下文已用 ${used}`,
+      ? t('chatUi.context.usedWithLimit', {
+          used,
+          limit: formatTokens(u.limit),
+          share: formatPercent(u.share),
+        })
+      : t('chatUi.context.used', { used }),
   ]
   if (u.threshold && u.window && u.threshold < u.window) {
-    parts.push(`模型窗口 ${formatTokens(u.window)}`)
+    parts.push(t('chatUi.context.modelWindow', { window: formatTokens(u.window) }))
   }
-  if (u.cacheRate !== undefined) parts.push(`缓存命中 ${formatPercent(u.cacheRate)}`)
-  return parts.join('，')
+  if (u.cacheRate !== undefined) {
+    parts.push(t('chatUi.context.cacheRate', { rate: formatPercent(u.cacheRate) }))
+  }
+  return parts.join(t('common.commaSep'))
 })
 const R = 4.75
 const C = 2 * Math.PI * R

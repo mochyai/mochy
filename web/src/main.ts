@@ -10,6 +10,7 @@ import { createPinia } from 'pinia'
 import { useApiConfigStore } from '@/shared/stores/apiConfigStore'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { initVisualViewportFix } from '@/shared/composables/useVisualViewport'
+import { initLocale } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import {
   isClientExecutorAllowed,
@@ -43,6 +44,7 @@ useApiConfigStore(pinia)
 // Theme must be initialized once at app bootstrap. Otherwise some navigation flows can render
 // without the `dark` class applied, causing the whole page to look "white".
 const prefStore = usePreferenceStore(pinia)
+initLocale()
 prefStore.initTheme()
 const { mermaid } = configureMarkdown(prefStore.isDark)
 

@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { UserMachine } from '../types'
 
 // Whether a computer can send a provider's model requests right now. Its
@@ -10,7 +11,13 @@ export const modelRequestState = (m: UserMachine): ModelRequestState => {
 }
 
 export const modelRequestStateLabel: Record<ModelRequestState, string> = {
-  ready: '在线',
-  offline: '离线',
-  upgrade: '需升级客户端',
+  get ready() {
+    return t('devices.online')
+  },
+  get offline() {
+    return t('devices.offline')
+  },
+  get upgrade() {
+    return t('devices.upgradeClient')
+  },
 }

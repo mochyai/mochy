@@ -108,6 +108,10 @@ func configureAppOptions(opts *application.Options, stateDir string) {
 // process, which signal.Serve already drains without showing a quit prompt.
 func sessionEnding() (time.Duration, bool) { return 0, false }
 
+// osPreferredLanguage relies on POSIX locale environment variables handled by
+// resolveDesktopLocale on Linux desktop sessions.
+func osPreferredLanguage() string { return "" }
+
 type linuxFrame struct {
 	X         int  `json:"x,omitempty"`
 	Y         int  `json:"y,omitempty"`

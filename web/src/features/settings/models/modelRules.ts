@@ -14,6 +14,7 @@ import { bindingKey, heldBy } from '@/features/provider/bindings'
 import type { UserMachine } from '@/features/machines/types'
 import { channelBlocked } from '@/features/settings/channels/channelRules'
 import { closeness, sureMatch, type Named } from '@/features/settings/channels/modelMatch'
+import { t } from '@/shared/i18n'
 
 /** What the rules read: the channels in the order tried, the model list, the computers. */
 export interface ModelWorld {
@@ -57,7 +58,9 @@ export const routesFor = (world: ModelWorld, modelId: string): Route[] => {
           channelName: e.official.name,
           official: true,
           apiModelId: modelId,
-          blocked: officialChannelExhausted(e.official) ? '渠道余额已用尽' : '',
+          blocked: officialChannelExhausted(e.official)
+            ? t('settings.models.channelBalanceExhausted')
+            : '',
         })
       continue
     }
@@ -88,13 +91,15 @@ export const sendableRoutes = (world: ModelWorld, modelId: string) =>
 
 /** Why a request for the model cannot be sent now; '' when it can. */
 export const sendProblem = (world: ModelWorld, modelId: string): string => {
-  if (!world.catalog.some((m) => m.id === modelId)) return '模型已删除，请重新选择'
+  if (!world.catalog.some((m) => m.id === modelId)) return t('settings.models.deletedReselect')
   const routes = routesFor(world, modelId)
   const first = routes[0]
-  if (!first) return '无可用渠道'
+  if (!first) return t('settings.models.noAvailableChannel')
   if (routes.some((r) => !r.blocked)) return ''
   const channels = new Set(routes.map((r) => r.channelId))
-  return channels.size > 1 ? `${channels.size} 个渠道均不可用` : `「${first.channelName}」不可用`
+  return channels.size > 1
+    ? t('settings.models.allChannelsUnavailable', { count: channels.size })
+    : t('settings.models.channelUnavailable', { name: first.channelName })
 }
 
 /** What a new agent starts on: the first model in the list that can be sent now. */
@@ -105,7 +110,7 @@ export const firstUsableModel = (world: ModelWorld) =>
 export const viaLabel = (routes: Route[]) => {
   const names = [...new Set(routes.map((r) => r.channelName))]
   return names.length > 3
-    ? `${names.slice(0, 3).join(' · ')} 等 ${names.length} 个`
+    ? t('settings.models.viaMore', { names: names.slice(0, 3).join(' · '), count: names.length })
     : names.join(' · ')
 }
 
@@ -264,7 +269,10 @@ export const presetSummary = (p: Pick<ModelPreset, 'contextWindow' | 'sweetSpot'
   if (!p.contextWindow) return ''
   const sweet = sweetCompactionThreshold(p.contextWindow, undefined, p.contextWindow, p.sweetSpot)
   return sweet
-    ? `${tokensLabel(p.contextWindow)} · 甜点 ${tokensLabel(sweet)}`
+    ? t('settings.models.presetSweetSummary', {
+        window: tokensLabel(p.contextWindow),
+        sweet: tokensLabel(sweet),
+      })
     : tokensLabel(p.contextWindow)
 }
 
@@ -278,16 +286,16 @@ export const compactionThresholdProblem = (
   windowTokens?: number | null
 ): string => {
   if (mode !== 'custom') return ''
-  if (!Number.isFinite(threshold) || threshold <= 0) return '请设置大于 0 的压缩阈值'
+  if (!Number.isFinite(threshold) || threshold <= 0) return t('settings.models.compactionGtZero')
   if (windowTokens && windowTokens > 0 && threshold > windowTokens) {
-    return `不能超过模型上下文窗口（${tokensLabel(windowTokens)}）`
+    return t('settings.models.compactionExceedsWindow', { window: tokensLabel(windowTokens) })
   }
   return ''
 }
 
 /** Why a model ID cannot be created; '' when it can. */
 export const modelIdProblem = (id: string, catalog: Pick<CatalogModel, 'id'>[]) => {
-  if (!id) return '请填写模型 ID'
-  if (/\s/.test(id)) return '模型 ID 不能包含空格'
-  return catalog.some((m) => m.id === id) ? '该模型 ID 已存在' : ''
+  if (!id) return t('settings.models.idRequired')
+  if (/\s/.test(id)) return t('settings.models.idNoSpace')
+  return catalog.some((m) => m.id === id) ? t('settings.models.idExists') : ''
 }

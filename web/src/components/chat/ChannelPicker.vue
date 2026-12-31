@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronDown } from '@/shared/icons'
 import { routeHopReasonLabel, type RouteHop } from '@/features/provider/types'
 
@@ -47,10 +48,13 @@ const toggle = async () => {
 const close = () => (open.value = false)
 const isCurrent = (h: RouteHop) =>
   props.currentId ? h.providerId === props.currentId : h.providerName === props.current
+const isFailed = (h: RouteHop) =>
+  !isCurrent(h) && h.available && props.failed.includes(h.providerName)
 const note = (h: RouteHop) => {
-  if (isCurrent(h)) return '当前'
-  if (!h.available) return h.reason ? routeHopReasonLabel[h.reason] : '不可用'
-  return props.failed.includes(h.providerName) ? '刚失败' : ''
+  if (isCurrent(h)) return t('chatUi.channelPicker.current')
+  if (!h.available)
+    return h.reason ? routeHopReasonLabel[h.reason] : t('chatUi.channelPicker.unavailable')
+  return props.failed.includes(h.providerName) ? t('chatUi.channelPicker.justFailed') : ''
 }
 const pickable = (h: RouteHop) => h.available && !isCurrent(h)
 const pick = (h: RouteHop) => {
@@ -102,7 +106,7 @@ onBeforeUnmount(() => {
     :aria-expanded="open"
     @click="toggle"
   >
-    指定渠道
+    {{ t('chatUi.channelPicker.trigger') }}
     <ChevronDown class="w-3 h-3" />
   </button>
   <Teleport to="body">
@@ -114,11 +118,18 @@ onBeforeUnmount(() => {
         :class="at.up ? '-translate-y-full' : ''"
         :style="{ left: `${at.left}px`, top: `${at.top}px`, width: `${WIDTH}px` }"
       >
-        <p v-if="!hops" class="px-3 py-2 text-meta text-ink-2">正在读取渠道…</p>
-        <p v-else-if="!hops.length" class="px-3 py-2 text-meta text-ink-2">
-          这个模型没有可选的渠道
+        <p v-if="!hops" class="px-3 py-2 text-meta text-ink-2">
+          {{ t('chatUi.channelPicker.loading') }}
         </p>
-        <div v-else role="listbox" aria-label="渠道" class="space-y-0.5">
+        <p v-else-if="!hops.length" class="px-3 py-2 text-meta text-ink-2">
+          {{ t('chatUi.channelPicker.empty') }}
+        </p>
+        <div
+          v-else
+          role="listbox"
+          :aria-label="t('chatUi.channelPicker.listAria')"
+          class="space-y-0.5"
+        >
           <button
             v-for="h in hops"
             :key="h.providerId"
@@ -137,7 +148,7 @@ onBeforeUnmount(() => {
             <span
               v-if="note(h)"
               class="shrink-0 text-label-sm"
-              :class="note(h) === '刚失败' ? 'text-danger-ink' : 'text-ink-2'"
+              :class="isFailed(h) ? 'text-danger-ink' : 'text-ink-2'"
               >{{ note(h) }}</span
             >
           </button>

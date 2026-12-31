@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { RotateCcw, SlidersHorizontal } from '@/shared/icons'
 import {
   countActiveImageParams,
@@ -27,11 +28,21 @@ const groups = computed(() => {
   const max = maxImageOutputs(caps)
   const counts = max > 1 ? Array.from({ length: max }, (_, i) => i + 1) : []
   const options = [
-    { key: 'aspect_ratio', label: '比例', title: '画面比例', values: caps.aspect_ratios },
-    { key: 'resolution', label: '分辨率', values: caps.resolutions },
-    { key: 'n', label: '数量', title: '生成数量', values: counts },
-    { key: 'quality', label: '画质', values: caps.qualities },
-    { key: 'background', label: '背景', values: caps.backgrounds },
+    {
+      key: 'aspect_ratio',
+      label: t('session.image.paramAspect'),
+      title: t('session.image.paramAspectTitle'),
+      values: caps.aspect_ratios,
+    },
+    { key: 'resolution', label: t('session.image.paramResolution'), values: caps.resolutions },
+    {
+      key: 'n',
+      label: t('session.image.paramCount'),
+      title: t('session.image.paramCountTitle'),
+      values: counts,
+    },
+    { key: 'quality', label: t('session.image.paramQuality'), values: caps.qualities },
+    { key: 'background', label: t('session.image.paramBackground'), values: caps.backgrounds },
   ] as const
   return options.filter((group) => group.values?.length)
 })
@@ -41,10 +52,12 @@ const summaryText = computed(() => formatImageParamsSummary(params.value))
 const compactSummary = computed(() => {
   if (activeCount.value === 0) return ''
   if (activeCount.value === 1) return summaryText.value
-  return `${activeCount.value} 项`
+  return t('session.image.activeParamCount', { count: activeCount.value })
 })
 const spokenLabel = computed(() =>
-  summaryText.value ? `画图参数：${summaryText.value}` : '画图参数：自动'
+  summaryText.value
+    ? t('session.image.paramsTitleWithSummary', { summary: summaryText.value })
+    : t('session.image.paramsTitleAuto')
 )
 
 function updateParam<K extends keyof ImageParams>(key: K, value: ImageParams[K] | undefined) {
@@ -128,7 +141,9 @@ onBeforeUnmount(() => {
       @click="toggle"
     >
       <SlidersHorizontal :size="14" class="shrink-0" />
-      <span class="image-params-label-full truncate">{{ summaryText || '画图参数' }}</span>
+      <span class="image-params-label-full truncate">{{
+        summaryText || t('session.image.paramsLabel')
+      }}</span>
       <span v-if="compactSummary" class="image-params-label-mid truncate">{{
         compactSummary
       }}</span>
@@ -142,11 +157,13 @@ onBeforeUnmount(() => {
         class="image-params-popover workspace-popover"
         data-testid="image-params-popover"
         role="group"
-        aria-label="画图参数"
+        :aria-label="t('session.image.paramsLabel')"
       >
         <div class="image-params-head">
           <div class="min-w-0 flex-1">
-            <strong class="block text-xs font-medium text-ink">画图参数</strong>
+            <strong class="block text-xs font-medium text-ink">{{
+              t('session.image.paramsLabel')
+            }}</strong>
             <span v-if="modelName" class="block truncate text-meta text-ink-3">{{
               modelName
             }}</span>
@@ -155,8 +172,8 @@ onBeforeUnmount(() => {
             type="button"
             data-testid="image-params-reset"
             class="image-params-reset"
-            aria-label="重置为自动"
-            title="全部恢复自动"
+            :aria-label="t('session.image.resetAutoAria')"
+            :title="t('session.image.resetAutoTitle')"
             :disabled="activeCount === 0"
             @click="resetAll"
           >
@@ -180,7 +197,7 @@ onBeforeUnmount(() => {
                 :aria-checked="group.key === 'n' ? params.n === undefined : !params[group.key]"
                 @click="updateParam(group.key, undefined)"
               >
-                自动
+                {{ t('session.image.auto') }}
               </button>
               <button
                 v-for="value in group.values"
@@ -195,7 +212,7 @@ onBeforeUnmount(() => {
                   group.key === 'background'
                     ? imageBackgroundLabel(String(value))
                     : group.key === 'n'
-                      ? `${value} 张`
+                      ? t('session.image.countLabel', { count: value })
                       : value
                 }}
               </button>

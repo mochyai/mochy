@@ -59,6 +59,7 @@ type cardAction struct {
 // connectCardData drives rendering of the built-in connection card.
 type connectCardData struct {
 	Mode         cardMode
+	Locale       desktopLocale
 	CurrentURL   string
 	DefaultURL   string
 	ErrorMessage string
@@ -71,7 +72,7 @@ func newCardNonce() string {
 }
 
 var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctype html>
-<html lang="zh-CN">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -202,22 +203,22 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
     {{if .ErrorMessage}}<div class="error-box" id="err-box">{{.ErrorMessage}}</div>{{end}}
     {{if .ShowAuthActions}}
     <div class="actions">
-      <button type="button" class="primary" id="btn-reopen-auth">重新打开浏览器</button>
-      <button type="button" class="secondary" id="btn-in-window-auth">改用窗口内登录</button>
-      <button type="button" class="secondary" id="btn-edit-server">修改服务端地址</button>
-      <button type="button" class="ghost" id="btn-local">切换到本地独立模式</button>
+      <button type="button" class="primary" id="btn-reopen-auth">{{.ReopenBrowserLabel}}</button>
+      <button type="button" class="secondary" id="btn-in-window-auth">{{.InWindowAuthLabel}}</button>
+      <button type="button" class="secondary" id="btn-edit-server">{{.EditServerLabel}}</button>
+      <button type="button" class="ghost" id="btn-local">{{.SwitchLocalLabel}}</button>
     </div>
     {{else}}
     <form id="connect-form" novalidate>
-      <label for="server-url">服务端地址</label>
+      <label for="server-url">{{.ServerLabel}}</label>
       <input id="server-url" name="url" type="url" autocomplete="off" spellcheck="false"
              placeholder="https://mochy.example.com" value="{{.CurrentURL}}" autofocus>
       <div class="hint" id="hint"></div>
       <div class="actions">
         <button type="submit" class="primary">{{.PrimaryLabel}}</button>
-        {{if .ShowRestore}}<button type="button" class="secondary" id="btn-restore">恢复默认地址</button>{{end}}
-        {{if .ShowCancel}}<button type="button" class="secondary" id="btn-cancel">取消</button>{{end}}
-        {{if .ShowLocal}}<button type="button" class="ghost" id="btn-local">切换到本地独立模式</button>{{end}}
+        {{if .ShowRestore}}<button type="button" class="secondary" id="btn-restore">{{.RestoreDefaultLabel}}</button>{{end}}
+        {{if .ShowCancel}}<button type="button" class="secondary" id="btn-cancel">{{.CancelLabel}}</button>{{end}}
+        {{if .ShowLocal}}<button type="button" class="ghost" id="btn-local">{{.SwitchLocalLabel}}</button>{{end}}
       </div>
     </form>
     {{end}}
@@ -227,27 +228,39 @@ var connectCardTmpl = template.Must(template.New("connect-card").Parse(`<!doctyp
 </html>`))
 
 type connectCardView struct {
-	Title           string
-	Heading         string
-	Subtitle        string
-	CurrentURL      string
-	ErrorMessage    string
-	PrimaryLabel    string
-	ShowAuthActions bool
-	ShowRestore     bool
-	ShowCancel      bool
-	ShowLocal       bool
-	InitScript      template.JS
+	Lang                string
+	Title               string
+	Heading             string
+	Subtitle            string
+	CurrentURL          string
+	ErrorMessage        string
+	ServerLabel         string
+	PrimaryLabel        string
+	ReopenBrowserLabel  string
+	InWindowAuthLabel   string
+	EditServerLabel     string
+	SwitchLocalLabel    string
+	RestoreDefaultLabel string
+	CancelLabel         string
+	ShowAuthActions     bool
+	ShowRestore         bool
+	ShowCancel          bool
+	ShowLocal           bool
+	InitScript          template.JS
 }
 
 // connectCardScript builds the initialization script embedded in the built-in
 // connection card HTML served via Wails' in-memory host page handler.
-func connectCardScript(nonce string) (string, error) {
+func connectCardScript(nonce, emptyHint string) (string, error) {
 	nonceJSON, err := json.Marshal(nonce)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`(function(NONCE) {
+	hintJSON, err := json.Marshal(emptyHint)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`(function(NONCE, EMPTY_HINT) {
   `+desktopPostHelperJS+`
   var form = document.getElementById('connect-form');
   if (form) {
@@ -257,7 +270,7 @@ func connectCardScript(nonce string) (string, error) {
       e.preventDefault();
       var raw = (input.value || '').trim();
       if (!raw) {
-        hint.textContent = '请输入服务端地址';
+        hint.textContent = EMPTY_HINT;
         input.focus();
         return;
       }
@@ -277,43 +290,52 @@ func connectCardScript(nonce string) (string, error) {
   bind('btn-reopen-auth', 'reopen-auth');
   bind('btn-in-window-auth', 'in-window-auth');
   bind('btn-edit-server', 'edit-server');
-})(%s);`, nonceJSON), nil
+})(%s, %s);`, nonceJSON, hintJSON), nil
 }
 
 // renderConnectCard renders the self-contained HTML for the built-in
 // connection card.
 func renderConnectCard(d connectCardData) (string, error) {
-	script, err := connectCardScript(d.Nonce)
+	cp := copyForLocale(d.Locale)
+	script, err := connectCardScript(d.Nonce, cp.CardServerHint)
 	if err != nil {
 		return "", err
 	}
 	v := connectCardView{
-		Title:        "Mochy",
-		CurrentURL:   d.CurrentURL,
-		ErrorMessage: d.ErrorMessage,
-		ShowRestore:  d.DefaultURL != "" && d.DefaultURL != d.CurrentURL,
-		InitScript:   template.JS(script),
+		Lang:                cp.Lang,
+		Title:               "Mochy",
+		CurrentURL:          d.CurrentURL,
+		ErrorMessage:        d.ErrorMessage,
+		ServerLabel:         cp.CardServerLabel,
+		ReopenBrowserLabel:  cp.CardReopenBrowser,
+		InWindowAuthLabel:   cp.CardInWindowAuth,
+		EditServerLabel:     cp.CardEditServer,
+		SwitchLocalLabel:    cp.CardSwitchLocal,
+		RestoreDefaultLabel: cp.CardRestoreDefault,
+		CancelLabel:         cp.Cancel,
+		ShowRestore:         d.DefaultURL != "" && d.DefaultURL != d.CurrentURL,
+		InitScript:          template.JS(script),
 	}
 	switch d.Mode {
 	case cardModeEdit:
-		v.Heading = "修改服务端地址"
-		v.Subtitle = "更改在线模式连接的 Mochy 服务端地址，保存后立即重新连接。"
-		v.PrimaryLabel = "保存并连接"
+		v.Heading = cp.CardEditHeading
+		v.Subtitle = cp.CardEditSubtitle
+		v.PrimaryLabel = cp.CardEditPrimary
 		v.ShowCancel = true
 	case cardModeError:
-		v.Heading = "无法连接到服务端"
-		v.Subtitle = "请检查网络或服务端地址后重试，也可以先切换到本地独立模式。"
-		v.PrimaryLabel = "重试连接"
+		v.Heading = cp.CardErrorHeading
+		v.Subtitle = cp.CardErrorSubtitle
+		v.PrimaryLabel = cp.CardErrorPrimary
 		v.ShowLocal = true
 	case cardModeAuth:
-		v.Heading = "在浏览器中完成登录"
-		v.Subtitle = "已在系统默认浏览器打开登录页，支持 Touch ID 指纹与通行密钥；登录完成后将自动回到 Mochy。"
+		v.Heading = cp.CardAuthHeading
+		v.Subtitle = cp.CardAuthSubtitle
 		v.ShowAuthActions = true
 		v.ShowRestore = false
 	default:
-		v.Heading = "连接到 Mochy 服务端"
-		v.Subtitle = "输入你的 Mochy 服务端地址进入在线模式，或使用本地独立模式。"
-		v.PrimaryLabel = "连接"
+		v.Heading = cp.CardSetupHeading
+		v.Subtitle = cp.CardSetupSubtitle
+		v.PrimaryLabel = cp.CardSetupPrimary
 		v.ShowLocal = true
 	}
 	var b strings.Builder

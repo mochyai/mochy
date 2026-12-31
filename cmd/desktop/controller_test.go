@@ -48,8 +48,8 @@ func TestWindowTitleFor(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := windowTitleFor(tt.mode, tt.url, tt.defURL, tt.onCard, tt.cm); got != tt.want {
-				t.Fatalf("windowTitleFor = %q, want %q", got, tt.want)
+			if got := windowTitleForLocale(localeZhCN, tt.mode, tt.url, tt.defURL, tt.onCard, tt.cm); got != tt.want {
+				t.Fatalf("windowTitleForLocale = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -58,6 +58,7 @@ func TestWindowTitleFor(t *testing.T) {
 func TestMenuSnapshotLabels(t *testing.T) {
 	t.Parallel()
 	s := menuSnapshot{
+		Locale:          localeZhCN,
 		Mode:            modeWeb,
 		WebURL:          "https://srv.example.com:8443",
 		ExecutorEnabled: true,
@@ -161,6 +162,7 @@ func newTestController(t *testing.T, st *shellState, defURL string) (*controller
 	w := &windows{
 		ctx:      ctx,
 		stop:     cancel,
+		locale:   localeZhCN,
 		started:  make(chan struct{}),
 		ended:    make(chan struct{}),
 		stopped:  make(chan struct{}),

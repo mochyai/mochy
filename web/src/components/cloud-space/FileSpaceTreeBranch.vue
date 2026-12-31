@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ChevronDown } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { useUploadTitle } from './useUploadTitle'
 import Collapse from '@/shared/ui/Collapse.vue'
 import { cloudEntryKey, type CloudFile } from '@/features/cloud-space'
@@ -32,6 +33,7 @@ const emit = defineEmits<{
   contextMenuEntry: [payload: { entry: CloudFile; x: number; y: number }]
 }>()
 
+const { t } = useI18n()
 const sessionTitle = useUploadTitle(() => props.folder)
 const folderPath = computed(() => normalizeSpacePath(props.folder.path))
 const isActive = computed(() => !props.inChat && props.activePath === folderPath.value)
@@ -86,7 +88,7 @@ const onFolderContextMenu = (event: MouseEvent) => {
         v-if="hasKnownChildren"
         type="button"
         class="tree-chevron-btn grid h-11 w-11 md:h-7 md:w-5 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-fill-1 hover:text-ink"
-        :aria-label="isExpanded ? '收起子目录' : '展开子目录'"
+        :aria-label="isExpanded ? t('files.collapseSubdirAria') : t('files.expandSubdirAria')"
         :aria-expanded="isExpanded"
         @click.stop="emit('toggle', folderPath)"
       >

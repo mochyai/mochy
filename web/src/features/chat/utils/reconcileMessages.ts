@@ -74,7 +74,12 @@ export const reconcileMessageList = (
             errorText: undefined,
             trouble: keepStoppedTrouble ? (next.trouble ?? prev.trouble) : next.trouble,
           }
-    patchChanged(prev, { ...next, tool_calls: toolCalls, retryHint: undefined, ...kept })
+    patchChanged(prev, {
+      ...next,
+      tool_calls: toolCalls,
+      retryInfo: undefined,
+      ...kept,
+    })
     return prev
   })
   if (errorTail && !reconciled.includes(errorTail)) reconciled.push(errorTail)

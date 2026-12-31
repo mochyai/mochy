@@ -18,7 +18,7 @@
     </div>
     <slot name="key" />
     <div class="ms-field">
-      <span :id="formatId" class="ms-label">接口格式</span>
+      <span :id="formatId" class="ms-label">{{ t('settings.channels.apiFormat') }}</span>
       <button
         type="button"
         class="ms-input surface-input flex items-center gap-2 text-left hover:bg-fill-2"
@@ -30,20 +30,24 @@
         <ChevronRight :size="16" class="ms-chevron" />
       </button>
       <p v-if="addressProblems.errors" class="ms-error flex items-center gap-1.5">
-        <AlertCircle :size="12" class="shrink-0" />{{ addressProblems.errors }}
-        个格式的请求地址有误
+        <AlertCircle :size="12" class="shrink-0" />{{
+          t('settings.channels.addressErrorsCount', { count: addressProblems.errors })
+        }}
       </p>
       <p
         v-else-if="addressProblems.warnings"
         class="ms-hint flex items-center gap-1.5 !text-warn-ink"
       >
-        <AlertCircle :size="12" class="shrink-0" />{{ addressProblems.warnings }}
-        个格式的请求地址待确认
+        <AlertCircle :size="12" class="shrink-0" />{{
+          t('settings.channels.addressWarningsCount', { count: addressProblems.warnings })
+        }}
       </p>
-      <p v-else-if="ownAddresses" class="ms-hint">{{ ownAddresses }} 个格式使用自定义请求地址</p>
+      <p v-else-if="ownAddresses" class="ms-hint">
+        {{ t('settings.channels.customAddressesCount', { count: ownAddresses }) }}
+      </p>
     </div>
     <label class="ms-field">
-      <span class="ms-label">名称</span>
+      <span class="ms-label">{{ t('settings.channels.nameLabel') }}</span>
       <input
         v-model="draft.name"
         class="ms-input surface-input"
@@ -68,6 +72,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import { AlertCircle, ChevronRight } from '@/shared/icons'
+import { t } from '@/shared/i18n'
 import { useProviderStore } from '@/features/provider'
 import FormatSheet from './FormatSheet.vue'
 import {
@@ -107,8 +112,12 @@ const ownAddresses = computed(
   () => draft.value.formats.filter((f) => draft.value.endpoints[f]).length
 )
 const formatSummary = computed(
-  () => draft.value.formats.map(formatLabel).join(' · ') || '请选择接口格式'
+  () =>
+    draft.value.formats.map(formatLabel).join(' · ') ||
+    t('settings.channels.selectFormatPlaceholder')
 )
 
-const namePlaceholder = computed(() => hostName(draft.value.baseUrl) || '留空则使用域名')
+const namePlaceholder = computed(
+  () => hostName(draft.value.baseUrl) || t('settings.channels.namePlaceholderFallback')
+)
 </script>

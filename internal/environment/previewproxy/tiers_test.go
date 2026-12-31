@@ -552,3 +552,205 @@ func TestDedicatedPortDefaultHTTP80(t *testing.T) {
 		}
 	}
 }
+
+func TestDedicatedPortAccessErrorLocalization(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	clk := logicalclock.New(time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC))
+	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		Mode:         previewproxy.OriginDedicatedPort,
+		PreviewPorts: []uint16{52540},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	grant := domain.PreviewGrant{
+		ID:          "pv-ded-lang",
+		Owner:       "alice",
+		TargetKind:  domain.TargetSandbox,
+		WorldID:     "w-ded-lang",
+		Port:        5173,
+		InitialPath: "/",
+		CreatedAt:   clk.Now(),
+		ExpiresAt:   clk.Now().Add(time.Hour),
+	}
+	prevRepo := environmentdata.NewPreviewsRepo(db)
+	if err := prevRepo.Create(ctx, grant); err != nil {
+		t.Fatal(err)
+	}
+
+	var gateMu sync.Mutex
+	gateAllow := true
+	var gateErr error
+	lifecycle := app.NewLifecycle(app.LifecycleConfig{
+		Plan: app.SandboxPlan{
+			Provider: "sandbox",
+			Gate: func(_ context.Context, _ store.Snapshot, _ kernel.OwnerID) (bool, error) {
+				gateMu.Lock()
+				defer gateMu.Unlock()
+				return gateAllow, gateErr
+			},
+		},
+		DB:    db,
+		Clock: clk,
+	})
+	previews := app.NewPreviews(app.PreviewsConfig{
+		DB:               db,
+		Store:            prevRepo,
+		Lifecycle:        lifecycle,
+		SelfPreviewPorts: []uint16{52540},
+		AuthURL:          resolver.AuthURL,
+		Clock:            clk,
+	})
+
+	handler := previewproxy.NewHandler(previewproxy.Config{
+		Resolver:   resolver,
+		Previews:   previews,
+		SigningKey: []byte("0123456789abcdef0123456789abcdef"),
+		Clock:      clk,
+	})
+	defer handler.Close()
+	port52540 := handler.DedicatedPortHandler(52540)
+
+	alice := kernel.Principal{Owner: "alice"}
+	issuePortCookie := func(t *testing.T, queryLang string) *http.Cookie {
+		t.Helper()
+		gateMu.Lock()
+		gateAllow = true
+		gateErr = nil
+		gateMu.Unlock()
+		tk, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "192.168.1.50:52538")
+		if err != nil {
+			t.Fatalf("MintOpenTicket: %v", err)
+		}
+		authURL := tk.URL
+		if queryLang != "" {
+			authURL += "&lang=" + queryLang
+		}
+		recAuth := httptest.NewRecorder()
+		reqAuth := httptest.NewRequest(http.MethodGet, authURL, nil)
+		reqAuth.Host = "192.168.1.50:52540"
+		port52540.ServeHTTP(recAuth, reqAuth)
+		if recAuth.Code != http.StatusSeeOther {
+			t.Fatalf("auth status = %d, want 303", recAuth.Code)
+		}
+		cookies := recAuth.Result().Cookies()
+		if len(cookies) != 1 || cookies[0].Name != previewproxy.CookieNameForPort(52540) {
+			t.Fatalf("cookies = %+v, want %s", cookies, previewproxy.CookieNameForPort(52540))
+		}
+		return cookies[0]
+	}
+
+	// Without a signed lang claim, Accept-Language controls dedicated-port error pages.
+	plainCookie := issuePortCookie(t, "")
+	for _, tc := range []struct {
+		name           string
+		allow          bool
+		gateErr        error
+		acceptLanguage string
+		wantStatus     int
+		wantBody       string
+	}{
+		{
+			name:           "403 zh-CN Accept-Language",
+			allow:          false,
+			acceptLanguage: "zh-CN,zh;q=0.9",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       app.ErrSandboxLocked.Error(),
+		},
+		{
+			name:           "403 en-US Accept-Language",
+			allow:          false,
+			acceptLanguage: "en-US,en;q=0.9",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+		{
+			name:           "503 zh-CN Accept-Language",
+			allow:          false,
+			gateErr:        errors.New("gate down"),
+			acceptLanguage: "zh-CN",
+			wantStatus:     http.StatusServiceUnavailable,
+			wantBody:       "暂时无法检查沙箱访问权限",
+		},
+		{
+			name:           "503 empty Accept-Language defaults to English",
+			allow:          false,
+			gateErr:        errors.New("gate down"),
+			acceptLanguage: "",
+			wantStatus:     http.StatusServiceUnavailable,
+			wantBody:       "Unable to check sandbox access right now",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateMu.Lock()
+			gateAllow = tc.allow
+			gateErr = tc.gateErr
+			gateMu.Unlock()
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:52540/", nil)
+			req.Host = "192.168.1.50:52540"
+			req.AddCookie(plainCookie)
+			if tc.acceptLanguage != "" {
+				req.Header.Set("Accept-Language", tc.acceptLanguage)
+			}
+			port52540.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Fatalf("body = %q, want %q", got, tc.wantBody)
+			}
+		})
+	}
+
+	// Signed port-scoped cookie lang claim overrides browser Accept-Language.
+	for _, tc := range []struct {
+		name           string
+		queryLang      string
+		acceptLanguage string
+		wantBody       string
+	}{
+		{
+			name:           "port cookie zh-CN overrides en Accept-Language",
+			queryLang:      "zh-CN",
+			acceptLanguage: "en-US,en;q=0.9",
+			wantBody:       app.ErrSandboxLocked.Error(),
+		},
+		{
+			name:           "port cookie en overrides zh-CN Accept-Language",
+			queryLang:      "en",
+			acceptLanguage: "zh-CN,zh;q=0.9",
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			langCookie := issuePortCookie(t, tc.queryLang)
+			gateMu.Lock()
+			gateAllow = false
+			gateErr = nil
+			gateMu.Unlock()
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:52540/", nil)
+			req.Host = "192.168.1.50:52540"
+			req.AddCookie(langCookie)
+			req.Header.Set("Accept-Language", tc.acceptLanguage)
+			port52540.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Fatalf("body = %q, want %q", got, tc.wantBody)
+			}
+		})
+	}
+}

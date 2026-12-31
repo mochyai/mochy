@@ -1169,3 +1169,281 @@ func TestPreviewProxyHeadDoesNotConsumeTicketSecFetchAndLocalRefEviction(t *test
 		t.Fatalf("localRef was not evicted on InvalidateMachine: ensures=%d before=%d", prov.ensures.Load(), before)
 	}
 }
+
+func TestPreviewProxyAccessErrorRespectsAcceptLanguage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(ctx, "sqlite:"+t.TempDir(), []store.Migrations{environmentdata.Migrations()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	clk := logicalclock.New(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC))
+	resolver, err := previewproxy.NewOriginResolver(previewproxy.OriginConfig{
+		Mode:       previewproxy.OriginLoopback,
+		ListenPort: 8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	grant := domain.PreviewGrant{
+		ID:          "pv-lang-1",
+		Owner:       "alice",
+		TargetKind:  domain.TargetSandbox,
+		WorldID:     "w-lang-1",
+		Port:        5173,
+		InitialPath: "/",
+		CreatedAt:   clk.Now(),
+		ExpiresAt:   clk.Now().Add(time.Hour),
+	}
+	prevRepo := environmentdata.NewPreviewsRepo(db)
+	if err := prevRepo.Create(ctx, grant); err != nil {
+		t.Fatal(err)
+	}
+
+	var gateMu sync.Mutex
+	gateAllow := true
+	var gateErr error
+	lifecycle := app.NewLifecycle(app.LifecycleConfig{
+		Plan: app.SandboxPlan{
+			Provider: "sandbox",
+			Gate: func(_ context.Context, _ store.Snapshot, _ kernel.OwnerID) (bool, error) {
+				gateMu.Lock()
+				defer gateMu.Unlock()
+				return gateAllow, gateErr
+			},
+		},
+		DB:    db,
+		Clock: clk,
+	})
+	previews := app.NewPreviews(app.PreviewsConfig{
+		DB:        db,
+		Store:     prevRepo,
+		Lifecycle: lifecycle,
+		AuthURL:   resolver.AuthURL,
+		Clock:     clk,
+	})
+
+	alice := kernel.Principal{Owner: "alice"}
+	openRes, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nonce, _ := strings.Cut(openRes.URL, "ticket=")
+
+	handler := previewproxy.NewHandler(previewproxy.Config{
+		Resolver:   resolver,
+		Previews:   previews,
+		SigningKey: []byte("0123456789abcdef0123456789abcdef"),
+		Clock:      clk,
+	})
+	defer handler.Close()
+
+	host := grant.ID + ".localhost:8080"
+	origin := "http://" + host
+	recAuth := httptest.NewRecorder()
+	reqAuth := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket="+nonce, nil)
+	reqAuth.Host = host
+	handler.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusSeeOther {
+		t.Fatalf("auth exchange = %d, want 303", recAuth.Code)
+	}
+	cookie := recAuth.Result().Cookies()[0]
+
+	unauth := httptest.NewRequest(http.MethodGet, origin+"/", nil)
+	unauth.Header.Add("Accept-Language", "en;q=0.2")
+	unauth.Header.Add("Accept-Language", "zh-CN;q=0.8")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, unauth)
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("localized preview errors must not be cached")
+	}
+	if rec.Code != http.StatusUnauthorized || strings.TrimSpace(rec.Body.String()) != "请重新打开预览以验证身份" {
+		t.Fatalf("missing cookie: %d %q", rec.Code, rec.Body.String())
+	}
+
+	cases := []struct {
+		name           string
+		allow          bool
+		gateErr        error
+		acceptLanguage string
+		wantStatus     int
+		wantBody       string
+	}{
+		{
+			name:           "403 empty Accept-Language defaults to English",
+			allow:          false,
+			acceptLanguage: "",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+		{
+			name:           "403 non-zh Accept-Language defaults to English",
+			allow:          false,
+			acceptLanguage: "ja-JP,ja;q=0.9",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+		{
+			name:           "403 non-zh ranked above zh defaults to English",
+			allow:          false,
+			acceptLanguage: "fr-FR,zh;q=0.5",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+		{
+			name:           "403 zh-first Accept-Language returns Chinese",
+			allow:          false,
+			acceptLanguage: "zh-CN,zh;q=0.9,en;q=0.8",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       app.ErrSandboxLocked.Error(),
+		},
+		{
+			name:           "403 zh-higher-q Accept-Language returns Chinese",
+			allow:          false,
+			acceptLanguage: "en;q=0.8,zh-TW;q=0.9",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       app.ErrSandboxLocked.Error(),
+		},
+		{
+			name:           "403 en-first Accept-Language returns English",
+			allow:          false,
+			acceptLanguage: "en-US,en;q=0.9",
+			wantStatus:     http.StatusForbidden,
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+		{
+			name:           "503 empty Accept-Language defaults to English",
+			allow:          false,
+			gateErr:        errors.New("gate unavailable"),
+			acceptLanguage: "",
+			wantStatus:     http.StatusServiceUnavailable,
+			wantBody:       "Unable to check sandbox access right now",
+		},
+		{
+			name:           "503 non-zh Accept-Language defaults to English",
+			allow:          false,
+			gateErr:        errors.New("gate unavailable"),
+			acceptLanguage: "de-DE,de;q=0.9",
+			wantStatus:     http.StatusServiceUnavailable,
+			wantBody:       "Unable to check sandbox access right now",
+		},
+		{
+			name:           "503 zh-first Accept-Language returns Chinese",
+			allow:          false,
+			gateErr:        errors.New("gate unavailable"),
+			acceptLanguage: "zh-CN,zh;q=0.9,en;q=0.8",
+			wantStatus:     http.StatusServiceUnavailable,
+			wantBody:       "暂时无法检查沙箱访问权限",
+		},
+		{
+			name:           "503 en-first Accept-Language returns English",
+			allow:          false,
+			gateErr:        errors.New("gate unavailable"),
+			acceptLanguage: "en-US,en;q=0.9",
+			wantStatus:     http.StatusServiceUnavailable,
+			wantBody:       "Unable to check sandbox access right now",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gateMu.Lock()
+			gateAllow = tc.allow
+			gateErr = tc.gateErr
+			gateMu.Unlock()
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, origin+"/", nil)
+			req.Host = host
+			req.AddCookie(cookie)
+			if tc.acceptLanguage != "" {
+				req.Header.Set("Accept-Language", tc.acceptLanguage)
+			}
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body=%q)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Fatalf("body = %q, want %q", got, tc.wantBody)
+			}
+		})
+	}
+
+	// Signed preview cookie carries Mochy UI lang from /_mochy_preview_auth?lang=...,
+	// overriding browser Accept-Language when set.
+	for _, tc := range []struct {
+		name           string
+		queryLang      string
+		acceptLanguage string
+		wantBody       string
+	}{
+		{
+			name:           "cookie zh-CN overrides English browser Accept-Language",
+			queryLang:      "zh-CN",
+			acceptLanguage: "en-US,en;q=0.9",
+			wantBody:       app.ErrSandboxLocked.Error(),
+		},
+		{
+			name:           "cookie en overrides Chinese browser Accept-Language",
+			queryLang:      "en",
+			acceptLanguage: "zh-CN,zh;q=0.9",
+			wantBody:       "Cloud sandboxes are currently unavailable for this account",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateMu.Lock()
+			gateAllow = true
+			gateErr = nil
+			gateMu.Unlock()
+			tk, err := previews.MintOpenTicket(ctx, alice, grant.ID, "", time.Time{}, "")
+			if err != nil {
+				t.Fatalf("MintOpenTicket: %v", err)
+			}
+			_, tkNonce, _ := strings.Cut(tk.URL, "ticket=")
+			authRec := httptest.NewRecorder()
+			authReq := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket="+tkNonce+"&lang="+tc.queryLang, nil)
+			authReq.Host = host
+			handler.ServeHTTP(authRec, authReq)
+			if authRec.Code != http.StatusSeeOther {
+				t.Fatalf("auth status = %d", authRec.Code)
+			}
+			langCookie := authRec.Result().Cookies()[0]
+
+			gateMu.Lock()
+			gateAllow = false
+			gateErr = nil
+			gateMu.Unlock()
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, origin+"/", nil)
+			req.Host = host
+			req.AddCookie(langCookie)
+			req.Header.Set("Accept-Language", tc.acceptLanguage)
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Fatalf("body = %q, want %q", got, tc.wantBody)
+			}
+		})
+	}
+
+	// handleAuth honors ?lang= on error paths (including invalid/expired tickets),
+	// overriding browser Accept-Language.
+	t.Run("auth error respects query lang=zh-CN over English Accept-Language", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, origin+previewproxy.AuthPath+"?ticket=expired-or-invalid&lang=zh-CN", nil)
+		req.Host = host
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401 (body=%q)", rec.Code, rec.Body.String())
+		}
+		if got := strings.TrimSpace(rec.Body.String()); got != "预览凭证无效或已过期" {
+			t.Fatalf("body = %q, want %q", got, "预览凭证无效或已过期")
+		}
+	})
+}

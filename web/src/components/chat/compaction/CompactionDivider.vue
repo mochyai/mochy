@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronRight } from '@/shared/icons'
 import CompactSymbol from '../CompactSymbol.vue'
 import { detachFromBottomKey } from '../messageBubble/useStickToBottom'
@@ -41,7 +42,11 @@ const toggle = () => {
         :class="{ 'animate-pulse motion-reduce:animate-none': state === 'compacting' }"
         :role="expandable ? undefined : 'separator'"
         :aria-label="
-          expandable ? undefined : state === 'compacting' ? '正在压缩中' : '上下文已压缩'
+          expandable
+            ? undefined
+            : state === 'compacting'
+              ? t('chatUi.compaction.compacting')
+              : t('chatUi.compaction.compacted')
         "
       >
         <span data-cd-line class="cd-line cd-line--start" aria-hidden="true" />
@@ -52,7 +57,7 @@ const toggle = () => {
           role="status"
         >
           <CompactSymbol class="shrink-0" :size="13" :working="true" />
-          <span>正在压缩中</span>
+          <span>{{ t('chatUi.compaction.compacting') }}</span>
         </span>
         <button
           v-else-if="expandable"
@@ -62,11 +67,13 @@ const toggle = () => {
           class="cd-toggle inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full py-0.5 pl-2.5 pr-2 text-ink-3 transition-colors duration-(--motion-fade-duration) ease-fade hover:bg-fill-1 hover:text-ink-2 motion-reduce:transition-none"
           :aria-expanded="open"
           :aria-controls="panelId"
-          :title="open ? '收起压缩摘要' : '查看压缩摘要'"
+          :title="
+            open ? t('chatUi.compaction.collapseSummary') : t('chatUi.compaction.viewSummary')
+          "
           @click="toggle"
         >
           <CompactSymbol class="shrink-0" :size="13" />
-          <span>上下文已压缩</span>
+          <span>{{ t('chatUi.compaction.compacted') }}</span>
           <ChevronRight
             class="h-3 w-3 shrink-0 transition-transform duration-(--motion-layout-duration) ease-layout motion-reduce:transition-none"
             :class="{ 'rotate-90': open }"
@@ -77,10 +84,10 @@ const toggle = () => {
           v-else
           data-cd-label
           class="inline-flex shrink-0 items-center gap-1"
-          title="更早的消息仍可查看，模型之后只会看到它们的摘要"
+          :title="t('chatUi.compaction.tooltip')"
         >
           <CompactSymbol class="shrink-0" :size="13" />
-          <span>上下文已压缩</span>
+          <span>{{ t('chatUi.compaction.compacted') }}</span>
         </span>
         <span data-cd-line class="cd-line cd-line--end" aria-hidden="true" />
       </div>

@@ -2,18 +2,20 @@
   <!-- A known channel opened by a link before the list is in, or one the server no longer lists. -->
   <div v-if="presetId && !preset" class="ms-body">
     <p class="px-3 py-8 text-center text-sm text-ink-3">
-      <template v-if="presetsLoading">正在加载…</template>
+      <template v-if="presetsLoading">{{ t('settings.channels.missingLoading') }}</template>
       <template v-else>
-        找不到这个渠道。
-        <button type="button" class="ms-link" @click="nav.up()">选择其他渠道</button>
+        {{ t('settings.channels.presetNotFound') }}
+        <button type="button" class="ms-link" @click="nav.up()">
+          {{ t('settings.channels.chooseAnotherChannel') }}
+        </button>
       </template>
     </p>
   </div>
   <div v-else class="ms-body">
     <!-- Two steps of one form, either open at any time: the channel is created at the end. -->
-    <nav ref="stepsEl" class="ms-steps" aria-label="添加渠道的步骤">
+    <nav ref="stepsEl" class="ms-steps" :aria-label="t('settings.channels.newStepsAria')">
       <ol>
-        <li v-for="(label, i) in steps" :key="label">
+        <li v-for="(label, i) in steps" :key="i">
           <button
             type="button"
             class="ms-step"
@@ -28,10 +30,13 @@
               <template v-else>{{ i + 1 }}</template>
             </span>
             <span
-              ><span class="sr-only">第 {{ i + 1 }} 步：</span>{{ label
-              }}<span v-if="stateOf(i)" class="sr-only"
-                >（{{ stateLabel[stateOf(i)] }}）</span
-              ></span
+              ><span class="sr-only">{{
+                t('settings.channels.stepIndexSr', { index: i + 1 })
+              }}</span
+              >{{ label
+              }}<span v-if="stateOf(i)" class="sr-only">{{
+                t('settings.channels.stepStateSr', { state: stateLabel(stateOf(i)) })
+              }}</span></span
             >
           </button>
         </li>
@@ -40,16 +45,18 @@
 
     <template v-if="step === 0">
       <div v-if="preset" class="ms-hero">
-        <ChannelAvatar :name="preset.name" :preset-id="preset.id" size="lg" />
+        <ChannelAvatar :name="presetDisplayName(preset)" :preset-id="preset.id" size="lg" />
         <div class="min-w-0 flex-1">
           <div class="ms-row-title">
-            <span>{{ preset.name }}</span>
+            <span>{{ presetDisplayName(preset) }}</span>
           </div>
           <p class="ms-hint truncate">{{ hostName(preset.baseUrl) }}</p>
         </div>
-        <button type="button" class="ms-btn ms-btn-quiet shrink-0" @click="nav.up()">换一个</button>
+        <button type="button" class="ms-btn ms-btn-quiet shrink-0" @click="nav.up()">
+          {{ t('settings.channels.changePreset') }}
+        </button>
       </div>
-      <p v-else class="ms-lead">填写渠道地址与 Key，系统会自动识别支持的接口格式与模型列表。</p>
+      <p v-else class="ms-lead">{{ t('settings.channels.customNewLead') }}</p>
       <ChannelForm
         v-model="draft"
         :has-key="false"
@@ -62,12 +69,18 @@
         <template #key>
           <!-- What checking the key found, and what checking it put in step 2. -->
           <p v-if="line" class="ms-probe" :data-tone="line.tone" role="status" aria-live="polite">
-            <Loader2 v-if="line.tone === 'busy'" :size="12" class="shrink-0 animate-spin" />
-            <Check v-else-if="line.tone === 'ok'" :size="12" class="shrink-0" />
-            <AlertCircle v-else :size="12" class="shrink-0" />
-            <span class="min-w-0">{{ line.text }}</span>
+            <span class="ms-probe-main inline-flex min-w-0 flex-1 items-start gap-1.5">
+              <Loader2
+                v-if="line.tone === 'busy'"
+                :size="12"
+                class="mt-[3px] shrink-0 animate-spin"
+              />
+              <Check v-else-if="line.tone === 'ok'" :size="12" class="mt-[3px] shrink-0" />
+              <AlertCircle v-else :size="12" class="mt-[3px] shrink-0" />
+              <span class="min-w-0 flex-1">{{ line.text }}</span>
+            </span>
             <button v-if="line.action === 'retry'" type="button" class="ms-link" @click="readNow">
-              重试
+              {{ t('settings.channels.retry') }}
             </button>
             <button
               v-else-if="line.action === 'machine'"
@@ -75,7 +88,7 @@
               class="ms-link"
               @click="sendFromMachine"
             >
-              改为从我的电脑发送
+              {{ t('settings.channels.switchToMachine') }}
             </button>
           </p>
           <button
@@ -91,7 +104,7 @@
       </ChannelForm>
     </template>
     <template v-else>
-      <p class="ms-lead">勾选要通过此渠道使用的模型，添加渠道时一并保存。</p>
+      <p class="ms-lead">{{ t('settings.channels.step2Lead') }}</p>
       <p
         v-if="customBalanceLine"
         class="ms-probe mx-2 -mt-3 mb-4"
@@ -99,13 +112,15 @@
         role="status"
         aria-live="polite"
       >
-        <Check v-if="customBalanceLine.tone === 'ok'" :size="12" class="shrink-0" />
-        <AlertCircle v-else :size="12" class="shrink-0" />
-        <span class="min-w-0">{{ customBalanceLine.text }}</span>
+        <span class="ms-probe-main inline-flex min-w-0 flex-1 items-start gap-1.5">
+          <Check v-if="customBalanceLine.tone === 'ok'" :size="12" class="mt-[3px] shrink-0" />
+          <AlertCircle v-else :size="12" class="mt-[3px] shrink-0" />
+          <span class="min-w-0 flex-1">{{ customBalanceLine.text }}</span>
+        </span>
       </p>
       <ChannelModelList
         ref="listEl"
-        :channel="{ name: channelName(draft, '此渠道'), bindings }"
+        :channel="{ name: channelName(draft, t('settings.channels.thisChannel')), bindings }"
         :base-url="draft.baseUrl"
         :list="listState"
         :lists-none="listsNone"
@@ -115,18 +130,20 @@
       >
         <!-- What the list needs is filled in step 1. -->
         <template #unread>
-          <button type="button" class="ms-btn ms-btn-quiet" @click="step = 0">回到第 1 步</button>
+          <button type="button" class="ms-btn ms-btn-quiet" @click="step = 0">
+            {{ t('settings.channels.backToStep1') }}
+          </button>
         </template>
       </ChannelModelList>
     </template>
 
     <SaveBar
       shown
-      label="添加渠道"
+      :label="t('settings.channels.addChannel')"
       :message="message"
       :error="error"
-      :save-label="direct ? '添加' : '下一步'"
-      cancel-label="取消"
+      :save-label="direct ? t('settings.channels.add') : t('settings.channels.nextStep')"
+      :cancel-label="t('settings.ui.cancel')"
       :disabled="disabled"
       @save="direct ? create() : (step = 1)"
       @cancel="cancel"
@@ -136,7 +153,9 @@
         <!-- Padded so the message box, which clips, holds the link's whole hit area. -->
         <span class="flex min-w-0 items-center gap-2 py-1.5">
           <span class="truncate">{{ blocker }}</span>
-          <button type="button" class="ms-link shrink-0" @click="step = 0">回到第 1 步</button>
+          <button type="button" class="ms-link shrink-0" @click="step = 0">
+            {{ t('settings.channels.backToStep1') }}
+          </button>
         </span>
       </template>
     </SaveBar>
@@ -158,6 +177,7 @@ onAccountReset(() => {
 import { computed, nextTick, onScopeDispose, onUnmounted, ref, watch } from 'vue'
 import { debounce } from '@/shared/lib/debounce'
 import { useRouter } from 'vue-router'
+import { t } from '@/shared/i18n'
 import { AlertCircle, Check, Loader2 } from '@/shared/icons'
 import {
   bindingKey,
@@ -193,15 +213,16 @@ import {
   isLoopbackUrl,
   keptEndpoints,
   keptRoutingPolicy,
-  named,
   normalizeCustomBaseUrl,
   preferredMachine,
   presetChannelName,
   probeLine,
+  tNamed,
   urlHost,
   type Attachment,
   type ChannelDraft,
 } from '@/features/settings/channels/channelRules'
+import { presetDisplayName } from '@/features/settings/channels/presetDisplay'
 
 /** presetId: a known channel's page; none: 其他服务, every field typed. */
 const props = defineProps<{ presetId?: string }>()
@@ -217,7 +238,7 @@ void store.fetchRoutingPolicy()
 const preset = computed(() => store.presetOf(props.presetId))
 const presetsLoading = computed(() => ['idle', 'loading'].includes(store.presetsState))
 
-const steps = ['填写连接', '选择模型']
+const steps = computed(() => [t('settings.channels.step1Title'), t('settings.channels.step2Title')])
 const step = ref(0)
 const stepsEl = ref<HTMLElement | null>(null)
 watch(step, () => nextTick(() => stepsEl.value?.scrollIntoView({ block: 'nearest' })))
@@ -417,8 +438,8 @@ const listState = computed(() => {
     readSig.value !== signature.value &&
     (!!preset.value || (step.value === 0 && canAutoRead.value))
   let error = probe.error.value
-  if (machineOffline.value) error = '你的电脑不在线，连上后会自动读取'
-  else if (preset.value && !draft.value.apiKey) error = '填写 API Key 后可读取此渠道的模型'
+  if (machineOffline.value) error = t('settings.channels.listMachineOffline')
+  else if (preset.value && !draft.value.apiKey) error = t('settings.channels.listNeedKey')
   return {
     models: probe.remoteModels.value,
     loading: probe.isLoading.value || waiting,
@@ -475,10 +496,15 @@ const customBalanceLine = computed(() => {
   const b = probe.result.value?.balance
   if (!b) return null
   const seg = balanceSegment(b)
-  if (balanceLow(b)) return { tone: 'warn' as const, text: `余额不足 · ${seg}` }
+  if (balanceLow(b))
+    return { tone: 'warn' as const, text: t('settings.channels.customBalanceLow', { seg }) }
   const prefix =
-    b.kind === 'account' ? '已识别余额' : b.kind === 'key_remaining' ? '已识别额度' : '已识别用量'
-  return { tone: 'ok' as const, text: `${prefix} · ${seg}` }
+    b.kind === 'account'
+      ? t('settings.channels.detectedBalance')
+      : b.kind === 'key_remaining'
+        ? t('settings.channels.detectedQuota')
+        : t('settings.channels.detectedUsage')
+  return { tone: 'ok' as const, text: t('settings.channels.customBalanceOk', { prefix, seg }) }
 })
 
 // Said once the list is read; not for a rejected key, which the check line already says.
@@ -489,19 +515,26 @@ const summary = computed(() => {
   if (picked.length) {
     const names = picked.map((b) => (b.modelId ? catalog.modelName(b.modelId) : bindingKey(b)))
     return {
-      text: `已勾选你模型里的 ${picked.length} 个：${names.join('、')}`,
-      action: '调整',
+      text: t('settings.channels.summaryPicked', {
+        count: picked.length,
+        names: names.join(t('common.listSep')),
+      }),
+      action: t('settings.channels.summaryAdjust'),
       own: false,
     }
   }
   if (probe.remoteModels.value.length)
     return {
-      text: `渠道有 ${probe.remoteModels.value.length} 个模型，你的模型里还没有`,
-      action: '去选择',
+      text: t('settings.channels.summaryUnmatched', { count: probe.remoteModels.value.length }),
+      action: t('settings.channels.summaryGoPick'),
       own: false,
     }
   if (probe.loaded.value || listsNone.value)
-    return { text: '读不到模型列表', action: '从我的模型中选择', own: true }
+    return {
+      text: t('settings.channels.summaryUnread'),
+      action: t('settings.channels.pickFromMyModels'),
+      own: true,
+    }
   return null
 })
 // The user's own models, picked on the models step's sheet.
@@ -516,7 +549,9 @@ const pickOwn = async () => {
 const blocker = computed(() => {
   const problem = draftProblem(draft.value)
   if (!problem) return ''
-  return problem === '填写 Base URL 或名称' ? '填写 Base URL 或名称后可添加' : problem
+  return problem === t('settings.channels.draftNeedUrlOrName')
+    ? t('settings.channels.blockerNeedUrlOrName')
+    : problem
 })
 // A known channel needs its key, and is added from step 1 at once: the button never changes
 // under the user as the check comes back; step 2 is reached by the summary line.
@@ -526,16 +561,21 @@ const saving = ref(false)
 const disabled = computed(() => saving.value || needsKey.value || (direct.value && !!blocker.value))
 // No models is allowed (they can be checked later), so it is only said, never blocks.
 const message = computed(() => {
-  if (needsKey.value) return '粘贴 API Key 后可添加'
+  if (needsKey.value) return t('settings.channels.messageNeedKey')
   if (blocker.value) return blocker.value
   return direct.value && !bindings.value.length && !listState.value.loading
-    ? '未选择模型，可添加后再选'
+    ? t('settings.channels.messageNoModelsYet')
     : ''
 })
 
 // A step is done when nothing in it needs fixing; step 1 has a problem while it blocks adding.
 type StepState = 'done' | 'problem' | ''
-const stateLabel: Record<StepState, string> = { done: '已完成', problem: '待完善', '': '' }
+const stateLabel = (s: StepState) =>
+  s === 'done'
+    ? t('settings.channels.stepDone')
+    : s === 'problem'
+      ? t('settings.channels.stepProblem')
+      : ''
 const stateOf = (i: number): StepState => {
   if (i === 0) return blocker.value || needsKey.value ? 'problem' : 'done'
   return bindings.value.length ? 'done' : ''
@@ -564,7 +604,7 @@ const create = async () => {
     )
   } catch (err) {
     saving.value = false
-    return (error.value = errorText('未能添加渠道', err))
+    return (error.value = errorText(t('settings.channels.createFailed'), err))
   }
   const id = created.value.id
   if (probe.result.value?.balance) store.seedBalance(id, probe.result.value.balance)
@@ -587,7 +627,7 @@ const create = async () => {
   }
   saving.value = false
   if (failed.length) {
-    error.value = `渠道已添加，${failed.length} 个模型未能保存，可重试`
+    error.value = t('settings.channels.partialModelsFailed', { count: failed.length })
     return
   }
   done.value = true
@@ -596,8 +636,8 @@ const create = async () => {
   markAdded(
     id,
     linked
-      ? named(`{name}已添加，${linked} 个模型现在可以在对话里用了`, created.value.name)
-      : named('{name}已添加', created.value.name)
+      ? tNamed('settings.channels.addedWithModels', created.value.name, { count: linked })
+      : tNamed('settings.channels.addedSimple', created.value.name)
   )
   // The channel's page in this one's place: going back from it reaches the list.
   void router.replace(settingsLocation('channels', id))
@@ -685,7 +725,7 @@ const create = async () => {
   line-height: 18px;
   color: var(--ink-2);
 }
-.ms-probe[data-tone='ok'] > svg {
+.ms-probe[data-tone='ok'] .ms-probe-main > svg {
   color: var(--ok-ink);
 }
 .ms-probe[data-tone='warn'] {

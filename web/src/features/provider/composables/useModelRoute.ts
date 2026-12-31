@@ -9,6 +9,7 @@ import {
 } from 'vue'
 import { fetchModelRoute } from '@/features/provider/api/modelApi'
 import { routeHopReasonLabel, type RouteHop } from '@/features/provider/types'
+import { t } from '@/shared/i18n'
 
 /** Where the next request goes: the channel it will use, and the ones it will skip first. */
 export interface NextRoute {
@@ -20,7 +21,9 @@ export interface NextRoute {
 /** The server's own channel, used when a model has none the user configured. */
 const defaultChannel: RouteHop = {
   providerId: '',
-  providerName: '默认渠道',
+  get providerName() {
+    return t('settings.provider.defaultChannel')
+  },
   executionMode: 'server',
   available: true,
 }
@@ -39,8 +42,11 @@ export function deriveRoute(hops: RouteHop[], ownChannels: boolean): NextRoute |
 /** "work · Claude 电脑离线或客户端过旧，Tokencheap 当前浏览器未连接" */
 export const describeSkipped = (hops: RouteHop[]): string =>
   hops
-    .map((h) => `${h.providerName} ${h.reason ? routeHopReasonLabel[h.reason] : '不可用'}`)
-    .join('，')
+    .map(
+      (h) =>
+        `${h.providerName} ${h.reason ? routeHopReasonLabel[h.reason] : t('settings.provider.unavailable')}`
+    )
+    .join(t('common.commaSep'))
 
 // Small buffer past server expiry so the follow-up preview observes the expired stickiness.
 const STICKY_REFRESH_BUFFER_MS = 250

@@ -1,3 +1,5 @@
+import { t, type PlainMessageKey } from '@/shared/i18n'
+
 export const MAX_IMAGE_COUNT = 4
 
 export type ModelModality = 'text' | 'image' | 'file' | (string & {})
@@ -185,12 +187,15 @@ export const normalizeRunStartedImageParams = (raw: unknown): ImageParams | unde
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-const BACKGROUND_LABELS: Record<string, string> = {
-  opaque: '不透明',
-  transparent: '透明',
+const BACKGROUND_LABEL_KEYS: Record<string, PlainMessageKey> = {
+  opaque: 'common.imageBackground.opaque',
+  transparent: 'common.imageBackground.transparent',
 }
 
-export const imageBackgroundLabel = (value: string): string => BACKGROUND_LABELS[value] ?? value
+export const imageBackgroundLabel = (value: string): string => {
+  const key = BACKGROUND_LABEL_KEYS[value]
+  return key ? t(key) : value
+}
 
 export const formatImageParamsSummary = (params: ImageParams | null | undefined): string => {
   if (!params) return ''
@@ -199,7 +204,9 @@ export const formatImageParamsSummary = (params: ImageParams | null | undefined)
   if (params.resolution) parts.push(params.resolution)
   if (params.quality) parts.push(params.quality)
   if (params.background) parts.push(imageBackgroundLabel(params.background))
-  if (typeof params.n === 'number' && params.n > 0) parts.push(`${params.n}张`)
+  if (typeof params.n === 'number' && params.n > 0) {
+    parts.push(t('common.imageCount', { count: params.n }))
+  }
   return parts.join(' · ')
 }
 

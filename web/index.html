@@ -2,19 +2,52 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- Theme for the first frame. WebKit paints before module scripts run, so a light
-         page would otherwise flash dark on load. Same key and rule as the preference
-         store's applyTheme, which takes over once the app boots. -->
+    <!-- Theme and locale for the first frame. WebKit paints before module scripts run, so a
+         light page would otherwise flash dark on load and CJK glyph selection / screen readers
+         would see the wrong document language. Same keys and rules as preferenceStore and
+         src/shared/i18n, which take over once the app boots. -->
     <script id="first-paint-theme">
       ;(function () {
         var dark = matchMedia('(prefers-color-scheme: dark)').matches
+        var lang = ''
+        if (typeof window !== 'undefined' && window.__mochyDesktopLocale) {
+          var hostSeed = window.__mochyDesktopLocale
+          if (hostSeed.localePref === 'zh-CN' || hostSeed.localePref === 'en') {
+            lang = hostSeed.localePref
+          } else if (
+            hostSeed.localePref === 'system' &&
+            (hostSeed.locale === 'zh-CN' || hostSeed.locale === 'en')
+          ) {
+            lang = hostSeed.locale
+          }
+        }
         try {
           var stored = localStorage.getItem('eino_flow_ui:v1:theme')
           if (stored === 'light' || stored === 'dark') dark = stored === 'dark'
+          if (!lang) {
+            var storedLocale = localStorage.getItem('eino_flow_ui:v1:locale')
+            if (storedLocale === 'zh-CN' || storedLocale === 'en') lang = storedLocale
+          }
         } catch (e) {
           // No storage: follow the system, as the store does.
         }
+        if (!lang) {
+          var list = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]) || []
+          for (var i = 0; i < list.length; i++) {
+            var tag = String(list[i] || '').trim()
+            if (!tag) continue
+            if (/^zh(?:[-_]|$)/i.test(tag)) {
+              lang = 'zh-CN'
+              break
+            }
+            if (/^[a-z]{2,3}(?:[-_]|$)/i.test(tag)) {
+              lang = 'en'
+              break
+            }
+          }
+        }
         document.documentElement.classList.toggle('dark', dark)
+        document.documentElement.lang = lang || 'en'
       })()
     </script>
     <link rel="icon" href="/favicon.ico" sizes="48x48" />

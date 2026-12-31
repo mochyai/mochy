@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { setLocalePreference } from '@/shared/i18n'
 import { useContainerTerminalStore } from '@/features/container-terminal'
 
 const xtermState = vi.hoisted(() => ({
@@ -106,6 +107,7 @@ describe('ContainerTerminalView', () => {
   })
 
   afterEach(() => {
+    setLocalePreference('zh-CN')
     vi.unstubAllGlobals()
   })
 
@@ -170,11 +172,25 @@ describe('ContainerTerminalView', () => {
     socket?.emit('close')
     expect(store.activeTab).toMatchObject({
       status: 'disconnected',
-      error: expect.stringContaining('new shell'),
+      error: expect.stringContaining('新终端'),
     })
 
     socket?.emit('message', JSON.stringify({ type: 'error', message: 'limit reached' }))
     expect(store.activeTab).toMatchObject({ status: 'error', error: 'limit reached' })
+
+    setLocalePreference('en')
+    socket?.emit(
+      'message',
+      JSON.stringify({
+        type: 'error',
+        code: 'sandbox_locked',
+        message: '当前账号暂不可用云端沙箱',
+      })
+    )
+    expect(store.activeTab).toMatchObject({
+      status: 'error',
+      error: 'Cloud sandboxes are currently unavailable for this account',
+    })
     wrapper.unmount()
   })
 

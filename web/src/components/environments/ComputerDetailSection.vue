@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { ChevronLeft, MoreVertical, Pencil, Trash2 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 import DeviceOsTag from '@/features/machines/components/DeviceOsTag.vue'
 import type { UserMachine } from '@/features/machines/types'
@@ -23,6 +24,7 @@ const emit = defineEmits<{
   revoke: [machine: UserMachine]
 }>()
 
+const { t } = useI18n()
 const menuOpen = ref(false)
 const menuTriggerId = useId()
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
@@ -74,7 +76,7 @@ const deviceInfo = computed(() => {
         v-if="mobile"
         type="button"
         class="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-fill-1 hover:text-ink"
-        aria-label="返回环境列表"
+        :aria-label="t('env.backToListAria')"
         @click="emit('back')"
       >
         <ChevronLeft :size="20" aria-hidden="true" />
@@ -84,7 +86,7 @@ const deviceInfo = computed(() => {
           <h2 class="truncate text-lg font-medium text-ink">
             {{ machine.name || machine.hostname }}
           </h2>
-          <span v-if="isHost" class="ms-chip">本机</span>
+          <span v-if="isHost" class="ms-chip">{{ t('devices.thisDevice') }}</span>
           <DeviceOsTag :os="machine.os" :arch="machine.arch" />
           <span class="inline-flex items-center gap-1.5 text-xs text-ink-2">
             <span
@@ -92,9 +94,9 @@ const deviceInfo = computed(() => {
               :class="online ? 'ms-lamp-ok' : 'ms-lamp-off'"
               aria-hidden="true"
             />
-            <span>{{ online ? '在线' : '离线' }}</span>
+            <span>{{ online ? t('devices.online') : t('devices.offline') }}</span>
           </span>
-          <span v-if="!isHost && isDefault" class="ms-badge">默认电脑</span>
+          <span v-if="!isHost && isDefault" class="ms-badge">{{ t('env.defaultComputer') }}</span>
         </div>
         <p v-if="deviceInfo" class="mt-1 truncate text-xs text-ink-2">{{ deviceInfo }}</p>
       </div>
@@ -107,14 +109,14 @@ const deviceInfo = computed(() => {
         class="ms-btn ms-btn-quiet"
         @click="setDefault"
       >
-        设为默认电脑
+        {{ t('env.setDefaultComputer') }}
       </button>
       <button
         :id="menuTriggerId"
         ref="menuTriggerRef"
         type="button"
         class="grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-md bg-fill-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
-        aria-label="设备更多操作"
+        :aria-label="t('env.moreActionsAria')"
         aria-haspopup="menu"
         :aria-expanded="menuOpen"
         @click="menuOpen = !menuOpen"
@@ -136,7 +138,7 @@ const deviceInfo = computed(() => {
           class="flex min-h-11 w-full items-center rounded-md px-2.5 text-left text-xs text-ink hover:bg-fill-1"
           @click="setDefault"
         >
-          设为默认电脑
+          {{ t('env.setDefaultComputer') }}
         </button>
         <button
           type="button"
@@ -145,7 +147,7 @@ const deviceInfo = computed(() => {
           @click="handleRename(machine)"
         >
           <Pencil :size="14" aria-hidden="true" />
-          <span>重命名</span>
+          <span>{{ t('env.rename') }}</span>
         </button>
         <button
           type="button"
@@ -154,7 +156,7 @@ const deviceInfo = computed(() => {
           @click="handleRevoke(machine)"
         >
           <Trash2 :size="14" aria-hidden="true" />
-          <span>断开并解绑</span>
+          <span>{{ t('env.disconnectUnbind') }}</span>
         </button>
       </div>
     </div>

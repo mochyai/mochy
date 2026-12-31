@@ -133,4 +133,4 @@
 - Linux 的发行版包签名（如 `.deb`/Flatpak）以及根密钥放进 Secret Service（桌面版已支持 Linux 打包、GTK4/WebKitGTK 6.0 原生钩子与 `install-desktop.sh` 安装脚本，见 `docs/decisions.md` 1.7）。
 - 挂载的是本机时，拖进对话的文件直接按路径引用，不再上传。
 - 全局快捷键唤起窗口。
-- 状态目录的备份、重置入口。macOS 卸载和手动备份、恢复步骤见[快速开始](quickstart.md#卸载与保留数据)。
+- 状态目录的备份、重置入口。macOS 卸载和手动备份、恢复步骤见[快速开始](quickstart.zh-CN.md#卸载与保留数据)。

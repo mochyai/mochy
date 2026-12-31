@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { Quote } from '@/shared/icons'
 import { useEventListener } from '@/shared/composables/useEventListener'
 import { useMediaQuery } from '@/shared/composables/useMediaQuery'
@@ -23,6 +24,7 @@ interface ActiveSelection {
   bottom?: number
 }
 
+const { t } = useI18n()
 const PILL_HEIGHT = 32
 const PILL_HALF_WIDTH = 44
 const PILL_GAP = 8
@@ -211,13 +213,15 @@ const pillStyle = computed(() => {
         class="selection-quote-pill workspace-popover"
         :class="{ 'is-touch': isTouchLayout }"
         :style="pillStyle"
-        aria-label="引用选中内容到输入框"
+        :aria-label="t('chatUi.quotePill.aria')"
         @mousedown.prevent
         @touchend.prevent="onTouchEnd"
         @click="onClick"
       >
         <Quote :size="13" class="shrink-0 text-accent-ink" aria-hidden="true" />
-        <span>{{ isTouchLayout ? '引用选中内容' : '引用' }}</span>
+        <span>{{
+          isTouchLayout ? t('chatUi.quotePill.touchLabel') : t('chatUi.quotePill.label')
+        }}</span>
       </button>
     </Transition>
   </Teleport>

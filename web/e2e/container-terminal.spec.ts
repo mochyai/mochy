@@ -146,7 +146,7 @@ test('connects a live terminal and previews files in the desktop environments wo
   const terminalRows = page.locator('.xterm-rows')
   await expect(detail).toBeVisible()
   await detail.getByRole('radio', { name: '终端', exact: true }).click()
-  await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
+  await expect(detail.getByText('UTF-8 · 已连接')).toBeVisible()
   await expect(terminalRows).toContainText('terminal-ready')
 
   const input = page.locator('.xterm-helper-textarea')
@@ -167,7 +167,7 @@ test('connects a live terminal and previews files in the desktop environments wo
   await expect(filePane).toBeHidden()
 
   await detail.getByRole('radio', { name: '终端', exact: true }).click()
-  await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
+  await expect(detail.getByText('UTF-8 · 已连接')).toBeVisible()
   await expect(terminalRows).toContainText('terminal-ready')
 
   await page.getByRole('button', { name: '消息', exact: true }).click()
@@ -189,7 +189,7 @@ test('uses a full-screen terminal on mobile and restores the environment list af
   const detail = page.getByTestId('environment-detail-view')
   await expect(detail).toBeVisible()
   await detail.getByRole('radio', { name: '终端', exact: true }).click()
-  await expect(detail.getByText('UTF-8 · connected')).toBeVisible()
+  await expect(detail.getByText('UTF-8 · 已连接')).toBeVisible()
   await expect(page.locator('.xterm-rows')).toContainText('terminal-ready')
 
   await expect

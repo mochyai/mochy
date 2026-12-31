@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   ChevronLeft,
   ChevronRight,
@@ -137,10 +138,12 @@ const isScaledPreview = computed(() => props.source === 'tool_read' || !!current
 // original or preview, so only what is known of it (its model and parameters) stays.
 const shownAs = computed(() => {
   if (isExpired.value) return ''
-  if (isScaledPreview.value) return '视觉缩放预览（≤2000px / 512KB）'
-  if (props.source === 'composer') return '待发送图片'
-  if (props.source === 'user') return '原始附图'
-  return props.imageGen?.model_name || props.imageGen?.model ? '原图' : '完整原图'
+  if (isScaledPreview.value) return t('session.image.scaledPreview')
+  if (props.source === 'composer') return t('session.image.pendingImage')
+  if (props.source === 'user') return t('session.image.originalAttachment')
+  return props.imageGen?.model_name || props.imageGen?.model
+    ? t('session.image.originalShort')
+    : t('session.image.fullOriginal')
 })
 
 const sourceSummary = computed(() => {
@@ -157,10 +160,10 @@ const offersReference = computed(() => !!imageRefHost && props.source !== 'compo
 // except when the attachment itself was deleted.
 const referenceBlockedReason = computed(() => {
   const item = current.value
-  if (!item) return '图片不可用'
-  if (isDeleted.value) return '附件已删除，无法引用'
+  if (!item) return t('session.image.unavailable')
+  if (isDeleted.value) return t('session.image.deletedCannotQuote')
   if (props.source === 'composer') return ''
-  if (!quotableAttachmentRef(item)) return '这张图片没有保存在对话里，无法引用'
+  if (!quotableAttachmentRef(item)) return t('session.imageRef.notSaved')
   return ''
 })
 
@@ -181,12 +184,12 @@ function handleSave() {
     mimeType: item.mimeType || prefetched.value?.mimeType,
   })
     .then((outcome) => {
-      if (outcome === 'downloaded') showFeedback('已开始下载')
-      else if (outcome === 'shared') showFeedback('已打开系统保存面板')
-      else if (outcome === 'opened') showFeedback('已在新标签页打开，可长按保存')
+      if (outcome === 'downloaded') showFeedback(t('session.image.downloadStarted'))
+      else if (outcome === 'shared') showFeedback(t('chat.share.statusShared'))
+      else if (outcome === 'opened') showFeedback(t('session.image.openedInNewTab'))
     })
     .catch(() => {
-      showFeedback('保存失败，请重试')
+      showFeedback(t('session.image.saveFailed'))
     })
     .finally(() => {
       saving.value = false
@@ -284,7 +287,7 @@ onBeforeUnmount(() => {
         class="lightbox-backdrop media-theme-dark outline-none"
         role="dialog"
         aria-modal="true"
-        aria-label="查看图片"
+        :aria-label="t('session.image.viewLightboxAria')"
         tabindex="-1"
         @click.self="emit('close')"
       >
@@ -301,7 +304,7 @@ onBeforeUnmount(() => {
             type="button"
             data-testid="lightbox-close"
             class="lightbox-icon-btn rounded-full"
-            aria-label="关闭灯箱"
+            :aria-label="t('session.image.closeLightboxAria')"
             @click="emit('close')"
           >
             <X :size="18" />
@@ -313,7 +316,7 @@ onBeforeUnmount(() => {
             v-if="hasMultiple"
             type="button"
             class="lightbox-nav lightbox-nav--prev rounded-full"
-            aria-label="上一张"
+            :aria-label="t('session.image.prevImageAria')"
             @click.stop="step(-1)"
           >
             <ChevronLeft :size="20" />
@@ -326,12 +329,12 @@ onBeforeUnmount(() => {
             role="status"
           >
             <FileQuestion :size="28" class="text-ink-3" aria-hidden="true" />
-            <p class="text-sm text-ink-2">[附件已删除]</p>
+            <p class="text-sm text-ink-2">{{ t('session.image.deletedBadge') }}</p>
           </div>
 
           <div v-else-if="isExpired" class="lightbox-expired rounded-lg" role="status">
             <Image :size="28" class="text-ink-3" />
-            <p class="text-sm text-ink-2">图片加载失败</p>
+            <p class="text-sm text-ink-2">{{ t('session.image.loadFailed') }}</p>
             <button
               type="button"
               data-testid="lightbox-refresh"
@@ -340,7 +343,9 @@ onBeforeUnmount(() => {
               @click="retry(current)"
             >
               <RefreshCw :size="14" :class="busy ? 'motion-safe:animate-spin' : ''" />
-              <span>{{ busy ? '刷新中…' : '刷新图片' }}</span>
+              <span>{{
+                busy ? t('session.image.refreshing') : t('session.image.refreshImage')
+              }}</span>
             </button>
           </div>
 
@@ -350,7 +355,7 @@ onBeforeUnmount(() => {
             ref="stageImage"
             data-testid="lightbox-img"
             :src="current.src"
-            :alt="current.alt || label || '预览图片'"
+            :alt="current.alt || label || t('session.image.previewFallbackAlt')"
             class="lightbox-image rounded-md"
             decoding="async"
             @load="onImageEvent"
@@ -361,7 +366,7 @@ onBeforeUnmount(() => {
             v-if="hasMultiple"
             type="button"
             class="lightbox-nav lightbox-nav--next rounded-full"
-            aria-label="下一张"
+            :aria-label="t('session.image.nextImageAria')"
             @click.stop="step(1)"
           >
             <ChevronRight :size="20" />
@@ -378,7 +383,9 @@ onBeforeUnmount(() => {
               @click="handleSave"
             >
               <Download :size="15" />
-              <span>{{ savePreparing ? '准备中…' : '保存' }}</span>
+              <span>{{
+                savePreparing ? t('session.image.preparing') : t('session.image.save')
+              }}</span>
             </button>
             <button
               v-if="offersReference"
@@ -386,11 +393,11 @@ onBeforeUnmount(() => {
               data-testid="lightbox-use-ref"
               class="lightbox-action-btn lightbox-action-btn--primary rounded-full"
               :disabled="!!referenceBlockedReason"
-              :title="referenceBlockedReason || '将该图片作为参考图插入输入框'"
+              :title="referenceBlockedReason || t('session.image.quoteTooltip')"
               @click="handleUseAsReference"
             >
               <Quote :size="15" />
-              <span>引作参考图</span>
+              <span>{{ t('session.image.useAsRef') }}</span>
             </button>
           </div>
           <p

@@ -1,5 +1,6 @@
 // Web search hits as the search tool returns them: objects, plain URL lists, content
 // blocks, or a text result with a "Links:" JSON line; deduplicated by URL.
+import { t } from '@/shared/i18n'
 import { getStringField, isPlainObject } from '../toolCallFormat'
 
 export interface FriendlyWebSearchResult {
@@ -38,7 +39,9 @@ function getWebSearchHitFromObject(
   if (!url) return null
 
   const title =
-    getStringField(item, ['title', 'name']).trim() || getUrlHost(url) || `搜索结果 ${index + 1}`
+    getStringField(item, ['title', 'name']).trim() ||
+    getUrlHost(url) ||
+    t('tools.webSearch.resultFallback', { index: index + 1 })
   const snippet = getStringField(item, [
     'snippet',
     'description',

@@ -21,6 +21,7 @@
   white-space: nowrap;
   transition:
     background-color 150ms,
+    color 150ms,
     opacity 150ms;
 }
 .ms-btn:disabled {

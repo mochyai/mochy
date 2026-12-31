@@ -1,8 +1,10 @@
 import { computed, onScopeDispose, readonly, ref } from 'vue'
 import { defineStore, storeToRefs } from 'pinia'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { onMachinesChanged } from '@/shared/lib/machineEvents'
 import { usePreviewRevocations } from '@/shared/stores/previewRevocations'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
 import { prepareExternalWindow } from '@/shared/services/externalLinks'
 import {
@@ -39,10 +41,9 @@ const formatEnvError = (error: unknown, fallback: string): string => {
   const busy = parseWorldBusyError(error)
   if (busy) {
     const reasons = formatHoldReasons(busy.activeHolds)
-    return reasons ? `环境正在使用中（${reasons}），请结束后再试` : '环境正在使用中，请结束后再试'
+    return reasons ? t('env.busyWithReasons', { reasons }) : t('env.busyGeneric')
   }
-  const normalized = normalizeApiError(error)
-  return normalized.message || fallback
+  return localizeApiErrorMessage(error, fallback)
 }
 
 const sameEnv = (a: ContainerDetail, key: string): boolean => a.id === key || a.world_id === key
@@ -189,7 +190,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
           containersPrimed.value = true
         } catch (e) {
           if (acc !== accountEpoch || epoch !== mutationEpoch) continue
-          globalError.value = formatEnvError(e, '环境列表加载失败')
+          globalError.value = formatEnvError(e, t('env.errLoadList'))
         }
       } while (loadQueued && acc === accountEpoch)
     } finally {
@@ -228,7 +229,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(created)
       return created
     } catch (e) {
-      if (acc === accountEpoch) globalError.value = formatEnvError(e, '新建隔离环境失败')
+      if (acc === accountEpoch) globalError.value = formatEnvError(e, t('env.errCreateIsolated'))
       return null
     } finally {
       if (acc === accountEpoch) creating.value = false
@@ -254,7 +255,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(created)
       return { ok: true, created } as const
     } catch (e) {
-      if (acc === accountEpoch) globalError.value = formatEnvError(e, '创建工作区失败')
+      if (acc === accountEpoch) globalError.value = formatEnvError(e, t('env.errCreateWorkspace'))
       return { ok: false, code: normalizeApiError(e).code } as const
     } finally {
       if (acc === accountEpoch) creating.value = false
@@ -282,7 +283,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(created)
       return created
     } catch (e) {
-      if (acc === accountEpoch) globalError.value = formatEnvError(e, '新建额外持久环境失败')
+      if (acc === accountEpoch) globalError.value = formatEnvError(e, t('env.errCreateAdditional'))
       return null
     } finally {
       if (acc === accountEpoch) creating.value = false
@@ -306,7 +307,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(updated)
       return updated
     } catch (e) {
-      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '重命名环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, t('env.errRename')))
       return null
     } finally {
       if (acc === accountEpoch) setBusy(key, null)
@@ -325,7 +326,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(updated)
       return updated
     } catch (e) {
-      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '唤醒环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, t('env.errWake')))
       return null
     } finally {
       if (acc === accountEpoch) setBusy(key, null)
@@ -344,7 +345,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(updated)
       return updated
     } catch (e) {
-      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '休眠环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, t('env.errSleep')))
       return null
     } finally {
       if (acc === accountEpoch) setBusy(key, null)
@@ -366,7 +367,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       upsertContainer(updated)
       return updated
     } catch (e) {
-      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '升级规格失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, t('env.errUpgradeSpec')))
       return null
     } finally {
       if (acc === accountEpoch) setBusy(key, null)
@@ -385,7 +386,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       removeContainer(key)
       return true
     } catch (e) {
-      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, '销毁环境失败'))
+      if (acc === accountEpoch) setEnvError(key, formatEnvError(e, t('env.errDestroy')))
       return false
     } finally {
       if (acc === accountEpoch) setBusy(key, null)
@@ -419,7 +420,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       ) {
         previewErrors.value = {
           ...previewErrors.value,
-          [key]: formatEnvError(e, '加载预览列表失败'),
+          [key]: formatEnvError(e, t('env.errLoadPreviews')),
         }
       }
       return []
@@ -449,7 +450,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
       if (acc === accountEpoch) {
         previewErrors.value = {
           ...previewErrors.value,
-          [key]: formatEnvError(e, '创建预览失败'),
+          [key]: formatEnvError(e, t('env.errCreatePreview')),
         }
       }
       return null
@@ -472,7 +473,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         bumpPreviewEpoch(envKey)
         revocations.markInactive(previewId)
       }
-      return { ok: false, error: formatEnvError(e, '打开预览失败') }
+      return { ok: false, error: formatEnvError(e, t('env.errOpenPreview')) }
     } finally {
       if (openingPreviewId.value === previewId) openingPreviewId.value = null
     }
@@ -495,7 +496,7 @@ export const useContainerInspectorStore = defineStore('containerInspector', () =
         revocations.markInactive(previewId)
         return { ok: true }
       }
-      return { ok: false, error: formatEnvError(e, '吊销预览失败') }
+      return { ok: false, error: formatEnvError(e, t('env.errRevokePreview')) }
     } finally {
       if (revokingPreviewId.value === previewId) revokingPreviewId.value = null
     }

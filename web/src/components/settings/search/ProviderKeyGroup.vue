@@ -22,7 +22,7 @@
           @click="p !== chosen && emit('choose', p)"
         >
           <span class="ms-row-main text-sm">{{ providerName(p) }}</span>
-          <span v-if="keys[p]" class="ms-chip">已保存</span>
+          <span v-if="keys[p]" class="ms-chip">{{ t('settings.search.keySaved') }}</span>
           <Check
             :size="16"
             class="shrink-0 text-primary transition-opacity"
@@ -44,7 +44,11 @@
               autocorrect="off"
               autocapitalize="off"
               spellcheck="false"
-              :placeholder="saved ? '输入新的 Key 以更换' : '粘贴 API Key'"
+              :placeholder="
+                saved
+                  ? t('settings.search.keyReplacePlaceholder')
+                  : t('settings.search.keyPastePlaceholder')
+              "
               :disabled="!chosen"
             />
             <button
@@ -52,15 +56,23 @@
               class="ms-btn ms-btn-quiet shrink-0 !min-h-9"
               :disabled="!key || !chosen"
             >
-              保存
+              {{ t('settings.search.save') }}
             </button>
           </form>
           <p v-if="saved" class="ms-hint flex items-center gap-2">
-            <ShieldCheck :size="14" class="text-ink-2" /><span>已保存</span>
-            <button type="button" class="ms-link" @click="saveKey(chosen, '')">清除</button>
+            <ShieldCheck :size="14" class="text-ink-2" /><span>{{
+              t('settings.search.keySaved')
+            }}</span>
+            <button type="button" class="ms-link" @click="saveKey(chosen, '')">
+              {{ t('settings.search.clear') }}
+            </button>
           </p>
           <p v-else class="ms-hint">
-            {{ chosen ? `尚未保存 ${providerName(chosen)} 的 API Key` : '选择一家提供商后生效' }}
+            {{
+              chosen
+                ? t('settings.search.keyMissing', { provider: providerName(chosen) })
+                : t('settings.search.chooseProviderFirst')
+            }}
           </p>
         </div>
       </div>
@@ -71,6 +83,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { Check, ShieldCheck } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { rovingKey } from '../ui/roving'
 import { providerName } from './providers'
 
@@ -90,6 +103,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ choose: [provider: string] }>()
 
+const { t } = useI18n()
 const titleId = useId()
 const keyId = useId()
 // Write-only: typed here, sent once, never read back.

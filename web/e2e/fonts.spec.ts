@@ -72,7 +72,10 @@ test.describe('Chinese web font on Windows', () => {
   test.use({ userAgent: WINDOWS_UA })
 
   test.beforeEach(async ({ page }) => {
-    await installAgentApi(page)
+    const api = await installAgentApi(page)
+    // Keep the time separator Latin too. On another day zh-CN adds 月 and 日 to the export.
+    const now = new Date().toISOString()
+    for (const row of api.histories.get('tree-a')!) row.created_at = now
     await page.goto('/chat/c/tree-a')
     await expect.poll(() => hasNotoSansSc(page)).toBe(true)
   })
@@ -92,6 +95,7 @@ test.describe('Chinese web font on Windows', () => {
   // Sans SC slice. modern-screenshot alone fetches all 101; matching by unicode-range alone fetches
   // the ones that also hold ASCII. Which slices Chinese text takes is in embeddedFonts.test.ts.
   test('a share image fetches only the Noto Sans SC slices its text uses', async ({ page }) => {
+    await expect(page.locator('[data-message-surface="assistant"]')).toContainText('Answer tree-a')
     await page.getByRole('button', { name: /会话面板/ }).click()
     await page.getByRole('button', { name: /分享对话|截图分享/ }).click()
     // The exporter fetches each font it inlines; the page's own font loads are not fetch requests.

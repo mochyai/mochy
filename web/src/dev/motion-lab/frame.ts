@@ -47,6 +47,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     { createPinia },
     { createRouter, createMemoryHistory, RouterView },
     { chatRoutes },
+    { initLocale },
     { usePreferenceStore },
     { provideChatActionsSlot, bindReplayChatActions },
     { registerChatActionsObserver },
@@ -57,6 +58,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
     import('pinia'),
     import('vue-router'),
     import('@/router/chatRoutes'),
+    import('@/shared/i18n'),
     import('@/shared/stores/preferenceStore'),
     import('./replayActions'),
     import('@/features/chat/composables/chatActions'),
@@ -68,6 +70,7 @@ async function mountChat(path: string, preferences?: Record<string, unknown>) {
   const actions = provideChatActionsSlot(app)
   const pinia = createPinia()
   const prefs = usePreferenceStore(pinia)
+  initLocale()
   prefs.initTheme()
   if (preferences) prefs.$patch(preferences)
   document.documentElement.classList.toggle('dark', prefs.isDark)

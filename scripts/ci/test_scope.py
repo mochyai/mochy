@@ -74,8 +74,20 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual({k for k, v in scope(paths).items() if v}, expected)
 
     def test_prose_keeps_commit_checks_without_selecting_an_image(self):
-        plain_prose = ["README.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md",
-                       "docs/quickstart.md", "docs/architecture/00-overview.md"]
+        plain_prose = [
+            "README.md",
+            "README.zh-CN.md",
+            "CLAUDE.md",
+            "CONTRIBUTING.md",
+            "CONTRIBUTING.zh-CN.md",
+            "SECURITY.md",
+            "SECURITY.zh-CN.md",
+            "docs/quickstart.md",
+            "docs/quickstart.zh-CN.md",
+            "docs/file-delivery.md",
+            "docs/file-delivery.zh-CN.md",
+            "docs/architecture/00-overview.md",
+        ]
         living_prose = ["AGENTS.md", "docs/principles.md", "docs/decisions.md",
                         "docs/knowledge/go-runtime.md"]
         for path in plain_prose:

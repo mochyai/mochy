@@ -94,7 +94,7 @@ describe(`CUSTOM ${ROUND_DISCARD_EVENT}`, () => {
         notExecuted: true,
       }),
     ])
-    expect(list.filter((m) => m.retryHint)).toHaveLength(1)
+    expect(list.filter((m) => m.retryInfo)).toHaveLength(1)
     expect(list.at(-1)?.superseded).toBeUndefined()
     handler.handleEvent({ type: 'TEXT_MESSAGE_START', messageId: 'fresh', role: 'assistant' })
     handler.handleEvent({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'fresh', delta: 'new answer' })
@@ -129,7 +129,11 @@ describe(`CUSTOM ${ROUND_DISCARD_EVENT}`, () => {
 
       const waiting = getList(messagesMap, 'conv-1')
       expect(waiting).toHaveLength(preserved ? 3 : 1)
-      expect(waiting.at(-1)!.retryHint).toBe('请求失败，正在重试（3/10）...')
+      expect(waiting.at(-1)!.retryInfo).toMatchObject({
+        reason: 'request_failed',
+        attempt: 3,
+        max_retries: 10,
+      })
       expect(waiting.at(-1)!.trouble).toMatchObject({ state: 'retrying', switchable: true })
       expect(waiting.filter((m) => m.trouble)).toHaveLength(1)
       handler.handleEvent({ type: 'RUN_ERROR', message: 'upstream unavailable' })
@@ -151,7 +155,7 @@ describe(`CUSTOM ${ROUND_DISCARD_EVENT}`, () => {
     handler.handleEvent(discard('dead'))
     handler.handleEvent(retry(false))
     const list = getList(messagesMap, 'conv-1')
-    expect(list.filter((m) => m.retryHint)).toHaveLength(1)
+    expect(list.filter((m) => m.retryInfo)).toHaveLength(1)
     expect(list.filter((m) => m.trouble)).toHaveLength(1)
     expect(list.find((m) => m.trouble)!.trouble!.switchable).toBe(false)
   })

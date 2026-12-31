@@ -6,11 +6,7 @@
          button is away. -->
     <div class="flex min-h-8 pointer-coarse:min-h-10 items-center justify-between gap-4">
       <p v-if="store.pairing !== null" class="text-xs text-ink-2">
-        {{
-          store.pairing
-            ? '配对后的电脑会出现在环境列表中，仅在你挂载它的会话里供 Agent 使用。'
-            : '本机可以在会话中挂载给 Agent 使用。这里只有本机能连接，不能配对其他电脑。'
-        }}
+        {{ store.pairing ? t('devices.leadPairing') : t('devices.leadLocalOnly') }}
       </p>
       <button
         v-if="step === 'idle' && store.pairing"
@@ -18,7 +14,7 @@
         class="ms-btn ms-btn-quiet shrink-0"
         @click="startPairing"
       >
-        <Plus :size="14" aria-hidden="true" />添加设备
+        <Plus :size="14" aria-hidden="true" />{{ t('devices.addDevice') }}
       </button>
     </div>
 
@@ -38,11 +34,13 @@
             aria-labelledby="pair-title"
           >
             <div class="flex items-center justify-between">
-              <h3 id="pair-title" class="text-sm font-medium text-ink">添加设备</h3>
+              <h3 id="pair-title" class="text-sm font-medium text-ink">
+                {{ t('devices.addDevice') }}
+              </h3>
               <button
                 type="button"
                 class="grid place-items-center w-8 h-8 rounded-md text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150"
-                aria-label="取消添加设备"
+                :aria-label="t('devices.cancelAddAria')"
                 @click="cancelPairing"
               >
                 <X :size="16" />
@@ -52,16 +50,20 @@
             <!-- 1. One command installs and pairs; the code box is the fallback -->
             <template v-if="held.step === 'code'">
               <div class="space-y-1.5 text-xs text-ink-2">
-                <p>在要添加的电脑上打开{{ windowsInstall ? ' PowerShell' : '终端' }}，运行：</p>
+                <p>
+                  {{ t('devices.runInTerminalPrefix')
+                  }}{{ windowsInstall ? t('devices.shellPowerShell') : t('devices.shellTerminal')
+                  }}{{ t('devices.runInTerminalSuffix') }}
+                </p>
                 <p
                   v-if="downloadError || (downloadURL && !installCommand)"
                   class="text-danger-ink"
                   role="alert"
                 >
-                  {{ downloadError || '读取安装命令失败，请重新打开“添加设备”' }}
+                  {{ downloadError || t('devices.loadCommandFailedReopen') }}
                 </p>
                 <div v-else-if="!downloadURL" class="flex items-center gap-2 py-2" role="status">
-                  <Loader2 :size="14" class="animate-spin" />读取安装命令…
+                  <Loader2 :size="14" class="animate-spin" />{{ t('devices.loadingCommand') }}
                 </div>
                 <div v-else class="flex items-center gap-1 rounded-lg bg-fill-1 pl-3 pr-1">
                   <pre
@@ -71,8 +73,8 @@
                     type="button"
                     class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink transition-colors duration-150"
                     :class="commandCopied ? 'text-ok-ink' : ''"
-                    :aria-label="commandCopied ? '已复制' : '复制命令'"
-                    :title="commandCopied ? '已复制' : '复制命令'"
+                    :aria-label="commandCopied ? t('devices.copied') : t('devices.copyCommand')"
+                    :title="commandCopied ? t('devices.copied') : t('devices.copyCommand')"
                     data-testid="copy-install-command"
                     @click="copyCommand"
                   >
@@ -81,9 +83,11 @@
                   </button>
                 </div>
                 <p>
-                  它会安装 <code class="font-mono whitespace-nowrap">mochy</code>
-                  并在浏览器中打开确认页。已安装过的，直接运行
-                  <code class="font-mono whitespace-nowrap">mochy</code>。
+                  {{ t('devices.installHintPrefix')
+                  }}<code class="font-mono whitespace-nowrap">mochy</code
+                  >{{ t('devices.installHintMid')
+                  }}<code class="font-mono whitespace-nowrap">mochy</code
+                  >{{ t('devices.installHintSuffix') }}
                 </p>
                 <button
                   type="button"
@@ -91,12 +95,12 @@
                   data-testid="install-os-toggle"
                   @click="windowsInstall = !windowsInstall"
                 >
-                  {{ windowsInstall ? '改用 macOS / Linux 命令' : '改用 Windows 命令' }}
+                  {{ windowsInstall ? t('devices.useMacLinux') : t('devices.useWindows') }}
                 </button>
               </div>
-              <p class="text-xs text-ink-2">浏览器没有打开？在下方输入终端显示的配对码：</p>
+              <p class="text-xs text-ink-2">{{ t('devices.fallbackCodePrompt') }}</p>
               <form class="flex items-center gap-2" @submit.prevent="submitCode">
-                <label for="pair-code" class="sr-only">配对码</label>
+                <label for="pair-code" class="sr-only">{{ t('devices.pairCodeLabel') }}</label>
                 <input
                   id="pair-code"
                   v-model="code"
@@ -115,17 +119,18 @@
                   class="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors duration-200"
                   :disabled="!code.trim() || store.pairBusy"
                 >
-                  <Loader2 v-if="store.pairBusy" :size="14" class="animate-spin" />下一步
+                  <Loader2 v-if="store.pairBusy" :size="14" class="animate-spin" />{{
+                    t('devices.nextStep')
+                  }}
                 </button>
               </form>
             </template>
 
             <!-- 2. Verify the device the code belongs to, optionally name it -->
             <template v-else-if="held.step === 'preview' && held.preview">
-              <p class="text-xs text-ink-2">请核对以下信息与你电脑终端里显示的一致，再确认添加。</p>
+              <p class="text-xs text-ink-2">{{ t('devices.verifyPrompt') }}</p>
               <p v-if="held.viaLink" class="text-xs text-ink" data-testid="pair-link-warning">
-                只有你刚刚在这台电脑上运行了 mochy，才确认添加。确认后，你挂载它的会话里的 Agent
-                可以在这台电脑上运行命令。
+                {{ t('devices.linkWarning') }}
               </p>
               <!-- Without a sandbox the only computer is where commands run by default; said when this one will be it. -->
               <p
@@ -133,23 +138,25 @@
                 class="text-xs text-ink"
                 data-testid="pair-no-sandbox"
               >
-                这台服务端没有沙箱，Agent 默认在这台电脑上执行命令。
+                {{ t('devices.noSandboxNotice') }}
               </p>
               <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
-                <dt class="text-ink-2">主机名</dt>
+                <dt class="text-ink-2">{{ t('devices.hostname') }}</dt>
                 <dd class="text-ink truncate">{{ held.preview.hostname }}</dd>
-                <dt class="text-ink-2">系统</dt>
+                <dt class="text-ink-2">{{ t('devices.system') }}</dt>
                 <dd class="text-ink">
                   {{ platformLabel(held.preview.os, held.preview.arch) }}
                 </dd>
-                <dt class="text-ink-2">指纹</dt>
+                <dt class="text-ink-2">{{ t('devices.fingerprint') }}</dt>
                 <dd class="font-mono text-ink break-all">
                   {{ held.preview.fingerprint }}
                 </dd>
               </dl>
               <form class="space-y-3" @submit.prevent="submitConfirm">
                 <div class="space-y-1.5">
-                  <label for="pair-name" class="text-xs text-ink-2">设备名称（可选）</label>
+                  <label for="pair-name" class="text-xs text-ink-2">{{
+                    t('devices.deviceNameOptional')
+                  }}</label>
                   <input
                     id="pair-name"
                     v-model="pairName"
@@ -165,14 +172,16 @@
                     class="px-4 py-2 text-xs font-medium rounded-md text-ink hover:bg-fill-1 transition-colors duration-200"
                     @click="backToCode"
                   >
-                    上一步
+                    {{ t('devices.prevStep') }}
                   </button>
                   <button
                     type="submit"
                     class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 transition-colors duration-200"
                     :disabled="store.pairBusy"
                   >
-                    <Loader2 v-if="store.pairBusy" :size="14" class="animate-spin" />确认添加
+                    <Loader2 v-if="store.pairBusy" :size="14" class="animate-spin" />{{
+                      t('devices.confirmAdd')
+                    }}
                   </button>
                 </div>
               </form>
@@ -183,12 +192,12 @@
               <Loader2 :size="16" class="mt-0.5 shrink-0 animate-spin text-accent-ink" />
               <div class="space-y-1">
                 <template v-if="held.viaLink">
-                  <p class="text-sm text-ink">正在连接…</p>
-                  <p class="text-xs text-ink-2">连接后设备会自动出现在下方列表。</p>
+                  <p class="text-sm text-ink">{{ t('devices.connecting') }}</p>
+                  <p class="text-xs text-ink-2">{{ t('devices.connectingHint') }}</p>
                 </template>
                 <template v-else>
-                  <p class="text-sm text-ink">请在电脑终端中确认配对</p>
-                  <p class="text-xs text-ink-2">在终端输入 y 确认后，设备会自动出现在下方列表。</p>
+                  <p class="text-sm text-ink">{{ t('devices.confirmInTerminal') }}</p>
+                  <p class="text-xs text-ink-2">{{ t('devices.confirmInTerminalHint') }}</p>
                 </template>
               </div>
             </div>
@@ -207,7 +216,9 @@
         role="status"
         data-testid="pair-added"
       >
-        <Check :size="14" class="text-ok-ink" aria-hidden="true" />已添加 {{ held }}
+        <Check :size="14" class="text-ok-ink" aria-hidden="true" />{{
+          t('devices.addedDevice', { name: held })
+        }}
       </p>
     </Collapse>
 
@@ -232,11 +243,11 @@
               <span class="truncate text-sm text-ink">{{
                 store.host.name || store.host.hostname
               }}</span>
-              <span class="ms-chip">本机</span>
+              <span class="ms-chip">{{ t('devices.thisDevice') }}</span>
               <span
                 class="shrink-0 text-xs"
                 :class="store.host.online ? 'text-ok-ink' : 'text-ink-2'"
-                >{{ store.host.online ? '在线' : '离线' }}</span
+                >{{ store.host.online ? t('devices.online') : t('devices.offline') }}</span
               >
             </div>
             <div class="flex min-w-0 items-center gap-2 text-xs text-ink-2">
@@ -248,7 +259,12 @@
         </div>
       </div>
 
-      <MotionList tag="ul" class="pt-4 flex flex-col gap-0.5" role="list" aria-label="已配对设备">
+      <MotionList
+        tag="ul"
+        class="pt-4 flex flex-col gap-0.5"
+        role="list"
+        :aria-label="t('devices.pairedListAria')"
+      >
         <li
           v-for="machine in store.machines"
           :key="machine.id"
@@ -267,7 +283,9 @@
                 class="flex items-center gap-2"
                 @submit.prevent="submitRename(machine.id)"
               >
-                <label :for="`rename-${machine.id}`" class="sr-only">设备名称</label>
+                <label :for="`rename-${machine.id}`" class="sr-only">{{
+                  t('devices.deviceNameLabel')
+                }}</label>
                 <input
                   :id="`rename-${machine.id}`"
                   ref="renameInput"
@@ -280,7 +298,7 @@
                 <button
                   type="submit"
                   class="grid place-items-center w-8 h-8 rounded-md text-accent-ink hover:bg-fill-1 disabled:opacity-50"
-                  aria-label="保存名称"
+                  :aria-label="t('devices.saveNameAria')"
                   :disabled="!editingName.trim()"
                 >
                   <Check :size="16" />
@@ -288,7 +306,7 @@
                 <button
                   type="button"
                   class="grid place-items-center w-8 h-8 rounded-md text-ink-2 hover:bg-fill-1"
-                  aria-label="取消重命名"
+                  :aria-label="t('devices.cancelRenameAria')"
                   @click="cancelRename"
                 >
                   <X :size="16" />
@@ -302,14 +320,16 @@
                   <span
                     class="shrink-0 text-xs"
                     :class="machine.online ? 'text-ok-ink' : 'text-ink-2'"
-                    >{{ machine.online ? '在线' : '离线' }}</span
+                    >{{ machine.online ? t('devices.online') : t('devices.offline') }}</span
                   >
                 </div>
                 <div class="flex min-w-0 items-center gap-2 text-xs text-ink-2">
                   <DeviceOsTag :os="machine.os" :arch="machine.arch" /><span class="truncate"
                     >{{ machine.hostname }} ·
                     {{
-                      machine.online ? '当前在线' : `最后在线 ${lastSeen(machine.last_seen_at)}`
+                      machine.online
+                        ? t('devices.currentlyOnline')
+                        : t('devices.lastSeenAt', { time: lastSeen(machine.last_seen_at) })
                     }}</span
                   >
                 </div>
@@ -319,8 +339,8 @@
               <button
                 type="button"
                 class="grid place-items-center w-8 h-8 rounded-md text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150"
-                :aria-label="`重命名 ${machine.name || machine.hostname}`"
-                title="重命名"
+                :aria-label="t('devices.renameAria', { name: machine.name || machine.hostname })"
+                :title="t('devices.renameTitle')"
                 @click="startRename(machine)"
               >
                 <Pencil :size="14" />
@@ -328,8 +348,8 @@
               <button
                 type="button"
                 class="grid place-items-center w-8 h-8 rounded-md text-ink-2 hover:text-danger-ink hover:bg-danger-soft transition-colors duration-150"
-                :aria-label="`撤销 ${machine.name || machine.hostname}`"
-                title="撤销设备"
+                :aria-label="t('devices.revokeAria', { name: machine.name || machine.hostname })"
+                :title="t('devices.revokeTitle')"
                 @click="revokingId = machine.id"
               >
                 <Trash2 :size="14" />
@@ -344,12 +364,10 @@
                 class="flex flex-wrap items-center justify-between gap-2 rounded-md bg-danger-soft px-3 py-2"
                 role="alert"
               >
-                <span class="text-xs text-danger-ink"
-                  >撤销后该设备会立即断开，需重新配对才能使用。</span
-                >
+                <span class="text-xs text-danger-ink">{{ t('devices.revokeWarning') }}</span>
                 <div class="flex gap-2">
                   <button type="button" class="ms-btn ms-btn-ghost" @click="revokingId = null">
-                    取消
+                    {{ t('devices.cancel') }}
                   </button>
                   <button
                     type="button"
@@ -358,7 +376,9 @@
                     :disabled="revokeBusy"
                     @click="confirmRevoke(machine.id)"
                   >
-                    <Loader2 v-if="revokeBusy" :size="14" class="animate-spin" />确认撤销
+                    <Loader2 v-if="revokeBusy" :size="14" class="animate-spin" />{{
+                      t('devices.confirmRevoke')
+                    }}
                   </button>
                 </div>
               </div>
@@ -374,8 +394,8 @@
           class="py-10 flex flex-col items-center text-center text-ink-2"
         >
           <Laptop :size="32" class="mb-3 text-ink-3" aria-hidden="true" />
-          <p class="text-sm font-medium">还没有配对的设备</p>
-          <p class="text-xs mt-1">添加你的电脑后，可以在会话中挂载给 Agent 使用。</p>
+          <p class="text-sm font-medium">{{ t('devices.emptyTitle') }}</p>
+          <p class="text-xs mt-1">{{ t('devices.emptyDesc') }}</p>
         </div>
       </Collapse>
     </template>
@@ -391,6 +411,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Check, Copy, Laptop, Loader2, Pencil, Plus, Trash2, X } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { takeLoginPair } from '@/shared/lib/loginReturn'
 import { getRuntimeApiOrigin } from '@/shared/api/base'
 import Collapse from '@/shared/ui/Collapse.vue'
@@ -404,6 +425,7 @@ import { buildInstallCommand, normalizePairingUrl } from '../utils/installComman
 import { platformLabel } from '../utils/platform'
 import DeviceOsTag from './DeviceOsTag.vue'
 
+const { t, locale } = useI18n()
 const store = useMachineStore()
 const route = useRoute()
 const router = useRouter()
@@ -435,12 +457,12 @@ const loadDownloadURL = async () => {
   try {
     const normalized = normalizePairingUrl(await fetchDownloadURL())
     if (!normalized) {
-      downloadError.value = '读取安装命令失败，请重新打开“添加设备”'
+      downloadError.value = t('devices.loadCommandFailedReopen')
       return
     }
     downloadURL.value = normalized
   } catch {
-    downloadError.value = '读取安装命令失败，请重新打开“添加设备”'
+    downloadError.value = t('devices.loadCommandFailedReopen')
   }
 }
 const windowsInstall = ref(/Windows/i.test(navigator.userAgent))
@@ -466,17 +488,17 @@ const copyCommand = async () => {
 const addedName = ref('')
 
 const lastSeen = (value: string | null): string => {
-  if (!value) return '未知'
+  if (!value) return t('devices.lastSeenUnknown')
   const time = new Date(value).getTime()
-  if (Number.isNaN(time)) return '未知'
+  if (Number.isNaN(time)) return t('devices.lastSeenUnknown')
   const minutes = Math.floor((Date.now() - time) / 60000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
+  if (minutes < 1) return t('devices.lastSeenJustNow')
+  if (minutes < 60) return t('devices.lastSeenMinutesAgo', { count: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} 小时前`
+  if (hours < 24) return t('devices.lastSeenHoursAgo', { count: hours })
   const days = Math.floor(hours / 24)
-  if (days < 30) return `${days} 天前`
-  return new Date(time).toLocaleDateString()
+  if (days < 30) return t('devices.lastSeenDaysAgo', { count: days })
+  return new Date(time).toLocaleDateString(locale.value)
 }
 
 const startPairing = () => {

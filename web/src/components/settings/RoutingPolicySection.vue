@@ -1,53 +1,55 @@
 <template>
   <section class="py-4 space-y-4" aria-labelledby="routing-policy-heading">
     <div>
-      <h3 id="routing-policy-heading" class="text-xs text-ink-3">路由与首字响应策略</h3>
-      <p class="text-xs text-ink-2 mt-1">作为全部渠道的默认值，也可在单个渠道详情页单独覆盖。</p>
+      <h3 id="routing-policy-heading" class="text-xs text-ink-3">
+        {{ t('settings.routing.sectionTitle') }}
+      </h3>
+      <p class="text-xs text-ink-2 mt-1">{{ t('settings.routing.sectionDesc') }}</p>
     </div>
 
     <RoutingDurationField
       :model-value="policy.stickyTtlSec"
-      label="缓存粘性窗口"
+      :label="t('settings.routing.stickyLabel')"
       :value-text="formatStickySec(policy.stickyTtlSec)"
-      description="回退到非第一优先渠道后，在窗口期内沿用该渠道以命中提示词缓存；仅对非第一优先渠道生效。"
+      :description="t('settings.routing.stickyDesc')"
       :presets="STICKY_TTL_PRESETS"
       :bounds="ROUTING_POLICY_BOUNDS.stickyTtlSec"
       :custom-fallback="300"
       allow-minutes
       apply-mode
       :busy="saving"
-      group-label="缓存粘性窗口"
-      input-label="自定义缓存粘性窗口"
-      unit-label="缓存粘性窗口单位"
+      :group-label="t('settings.routing.stickyLabel')"
+      :input-label="t('settings.routing.stickyInputAria')"
+      :unit-label="t('settings.routing.stickyUnitAria')"
       @update:model-value="commitDuration('stickyTtlSec', $event)"
     />
 
     <RoutingDurationField
       :model-value="policy.slowTtftSec"
-      label="慢首字响应阈值"
+      :label="t('settings.routing.slowTtftLabel')"
       :value-text="formatTimeoutSec(policy.slowTtftSec)"
-      description="等待模型输出首个实质字超过该时间后触发慢首字处理；不会打入失败观察期。"
+      :description="t('settings.routing.slowTtftDesc')"
       :presets="SLOW_TTFT_PRESETS"
       :bounds="ROUTING_POLICY_BOUNDS.slowTtftSec"
       :custom-fallback="60"
       apply-mode
       :busy="saving"
-      group-label="慢首字响应阈值"
-      input-label="自定义慢首字响应阈值"
+      :group-label="t('settings.routing.slowTtftLabel')"
+      :input-label="t('settings.routing.slowTtftInputAria')"
       @update:model-value="commitDuration('slowTtftSec', $event)"
     />
 
     <!-- 慢首字处理方式：不可用时原地淡化禁用并说明原因，绝不删除重排 -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="min-w-0 flex-1 pr-2">
+      <div class="min-w-[12rem] flex-1 pr-2">
         <span class="text-sm" :class="slowActionVeiled ? 'text-ink-3' : 'text-ink'">
-          慢首字处理方式
+          {{ t('settings.routing.slowActionLabel') }}
         </span>
         <p v-if="slowActionReason" class="text-xs text-ink-3 mt-1">
           {{ slowActionReason }}
         </p>
         <p v-else class="text-xs text-ink-2 mt-1">
-          达到慢首字阈值时，在回复下方提示手动切换，或直接自动切换至下一渠道。
+          {{ t('settings.routing.slowActionDesc') }}
         </p>
       </div>
       <div
@@ -57,7 +59,7 @@
       >
         <PillToggle
           class="settings-toggle"
-          aria-label="慢首字处理方式"
+          :aria-label="t('settings.routing.slowActionLabel')"
           :model-value="policy.slowTtftAuto"
           :options="slowActionOptions"
           :disabled="slowActionVeiled || saving"
@@ -68,16 +70,16 @@
 
     <RoutingDurationField
       :model-value="policy.firstFrameTimeoutSec"
-      label="首字超时红线"
+      :label="t('settings.routing.firstFrameLabel')"
       :value-text="formatTimeoutSec(policy.firstFrameTimeoutSec)"
-      description="超过该时间仍未收到实质首字将终止当前尝试并切换渠道；非关闭时须大于慢首字阈值。"
+      :description="t('settings.routing.firstFrameDesc')"
       :presets="FIRST_FRAME_TIMEOUT_PRESETS"
       :bounds="ROUTING_POLICY_BOUNDS.firstFrameTimeoutSec"
       :custom-fallback="300"
       apply-mode
       :busy="saving"
-      group-label="首字超时红线"
-      input-label="自定义首字超时红线"
+      :group-label="t('settings.routing.firstFrameLabel')"
+      :input-label="t('settings.routing.firstFrameInputAria')"
       @update:model-value="commitDuration('firstFrameTimeoutSec', $event)"
     />
 
@@ -92,6 +94,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { AlertCircle } from '@/shared/icons'
+import { t } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import {
   FIRST_FRAME_TIMEOUT_PRESETS,
@@ -103,12 +106,14 @@ import {
   STICKY_TTL_PRESETS,
   useProviderStore,
   type DurationDraftValue,
+  type RoutingPolicyDraft,
   type RoutingPolicyOverride,
 } from '@/features/provider'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import RoutingDurationField from './RoutingDurationField.vue'
 
 type DurationKey = 'stickyTtlSec' | 'slowTtftSec' | 'firstFrameTimeoutSec'
+type ErrorState = { kind: 'save' } | { kind: 'policy'; draft: RoutingPolicyDraft } | null
 
 const providerStore = useProviderStore()
 const preferenceStore = usePreferenceStore()
@@ -116,40 +121,43 @@ const { routingPolicy: policy } = storeToRefs(providerStore)
 const { manualChannelSwitch } = storeToRefs(preferenceStore)
 
 const saving = ref(false)
-const errorMessage = ref('')
+const errorState = ref<ErrorState>(null)
+const errorMessage = computed(() => {
+  const err = errorState.value
+  if (!err) return ''
+  return err.kind === 'save' ? t('settings.routing.saveFailed') : routingPolicyProblem(err.draft)
+})
 
-const slowActionOptions: PillOption[] = [
-  { value: false, label: '提示手动切换' },
-  { value: true, label: '自动切换' },
-]
+const slowActionOptions = computed<PillOption[]>(() => [
+  { value: false, label: t('settings.routing.manualPrompt') },
+  { value: true, label: t('settings.routing.autoSwitch') },
+])
 
 const slowActionVeiled = computed(() => policy.value.slowTtftSec === 0 || manualChannelSwitch.value)
 
 const slowActionReason = computed(() => {
-  if (policy.value.slowTtftSec === 0) return '已关闭慢首字响应检测，当前不生效。'
-  if (manualChannelSwitch.value)
-    return '全局「渠道切换」为手动模式，慢首字时仅提示手动切换，不会自动切换。'
+  if (policy.value.slowTtftSec === 0) return t('settings.routing.slowActionDisabledOff')
+  if (manualChannelSwitch.value) return t('settings.routing.slowActionDisabledManual')
   return ''
 })
 
 const commitPatch = async (patch: RoutingPolicyOverride): Promise<void> => {
-  errorMessage.value = ''
+  errorState.value = null
   const merged = {
     stickyTtlSec: patch.stickyTtlSec ?? policy.value.stickyTtlSec,
     slowTtftSec: patch.slowTtftSec ?? policy.value.slowTtftSec,
     slowTtftAuto: patch.slowTtftAuto ?? policy.value.slowTtftAuto,
     firstFrameTimeoutSec: patch.firstFrameTimeoutSec ?? policy.value.firstFrameTimeoutSec,
   }
-  const problem = routingPolicyProblem(merged)
-  if (problem) {
-    errorMessage.value = problem
+  if (routingPolicyProblem(merged)) {
+    errorState.value = { kind: 'policy', draft: merged }
     return
   }
   saving.value = true
   try {
     await providerStore.saveRoutingPolicy(patch)
   } catch {
-    errorMessage.value = '路由策略保存失败，请重试'
+    errorState.value = { kind: 'save' }
   } finally {
     saving.value = false
   }
@@ -157,11 +165,12 @@ const commitPatch = async (patch: RoutingPolicyOverride): Promise<void> => {
 
 const commitDuration = (key: DurationKey, value: DurationDraftValue) => {
   if (typeof value !== 'number') {
-    errorMessage.value = routingPolicyProblem({ ...policy.value, [key]: value })
+    const draft = { ...policy.value, [key]: value }
+    errorState.value = routingPolicyProblem(draft) ? { kind: 'policy', draft } : null
     return
   }
   if (value === policy.value[key]) {
-    errorMessage.value = ''
+    errorState.value = null
     return
   }
   void commitPatch({ [key]: value })

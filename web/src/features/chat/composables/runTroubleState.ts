@@ -1,22 +1,10 @@
+import { t } from '@/shared/i18n'
 import type { ProviderFallbackInfo, RunStop } from '@/features/chat/wire'
-import type { Message, RunTrouble } from '@/features/chat/types'
+import type { Message, RetryInfo, RunTrouble } from '@/features/chat/types'
 import { hasMessageBody } from '@/features/chat/messageIdentity'
 import { isInterrupted } from '@/features/chat/utils/runContinuation'
 
-export interface RetryInfo {
-  reason?: string
-  attempt?: number
-  max_retries?: number
-  switchable?: boolean
-  phase?: string
-  /** The call's channel and its provider id (request_failed, machine_disconnected, slow_ttft);
-   *  request_failed: the failed call's error and the wait before the retry;
-   *  slow_ttft: delay_ms carries the configured slow-TTFT threshold in milliseconds. */
-  channel?: string
-  provider_id?: string
-  error?: string
-  delay_ms?: number
-}
+export type { RetryInfo }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -38,14 +26,19 @@ export const isProviderFallbackInfo = (value: unknown): value is ProviderFallbac
   )
 }
 
-export const fallbackLabel = (name?: string, id?: string, model?: string, fallback = '默认渠道') =>
+export const fallbackLabel = (name?: string, id?: string, model?: string, fallback = '') =>
   name || id || model || fallback
 
 export const formatRetryHint = (info: RetryInfo): string => {
-  if (info.reason === 'machine_disconnected') return '连接中断，正在重试'
-  if (info.reason === 'slow_ttft') return '等待首字响应较慢'
-  const count = info.attempt && info.max_retries ? `（${info.attempt}/${info.max_retries}）` : ''
-  return `请求失败，正在重试${count}...`
+  if (info.reason === 'machine_disconnected') return t('chat.trouble.retryMachineDisconnected')
+  if (info.reason === 'slow_ttft') return t('chat.trouble.retrySlowTtft')
+  if (info.attempt && info.max_retries) {
+    return t('chat.trouble.retryRequestFailedCount', {
+      attempt: info.attempt,
+      max: info.max_retries,
+    })
+  }
+  return t('chat.trouble.retryRequestFailed')
 }
 
 /**
@@ -80,8 +73,8 @@ export const isWaitingTrouble = (trouble: RunTrouble | undefined): boolean =>
       trouble.slowTtftSec !== undefined &&
       trouble.machine !== 'waiting'))
 
-export const keepsWaitingDots = (message: Pick<Message, 'trouble' | 'retryHint'>): boolean =>
-  (!message.trouble && !message.retryHint) || isWaitingTrouble(message.trouble)
+export const keepsWaitingDots = (message: Pick<Message, 'trouble' | 'retryInfo'>): boolean =>
+  (!message.trouble && !message.retryInfo) || isWaitingTrouble(message.trouble)
 
 /**
  * The trouble line actually shown on a row: an assistant error without a run record
@@ -255,12 +248,7 @@ export const nextFallbackTrouble = (
   now: number
 ): RunTrouble => {
   const attempts = [...(prev?.attempts ?? [])]
-  const from = fallbackLabel(
-    info.from_provider_name,
-    info.from_provider_id,
-    info.from_model,
-    '原渠道'
-  )
+  const from = fallbackLabel(info.from_provider_name, info.from_provider_id, info.from_model)
   if (info.error) attempts.push({ at: now, channel: from, error: info.error })
   const switchReason =
     info.reason === 'slow_ttft' || info.reason === 'first_frame_timeout' ? info.reason : undefined

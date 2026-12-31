@@ -124,6 +124,10 @@ watch(
   () => props.modelValue,
   () => refreshRefs()
 )
+watch(
+  () => props.options.map((o) => o.label).join('\u0000'),
+  () => nextTick(refreshRefs)
+)
 
 // When this toggle mounts inside a hidden (display:none) tab, the option buttons
 // measure offsetWidth=0, so the sliding pill collapses to zero width. A

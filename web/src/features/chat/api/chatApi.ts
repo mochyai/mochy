@@ -20,6 +20,7 @@ import type {
   SessionMessagesResponse,
 } from '@/features/chat/wire'
 import { attachmentToInputPart, interleaveInboxParts } from '@/features/chat/mappers/inboxEntry'
+import { t } from '@/shared/i18n'
 import {
   chatApiClient,
   getRuntimeApiUrl,
@@ -30,7 +31,6 @@ import { isApiClientError, normalizeApiError, type ApiClientError } from '@/shar
 import { requestWithPolicy } from '@/shared/api/request'
 import {
   CHAT_STREAM_INCOMPLETE_CODE,
-  CHAT_STREAM_INTERRUPTED_MESSAGE,
   CHAT_STREAM_RESET_CODE,
   createAgUiStreamAdapter,
   streamSse,
@@ -168,12 +168,12 @@ const ADMISSION_CONFLICTS: Record<string, (threadId: string) => AguiEvent> = {
   RUN_ACTIVE: () => ({
     type: 'RUN_ERROR',
     code: 'RUN_ACTIVE',
-    message: '该会话正在运行，请等待完成或停止后再发送',
+    message: t('chat.error.runActive'),
   }),
   not_continuable: () => ({
     type: 'RUN_ERROR',
     code: 'nothing_to_continue',
-    message: '没有可继续的内容',
+    message: t('chat.error.nothingToContinue'),
   }),
   run_cancelled: (threadId) => ({
     type: 'RUN_FINISHED',
@@ -458,7 +458,7 @@ export const streamChatMessage = async (
         streamSignal
       )
     } catch (error) {
-      const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
+      const apiError = normalizeApiError(error, t('chat.error.streamInterrupted'))
       const conflict =
         apiError.status === 409 ? ADMISSION_CONFLICTS[errorCodeOf(apiError) ?? ''] : undefined
       if (conflict) {
@@ -543,7 +543,7 @@ export const streamChatMessage = async (
       streamSignal
     )
   } catch (error) {
-    const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
+    const apiError = normalizeApiError(error, t('chat.error.streamInterrupted'))
     console.error('Error streaming chat message:', apiError)
     callbacks.onError?.(apiError.message)
     throw apiError
@@ -597,7 +597,7 @@ export const streamSessionEvents = async (
     )
     adapter.ensureCompleted()
   } catch (error) {
-    const apiError = normalizeApiError(error, CHAT_STREAM_INTERRUPTED_MESSAGE)
+    const apiError = normalizeApiError(error, t('chat.error.streamInterrupted'))
     callbacks.onError?.(apiError.message)
     throw apiError
   }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { locale, t } from '@/shared/i18n'
 import { AlertCircle, ChevronRight, FileText } from '@/shared/icons'
 import type { ToolOutputMeta } from '@/features/chat/types'
 import { useFilePreviewStore } from '@/features/file-preview'
@@ -51,7 +52,13 @@ function openSavedOutput() {
     v-bind="framed ? { type: 'button' } : { as: 'button', padding: 'bar' }"
     class="group flex w-full min-w-0 cursor-pointer items-center text-left transition-colors duration-(--motion-fade-duration) ease-fade hover:bg-fill-2 active:bg-fill-2 motion-reduce:transition-none"
     :class="framed ? 'mt-2 gap-3 rounded-lg border border-line bg-fill-1 px-3 py-2' : 'mt-1 gap-2'"
-    :aria-label="`${output.complete ? '完整结果已保存' : '仅保存部分结果'}，查看保存内容：${fileName}（${formattedSize}）`"
+    :aria-label="
+      t('tools.output.savedAria', {
+        status: output.complete ? t('tools.output.savedComplete') : t('tools.output.savedPartial'),
+        name: fileName,
+        size: formattedSize,
+      })
+    "
     @click="openSavedOutput"
   >
     <span
@@ -69,11 +76,13 @@ function openSavedOutput() {
     <span class="min-w-0 flex-1">
       <span class="flex min-w-0 items-baseline gap-2">
         <span class="truncate text-xs font-medium text-ink">
-          {{ output.complete ? '完整结果已保存' : '仅保存部分结果' }}
+          {{ output.complete ? t('tools.output.savedComplete') : t('tools.output.savedPartial') }}
         </span>
         <span
           class="shrink-0 font-mono text-meta text-ink-3 tabular-nums"
-          :title="`${output.saved_bytes.toLocaleString()} 字节`"
+          :title="
+            t('tools.output.bytesTitle', { count: output.saved_bytes.toLocaleString(locale) })
+          "
         >
           {{ formattedSize }}
         </span>
@@ -86,7 +95,7 @@ function openSavedOutput() {
       class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-ink-2 transition-colors duration-(--motion-fade-duration) ease-fade group-hover:text-ink motion-reduce:transition-none"
       aria-hidden="true"
     >
-      <span>查看</span>
+      <span>{{ t('tools.output.view') }}</span>
       <ChevronRight
         class="h-3.5 w-3.5 text-ink-3 transition-transform duration-(--motion-fade-duration) ease-fade group-hover:translate-x-0.5 group-hover:text-ink motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
       />
@@ -104,7 +113,7 @@ function openSavedOutput() {
     "
   >
     <AlertCircle class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-    <span class="min-w-0 flex-1">结果过长，保存未成功，当前仅显示预览</span>
+    <span class="min-w-0 flex-1">{{ t('tools.output.saveFailed') }}</span>
   </component>
 </template>
 

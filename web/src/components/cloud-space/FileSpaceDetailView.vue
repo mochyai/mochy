@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Upload,
 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import {
   cloudEntryKey,
   itemsFromDataTransfer,
@@ -77,6 +78,7 @@ const emit = defineEmits<{
   ]
 }>()
 
+const { t } = useI18n()
 const router = useRouter()
 const { store, loadFiles, reload, getReferences, clearReferences } = useCloudSpace()
 const selection = defineModel<{ directory: string; entryId: string; file: PreviewFile } | null>(
@@ -306,7 +308,7 @@ const runUpload = async (items: ReturnType<typeof itemsFromFileList>) => {
   if (!items.length) return
   actionError.value = ''
   const result = await uploadItems(items)
-  if (result.failed) actionError.value = `${result.failed} 个文件上传失败`
+  if (result.failed) actionError.value = t('files.uploadFailedCount', { count: result.failed })
 }
 
 const handleUploadFiles = (files: FileList) => {
@@ -419,7 +421,7 @@ onBeforeUnmount(() => {
       :style="
         mobile || fullBleed ? { paddingTop: 'max(0.75rem, env(safe-area-inset-top))' } : undefined
       "
-      aria-label="文件空间目录"
+      :aria-label="t('files.dirAria')"
     >
       <FileSpaceToolbar
         :path-segments="pathSegments"
@@ -445,7 +447,7 @@ onBeforeUnmount(() => {
         <div
           class="mt-1.5 h-1 overflow-hidden rounded-full bg-fill-2"
           role="progressbar"
-          aria-label="文件上传进度"
+          :aria-label="t('files.uploadProgressAria')"
           aria-valuemin="0"
           aria-valuemax="100"
           :aria-valuenow="uploadSummary.pct"
@@ -475,9 +477,9 @@ onBeforeUnmount(() => {
           v-if="!onlySessionFolders"
           class="file-table-head grid items-center px-2.5 pb-1.5 text-meta text-ink-3"
         >
-          <span>名称</span>
-          <span class="file-size text-right">大小</span>
-          <span class="file-date">修改时间</span>
+          <span>{{ t('env.colName') }}</span>
+          <span class="file-size text-right">{{ t('env.colSize') }}</span>
+          <span class="file-date">{{ t('env.colModified') }}</span>
           <span />
         </div>
 
@@ -487,7 +489,7 @@ onBeforeUnmount(() => {
           role="status"
         >
           <Loader2 :size="20" class="animate-spin text-ink-3" aria-hidden="true" />
-          <span class="sr-only">正在加载文件…</span>
+          <span class="sr-only">{{ t('env.loadingFilesSr') }}</span>
         </div>
 
         <div
@@ -505,7 +507,7 @@ onBeforeUnmount(() => {
             @click="() => void reload()"
           >
             <RefreshCw :size="14" aria-hidden="true" />
-            <span>重试</span>
+            <span>{{ t('files.retry') }}</span>
           </button>
         </div>
 
@@ -515,7 +517,7 @@ onBeforeUnmount(() => {
         >
           <FolderOpen :size="24" aria-hidden="true" />
           <p class="text-sm text-ink-2">
-            {{ searchInput.trim() ? '没有匹配的文件' : '当前目录为空' }}
+            {{ searchInput.trim() ? t('env.noMatchingFiles') : t('env.emptyDir') }}
           </p>
         </div>
 
@@ -550,8 +552,13 @@ onBeforeUnmount(() => {
         <span>
           {{
             searchInput.trim()
-              ? `匹配 ${visibleEntries.length} 项`
-              : `共 ${visibleEntries.length} 项${hiddenCount > 0 ? ` · ${hiddenCount} 项隐藏` : ''}`
+              ? t('env.matchedCount', { count: visibleEntries.length })
+              : hiddenCount > 0
+                ? t('files.totalWithHidden', {
+                    count: visibleEntries.length,
+                    hidden: hiddenCount,
+                  })
+                : t('env.totalCount', { count: visibleEntries.length })
           }}
         </span>
         <div v-if="store.total > store.pageSize" class="flex items-center gap-1">
@@ -559,7 +566,7 @@ onBeforeUnmount(() => {
             type="button"
             class="grid h-11 w-11 md:h-6 md:w-6 place-items-center rounded hover:bg-fill-1 disabled:opacity-40"
             :disabled="store.page <= 1"
-            aria-label="上一页"
+            :aria-label="t('files.prevPageAria')"
             @click="goPage(store.page - 1)"
           >
             <ChevronLeft :size="13" aria-hidden="true" />
@@ -569,7 +576,7 @@ onBeforeUnmount(() => {
             type="button"
             class="grid h-11 w-11 md:h-6 md:w-6 place-items-center rounded hover:bg-fill-1 disabled:opacity-40"
             :disabled="store.page >= store.totalPages"
-            aria-label="下一页"
+            :aria-label="t('files.nextPageAria')"
             @click="goPage(store.page + 1)"
           >
             <ChevronRight :size="13" aria-hidden="true" />
@@ -600,12 +607,12 @@ onBeforeUnmount(() => {
           v-if="currentFile"
           type="button"
           class="ms-btn ms-btn-quiet quote-action-btn shrink-0"
-          title="引用到当前对话"
-          aria-label="引用到当前对话"
+          :title="t('files.quoteToChat')"
+          :aria-label="t('files.quoteToChat')"
           @click="handleQuote(currentFile)"
         >
           <MessageSquare :size="13" aria-hidden="true" />
-          <span class="hidden sm:inline">引用</span>
+          <span class="hidden sm:inline">{{ t('files.quoteShort') }}</span>
         </button>
       </template>
       <template #below-body>
@@ -626,7 +633,7 @@ onBeforeUnmount(() => {
     >
       <div class="text-center text-accent-ink">
         <Upload :size="28" class="mx-auto mb-2" aria-hidden="true" />
-        <p class="text-sm font-medium">松开即可上传到 {{ currentUri }}</p>
+        <p class="text-sm font-medium">{{ t('files.dropToUpload', { uri: currentUri }) }}</p>
       </div>
     </div>
 

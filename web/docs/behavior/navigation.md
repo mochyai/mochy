@@ -148,11 +148,11 @@
 
 ## 5. Service Worker 与构建
 
-### 预缓存只放启动图，`/api/` 跳转不走缓存壳
+### 预缓存只放启动图，`/api/` 与 `/dl/` 跳转不走缓存壳
 
-预缓存只放入口、`ChatLayout` 的静态依赖、它懒加载的面板，以及启动时动态加载的 SW 注册模块；其余 `/assets` 走运行时 CacheFirst 缓存 `lazy-assets`。新增启动关键路由组件要并进 `collectBootAssets` 的根，根的数量对不上时构建直接失败。`navigateFallbackDenylist: [/^\/api\//]`，以后任何服务端整页跳转都要在 `/api/` 下。SW 只在生产构建里注册。
+预缓存只放入口、`ChatLayout` 的静态依赖、它懒加载的面板，以及启动时动态加载的 SW 注册模块；其余 `/assets` 走运行时 CacheFirst 缓存 `lazy-assets`。新增启动关键路由组件要并进 `collectBootAssets` 的根，根的数量对不上时构建直接失败。`navigateFallbackDenylist: [/^\/api\//, /^\/dl\//]`，同源服务端整页跳转（`/api/`）与安装包/脚本下载路径（`/dl/`）直连网络，不回退到缓存壳。SW 只在生产构建里注册。
 
-- 为什么：Workbox 串行安装预缓存，懒 chunk 每次部署都换哈希，全量预缓存等于每次部署后几十个串行下载。不排除 `/api/` 的话，SW 会把登录跳转回成前端壳，登录就断了。漏掉 SW 注册模块，部署后第一次启动会走失效构建自救而不是正常更新。
+- 为什么：Workbox 串行安装预缓存，懒 chunk 每次部署都换哈希，全量预缓存等于每次部署后几十个串行下载。不排除 `/api/` 和 `/dl/` 的话，SW 会把登录跳转或同源安装包下载拦截成前端壳（下载直接落入前端 404）。漏掉 SW 注册模块，部署后第一次启动会走失效构建自救而不是正常更新。
 - 代码：`vite.config.ts` 的 `collectBootAssets`、`BOOT_ROUTE_COMPONENT`、`BOOT_DYNAMIC_CHUNKS`、`preloadBootRoute`、`VitePWA` 的 `workbox` 配置；`src/main.ts` 的 `virtual:pwa-register`
 - 测试：无测试（构建期断言，`bun run build` 时生效）
 

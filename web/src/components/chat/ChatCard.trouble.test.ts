@@ -264,7 +264,7 @@ describe('no old hint lines under a reply', () => {
         assistant('p', {
           content: '',
           status: 'streaming',
-          retryHint: '请求失败，正在重试（1/10）...',
+          retryInfo: { reason: 'request_failed', attempt: 1, max_retries: 10 },
         }),
       ],
       { isStreaming: true, isRunning: true }

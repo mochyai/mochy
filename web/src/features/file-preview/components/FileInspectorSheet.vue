@@ -2,6 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, X } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { useMediaQuery } from '@/shared/composables/useMediaQuery'
 import { useHistoryLayer } from '@/shared/composables/useHistoryLayer'
@@ -42,9 +43,12 @@ const props = withDefaults(
     isOverlay: false,
     mobile: undefined,
     scrollable: true,
-    ariaLabel: '文件预览',
+    ariaLabel: undefined,
   }
 )
+
+const { t } = useI18n()
+const resolvedAriaLabel = computed(() => props.ariaLabel || t('preview.ariaLabel'))
 
 const emit = defineEmits<{
   close: []
@@ -235,7 +239,7 @@ onScopeDispose(() => {
       v-if="open"
       class="inspector-mobile-sheet text-ink"
       :style="mobileSheetStyle"
-      :aria-label="ariaLabel"
+      :aria-label="resolvedAriaLabel"
       data-testid="file-inspector-sheet"
       data-inspector-surface="mobile"
       @keydown="onKeydown"
@@ -246,18 +250,21 @@ onScopeDispose(() => {
           <p v-if="subtitle" class="inspector-subtitle" :title="subtitle">{{ subtitle }}</p>
         </div>
         <div class="inspector-actions">
-          <slot name="actions" />
           <button
             type="button"
             class="inspector-close-btn inspector-close-btn--mobile"
-            title="关闭预览"
-            aria-label="关闭预览"
+            :title="t('preview.closePreview')"
+            :aria-label="t('preview.closePreview')"
             @click="emit('close')"
           >
             <X class="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
       </header>
+
+      <div v-if="$slots.actions" class="inspector-mobile-toolbar">
+        <slot name="actions" />
+      </div>
 
       <div
         class="inspector-body"
@@ -274,12 +281,12 @@ onScopeDispose(() => {
           v-if="filePath"
           type="button"
           class="inspector-foot-path"
-          :title="`点击复制路径：${filePath}`"
-          :aria-label="`复制路径 ${filePath}`"
+          :title="t('preview.clickCopyPath', { path: filePath })"
+          :aria-label="t('env.copyPathTitle', { path: filePath })"
           @click="handleCopyPath"
         >
           <Check v-if="copiedPath" class="inline-block h-3 w-3 shrink-0 text-ok-ink" />
-          <span class="truncate">{{ copiedPath ? '已复制路径' : filePath }}</span>
+          <span class="truncate">{{ copiedPath ? t('env.pathCopied') : filePath }}</span>
         </button>
         <div v-else class="flex-1" />
         <div class="inspector-foot-right">
@@ -311,7 +318,7 @@ onScopeDispose(() => {
       class="sr-only"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整预览宽度"
+      :aria-label="t('preview.resizeWidthAria')"
       :aria-valuenow="Math.round(inspectorWidth)"
       :aria-valuemin="Math.round(minWidth)"
       :aria-valuemax="Math.round(maxWidth)"
@@ -330,7 +337,7 @@ onScopeDispose(() => {
           'is-swapping': swapping,
         },
       ]"
-      :aria-label="ariaLabel"
+      :aria-label="resolvedAriaLabel"
       :aria-hidden="internalClosing || undefined"
       :inert="internalClosing || undefined"
       data-testid="file-inspector-sheet"
@@ -349,8 +356,8 @@ onScopeDispose(() => {
           <button
             type="button"
             class="inspector-close-btn"
-            title="关闭预览"
-            aria-label="关闭预览"
+            :title="t('preview.closePreview')"
+            :aria-label="t('preview.closePreview')"
             @click="emit('close')"
           >
             <X class="h-4 w-4" aria-hidden="true" />
@@ -370,12 +377,12 @@ onScopeDispose(() => {
           v-if="displayFilePath"
           type="button"
           class="inspector-foot-path"
-          :title="`点击复制路径：${displayFilePath}`"
-          :aria-label="`复制路径 ${displayFilePath}`"
+          :title="t('preview.clickCopyPath', { path: displayFilePath })"
+          :aria-label="t('env.copyPathTitle', { path: displayFilePath })"
           @click="handleCopyPath"
         >
           <Check v-if="copiedPath" class="inline-block h-3 w-3 shrink-0 text-ok-ink" />
-          <span class="truncate">{{ copiedPath ? '已复制路径' : displayFilePath }}</span>
+          <span class="truncate">{{ copiedPath ? t('env.pathCopied') : displayFilePath }}</span>
         </button>
         <div v-else class="flex-1" />
         <div class="inspector-foot-right">

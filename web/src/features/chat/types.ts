@@ -518,6 +518,21 @@ export interface QueuedInput {
   isolated?: boolean
 }
 
+export interface RetryInfo {
+  reason?: string
+  attempt?: number
+  max_retries?: number
+  switchable?: boolean
+  phase?: string
+  /** The call's channel and its provider id (request_failed, machine_disconnected, slow_ttft);
+   *  request_failed: the failed call's error and the wait before the retry;
+   *  slow_ttft: delay_ms carries the configured slow-TTFT threshold in milliseconds. */
+  channel?: string
+  provider_id?: string
+  error?: string
+  delay_ms?: number
+}
+
 export interface Message {
   id: string
   sourceMessageId?: string
@@ -574,7 +589,8 @@ export interface Message {
   incomplete?: boolean
   // Stored output from an attempt replaced by a retry or takeover.
   superseded?: boolean
-  retryHint?: string
+  /** Structured retry metadata; UI derives localized retry text reactively via formatRetryHint. */
+  retryInfo?: RetryInfo
   // What went wrong on this reply's request path: retries, a switch, a stop.
   trouble?: RunTrouble
   startsBranch?: boolean

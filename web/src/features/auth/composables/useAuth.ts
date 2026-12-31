@@ -1,5 +1,6 @@
 import { computed, readonly } from 'vue'
 import { storeToRefs } from 'pinia'
+import { t } from '@/shared/i18n'
 import {
   getUserInfo as fetchUserInfo,
   loginWithPassword as loginWithPasswordApi,
@@ -198,7 +199,7 @@ export function useAuth() {
       } else if (optimistic) {
         // 乐观态下校验失败（网络/超时）：保留缓存身份继续用；若会话真的失效，
         // 后续受保护 API 的 401 由 onUnauthorized 兜底跳登录。
-        console.error('认证校验失败，沿用缓存身份:', err)
+        console.error('Auth check failed, keeping cached identity:', err)
       } else {
         // 无法确认（网络/超时，已重试仍失败）：不要当成未登录而跳登录，
         // 否则移动端冷启动的瞬时网络抖动会被误判为掉登录。标记为待确定，
@@ -207,9 +208,9 @@ export function useAuth() {
         authStore.setAuthResult({
           isAuthenticated: false,
           user: null,
-          error: '无法检查认证状态',
+          error: t('auth.checkStatusFailed'),
         })
-        console.error('认证初始化错误:', err)
+        console.error('Auth init error:', err)
       }
     } finally {
       authStore.setLoading(false)
@@ -238,7 +239,7 @@ export function useAuth() {
         await revokeClientExecutor()
         await logoutApi()
       } catch (err) {
-        console.error('登出错误:', err)
+        console.error('Logout error:', err)
       } finally {
         // 即使登出失败，也清除本地状态，并失效登出期间任何并发 initAuth
         authEpoch++
@@ -268,7 +269,7 @@ export function useAuth() {
     initPromise = null
     await initAuth()
     if (!isAuthenticated.value && !isUndetermined.value) {
-      throw new Error(error.value || '登录状态确认失败')
+      throw new Error(error.value || t('auth.confirmLoginFailed'))
     }
   }
 

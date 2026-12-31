@@ -1,3 +1,4 @@
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import type { DraftConfig, PresetOverride } from './overrideSchema'
 import type { AgentEnvPolicy } from './types'
 export type { AgentEnvPolicy, WorkMode } from './types'
@@ -22,10 +23,17 @@ export interface ToolOption {
   name: string
   description: string
 }
-export const toolLabels: Record<string, Omit<ToolOption, 'id'>> = {
-  agent: { name: '子 Agent 能力', description: '将独立任务分派给子 Agent 并行处理' },
-  web: { name: '联网搜索', description: '搜索与读取网页' },
-  s3: { name: '云端文件', description: '读取与管理云端文件' },
-  runner: { name: '工作环境', description: '执行代码、读写文件与运行任务' },
-  image: { name: '画图', description: '按需生成与编辑图片' },
+
+const TOOL_LABEL_KEYS: Record<string, { name: PlainMessageKey; description: PlainMessageKey }> = {
+  agent: { name: 'chat.agent.tool.agent.name', description: 'chat.agent.tool.agent.desc' },
+  web: { name: 'chat.agent.tool.web.name', description: 'chat.agent.tool.web.desc' },
+  s3: { name: 'chat.agent.tool.s3.name', description: 'chat.agent.tool.s3.desc' },
+  runner: { name: 'chat.agent.tool.runner.name', description: 'chat.agent.tool.runner.desc' },
+  image: { name: 'chat.agent.tool.image.name', description: 'chat.agent.tool.image.desc' },
+}
+
+export function getToolLabel(id: string): Omit<ToolOption, 'id'> {
+  const keys = TOOL_LABEL_KEYS[id]
+  if (keys) return { name: t(keys.name), description: t(keys.description) }
+  return { name: id, description: t('chat.agent.toolDefaultDesc') }
 }

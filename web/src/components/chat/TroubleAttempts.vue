@@ -4,6 +4,7 @@ import Collapse from '@/shared/ui/Collapse.vue'
 import MotionList from '@/shared/ui/MotionList.vue'
 import { useFollowHeight } from '@/shared/ui/useFollowHeight'
 import type { RunTroubleAttempt } from '@/features/chat/types'
+import { localizeRunFailure } from '@/features/chat/utils/localizeRunFailure'
 
 // The failed attempts of a run, in order: time in gray, the error in red; a
 // channel's name heads its attempts once there is more than one channel. A
@@ -19,7 +20,7 @@ type Row = { key: string; heading: string } | Attempt
 const many = computed(() => new Set(props.attempts.map((a) => a.channel)).size > 1)
 const rows = computed<Row[]>(() =>
   props.attempts.flatMap((a, i): Row[] => {
-    const attempt = { key: `a${i}`, i, at: a.at, error: a.error }
+    const attempt = { key: `a${i}`, i, at: a.at, error: localizeRunFailure(a.error) }
     return many.value && a.channel !== props.attempts[i - 1]?.channel
       ? [{ key: `h${i}`, heading: a.channel }, attempt]
       : [attempt]

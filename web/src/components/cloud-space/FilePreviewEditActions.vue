@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from '@/shared/i18n'
 import { Loader2, Pencil } from '@/shared/icons'
+
+const { t } = useI18n()
 
 const tab = defineModel<'edit' | 'preview'>('tab', { default: 'edit' })
 
@@ -35,7 +38,7 @@ const emit = defineEmits<{
         :class="tab === 'edit' ? 'bg-fill-2 font-medium text-ink' : 'text-ink-2'"
         @click="tab = 'edit'"
       >
-        编辑
+        {{ t('preview.tabEdit') }}
       </button>
       <button
         type="button"
@@ -44,7 +47,7 @@ const emit = defineEmits<{
         :class="tab === 'preview' ? 'bg-fill-2 font-medium text-ink' : 'text-ink-2'"
         @click="tab = 'preview'"
       >
-        预览
+        {{ t('preview.tabPreview') }}
       </button>
     </div>
     <button
@@ -54,7 +57,7 @@ const emit = defineEmits<{
       :disabled="props.isSaving"
       @click="emit('cancel')"
     >
-      取消
+      {{ t('devices.cancel') }}
     </button>
     <button
       type="button"
@@ -64,7 +67,7 @@ const emit = defineEmits<{
       @click="emit('save')"
     >
       <Loader2 v-if="props.isSaving" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-      <span>保存</span>
+      <span>{{ t('env.modalSave') }}</span>
     </button>
   </template>
   <button
@@ -76,8 +79,8 @@ const emit = defineEmits<{
         ? 'grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink'
         : 'grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-full md:rounded-md text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink'
     "
-    title="在线编辑"
-    aria-label="在线编辑"
+    :title="t('preview.editOnline')"
+    :aria-label="t('preview.editOnline')"
     @click="emit('start')"
   >
     <Pencil :size="props.compactIconButton ? 14 : 16" aria-hidden="true" />

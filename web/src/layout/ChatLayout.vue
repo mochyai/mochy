@@ -9,6 +9,7 @@ import {
   buildPickedAttachment,
   toComposerPickedAttachment,
 } from '@/components/chat/image/useComposerAttachments'
+import { useI18n } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import ChatSidebar from '@/components/chat/ChatSidebar.vue'
 import { SHELL_CHROME } from '@/shared/theme/shell'
@@ -73,6 +74,7 @@ onMounted(() =>
   })
 )
 
+const { t } = useI18n()
 const { immersiveChat, conversationListCompact, conversationPeek } =
   storeToRefs(usePreferenceStore())
 const catalogStore = useModelCatalogStore()
@@ -119,15 +121,21 @@ const {
 } = useChatShell()
 
 const sessionActionPendingId = ref<string | null>(null)
-const sessionActionError = ref('')
+const sessionActionFailed = ref(false)
+const sessionActionError = computed({
+  get: () => (sessionActionFailed.value ? t('common.actionFailedRetry') : ''),
+  set: (value: string) => {
+    sessionActionFailed.value = Boolean(value)
+  },
+})
 const runSessionAction = async (id: string, action: () => Promise<void>) => {
   if (sessionActionPendingId.value) return
   sessionActionPendingId.value = id
-  sessionActionError.value = ''
+  sessionActionFailed.value = false
   try {
     await action()
   } catch {
-    sessionActionError.value = '操作失败，请重试'
+    sessionActionFailed.value = true
   } finally {
     sessionActionPendingId.value = null
   }
@@ -550,7 +558,7 @@ watch(mobileListRevealed, async (revealed, wasRevealed) => {
   if (revealed) sidebarEl.value?.focus({ preventScroll: true })
   else if (wasRevealed && shownKey.value) {
     conversationSheet.value
-      ?.querySelector<HTMLButtonElement>('[aria-label="打开对话列表"]')
+      ?.querySelector<HTMLButtonElement>('[data-mobile-list-trigger]')
       ?.focus({ preventScroll: true })
   }
 })
@@ -798,7 +806,7 @@ watch(
       >
         <SidebarNavBar
           v-if="desktopChrome"
-          aria-label="主导航"
+          :aria-label="t('nav.primary')"
           class="w-10 shrink-0"
           orientation="vertical"
           :active-view="sidebarView"
@@ -816,7 +824,7 @@ watch(
             'opacity-0 overflow-hidden': listHidden && !compact,
           }"
           :role="compact && drawerOpen ? 'region' : undefined"
-          :aria-label="compact && drawerOpen ? '导航侧边栏' : undefined"
+          :aria-label="compact && drawerOpen ? t('nav.sidebarRegion') : undefined"
           :style="compact ? { width: `${drawerWidth - SHELL_CHROME}px` } : undefined"
           :inert="listHidden || undefined"
         >
@@ -898,12 +906,22 @@ watch(
           role="separator"
           aria-orientation="vertical"
           tabindex="0"
-          :aria-label="drawerOpen ? '收起侧边栏' : listExpanded ? '调整侧边栏宽度' : '展开侧边栏'"
+          :aria-label="
+            drawerOpen
+              ? t('layout.collapseSidebar')
+              : listExpanded
+                ? t('layout.resizeSidebar')
+                : t('layout.expandSidebar')
+          "
           :aria-valuemin="sidebarMinWidth"
           :aria-valuemax="Math.round(sidebarMaxWidth)"
           :aria-valuenow="listExpanded && !compact ? Math.round(sidebarWidth) : sidebarMinWidth"
           :title="
-            drawerOpen ? '收起侧边栏' : listExpanded ? '拖动调整宽度，点击收起' : '展开侧边栏'
+            drawerOpen
+              ? t('layout.collapseSidebar')
+              : listExpanded
+                ? t('layout.resizeSidebarHint')
+                : t('layout.expandSidebar')
           "
           @pointerdown="onHandlePointerDown"
           @click="compact && toggleCollapse()"
@@ -981,7 +999,7 @@ watch(
           v-if="storeInitError"
           class="absolute top-3 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 text-xs text-destructive bg-destructive/10 rounded-md"
         >
-          数据加载失败，部分功能可能不可用
+          {{ t('layout.storeInitError') }}
         </div>
 
         <!-- Unified single 20px glass plate wrapping Chat + DesktopWorkspaceHost -->
@@ -1080,7 +1098,7 @@ watch(
           v-if="mobileListRevealed"
           type="button"
           class="conversation-resume absolute inset-0 z-50 cursor-pointer rounded-[inherit] focus-visible:-outline-offset-4"
-          aria-label="回到当前对话"
+          :aria-label="t('layout.resumeConversation')"
           @click="resumeConversation"
         />
       </div>
@@ -1098,7 +1116,7 @@ watch(
       :aria-hidden="!mobileNavRevealed || undefined"
     >
       <SidebarNavBar
-        aria-label="主导航"
+        :aria-label="t('nav.primary')"
         class="relative w-full"
         orientation="horizontal"
         :active-view="sidebarView"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, useId, watchEffect } from 'vue'
+import { t } from '@/shared/i18n'
 import { useImageSources } from './useImageSources'
 import { FileQuestion, Image, Quote } from '@/shared/icons'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
@@ -44,7 +45,7 @@ const originals = computed<MessageImageItem[]>(() =>
     name: attachment.name,
     size: attachment.size,
     ref: attachment.ref || attachment.quotedRef,
-    alt: attachment.name || `第 ${index + 1} 张附图`,
+    alt: attachment.name || t('session.image.nthAttached', { index: index + 1 }),
     deleted: attachment.deleted,
   }))
 )
@@ -125,7 +126,11 @@ onBeforeUnmount(clearMenuTargets)
         :data-menu-target-id="targetIdOf(index)"
         class="sent-quote-thumb"
         :disabled="deleted(item)"
-        :aria-label="deleted(item) ? '附件已删除' : `查看引用的第 ${index + 1} 张图片`"
+        :aria-label="
+          deleted(item)
+            ? t('session.image.deletedText')
+            : t('session.image.viewQuotedNth', { index: index + 1 })
+        "
         @click.stop="open(index)"
       >
         <FileQuestion v-if="deleted(item)" :size="14" class="text-ink-3" aria-hidden="true" />
@@ -154,13 +159,15 @@ onBeforeUnmount(clearMenuTargets)
           <Quote :size="14" class="sent-quote-mark" aria-hidden="true" />
           {{
             allQuotesDeleted
-              ? '[附件已删除]'
+              ? t('session.image.deletedBadge')
               : items.length > 1
-                ? `引用 ${items.length} 张图片`
-                : '引用图片'
+                ? t('session.image.quoteMultiLabel', { count: items.length })
+                : t('session.image.quoteSingleLabel')
           }}
         </span>
-        <span v-if="!allQuotesDeleted" class="sent-quote-sub">点击查看完整原图</span>
+        <span v-if="!allQuotesDeleted" class="sent-quote-sub">{{
+          t('session.image.clickViewOriginal')
+        }}</span>
       </button>
     </div>
 
@@ -168,7 +175,7 @@ onBeforeUnmount(clearMenuTargets)
       v-else-if="layout === 'band'"
       data-testid="sent-ordered-band"
       class="sent-ordered-band"
-      aria-label="发送的图片"
+      :aria-label="t('session.image.sentImagesAria')"
     >
       <li v-for="(item, index) in items" :key="index">
         <button
@@ -181,14 +188,16 @@ onBeforeUnmount(clearMenuTargets)
           :disabled="deleted(item)"
           :aria-label="
             deleted(item)
-              ? '附件已删除'
-              : `查看第 ${index + 1} 张图片${quoted[index] ? '（引用）' : ''}`
+              ? t('session.image.deletedText')
+              : quoted[index]
+                ? t('session.image.viewNthQuoted', { index: index + 1 })
+                : t('session.image.viewNth', { index: index + 1 })
           "
           @click.stop="open(index)"
         >
           <span v-if="deleted(item)" class="sent-deleted-label" data-testid="sent-band-deleted">
             <FileQuestion :size="16" class="text-ink-3" aria-hidden="true" />
-            <span>已删除</span>
+            <span>{{ t('session.image.deletedShort') }}</span>
           </span>
           <img
             v-else-if="!unavailable(item)"
@@ -205,7 +214,7 @@ onBeforeUnmount(clearMenuTargets)
             data-testid="sent-band-quote"
             class="sent-band-quote"
             role="img"
-            aria-label="引用"
+            :aria-label="t('session.image.quote')"
           >
             <Quote :size="12" aria-hidden="true" />
           </span>

@@ -1,10 +1,12 @@
-# 参与 Mochy 开发
+**English** · [简体中文](CONTRIBUTING.zh-CN.md)
 
-## 开始改动
+# Contributing to Mochy
 
-先读[仓库开发指南](AGENTS.md)。改前端时还要看[前端开发指南](web/AGENTS.md)。两份指南的第 5 节都按任务列出了相关文档。改动会影响用户看到的内容或操作方式时，先和项目负责人确认方案。
+## Getting Started
 
-从最新的 `main` 创建分支和独立工作树。下面假设项目仓库的远端名为 `origin`。提交前检查需要安装 `gitleaks`。
+Read the [Backend & Repository Guide](AGENTS.md) (Chinese) first, and also read the [Frontend Guide](web/AGENTS.md) (Chinese) when changing `web/`. Section 5 of each guide lists the relevant reference docs by task. For changes that affect user-visible behavior or workflows, confirm the plan with the maintainers first.
+
+Create a branch and an isolated git worktree from the latest `main` (assuming the remote is named `origin`). Pre-commit hygiene checks require `gitleaks`.
 
 ```sh
 git fetch origin main
@@ -13,15 +15,15 @@ cd ../mochy-change
 git config core.hooksPath .githooks
 ```
 
-## 验证改动
+## Verifying Changes
 
-按[验证指南第 8 节](docs/verification.md)核对本次改动需要的检查，推送前对最终候选一次跑齐可等价执行的部分。
+Check Section 8 of the [Verification Guide](docs/verification.md) (Chinese) for the checks required by your change, and run every locally runnable check against your final candidate before pushing.
 
-- 后端主模块用 `make verify`。未设置 `TEST_DATABASE_DSN` 时会跳过 PostgreSQL 测试。
-- 前端在 `web/` 下运行 `bun install --frozen-lockfile`，按[前端验证指南第 2 节](web/docs/verification.md)检查。Vitest 在隔离环境中运行。
+- Backend main module: run `make verify`. PostgreSQL tests are skipped unless `TEST_DATABASE_DSN` is set.
+- Frontend: run `bun install --frozen-lockfile` in `web/` and follow Section 2 of the [Frontend Verification Guide](web/docs/verification.md) (Chinese). Vitest runs in an isolated environment.
 
-## 提交 Pull Request
+## Submitting a Pull Request
 
-用英文写提交信息，格式为 `type(scope): summary`。只推送自己的分支。开 PR 前先取得项目负责人确认，再向 `main` 提交 PR，说明解决了什么问题、改了什么、实际跑过哪些检查及结果。
+Write commit messages in English using `type(scope): summary`. Push only to your feature branch. Confirm with a maintainer before opening a pull request targeting `main`, and describe the problem solved, what changed, and which checks were run with their results.
 
-Mochy 采用 [Apache-2.0](LICENSE)，附有 [NOTICE](NOTICE)。按[项目决策](docs/decisions.md)第 4.2 节，贡献者无需签署贡献者许可协议（CLA）。
+Mochy is licensed under [Apache-2.0](LICENSE) with attributions in [NOTICE](NOTICE). Per Section 4.2 of [Key Decisions](docs/decisions.md) (Chinese), contributors do not need to sign a CLA.

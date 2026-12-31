@@ -3,8 +3,8 @@
        compact inline mode inside Advanced settings. -->
   <div class="ms-field" :class="compact && 'ms-field-compact'">
     <label class="ms-label inline-flex items-center gap-1.5" :for="fieldId">
-      <span>上下文窗口</span>
-      <span v-if="required" class="ms-badge">必填</span>
+      <span>{{ t('settings.models.contextWindow') }}</span>
+      <span v-if="required" class="ms-badge">{{ t('settings.models.requiredBadge') }}</span>
     </label>
 
     <div>
@@ -17,7 +17,7 @@
         >
           <Loader2 v-if="probing" :size="12" class="animate-spin" />
           <RefreshCw v-else :size="12" />
-          {{ probing ? '正在探测…' : probeLabel }}
+          {{ probing ? t('settings.models.probing') : probeLabel }}
         </button>
       </div>
 
@@ -29,7 +29,11 @@
           class="ms-input surface-input tabular-nums"
           :class="compact && 'win-input-compact'"
           autocomplete="off"
-          :placeholder="compact ? '如 128K、1M' : '如 128K、256K、1M'"
+          :placeholder="
+            compact
+              ? t('settings.models.windowPlaceholderCompact')
+              : t('settings.models.windowPlaceholder')
+          "
           :aria-invalid="invalid || undefined"
           @input="model = ($event.target as HTMLInputElement).value.trim()"
         />
@@ -42,7 +46,7 @@
         >
           <Loader2 v-if="probing" :size="12" class="animate-spin" />
           <RefreshCw v-else :size="12" />
-          {{ probing ? '正在探测…' : probeLabel }}
+          {{ probing ? t('settings.models.probing') : probeLabel }}
         </button>
         <button
           v-if="compact && canReset"
@@ -50,12 +54,12 @@
           class="ms-link shrink-0"
           @click="emit('reset')"
         >
-          恢复默认
+          {{ t('settings.models.restoreDefault') }}
         </button>
       </div>
 
       <p v-if="invalid" class="ms-error" :class="compact ? 'mt-1' : 'mt-1.5'">
-        格式：128000、128K 或 1M
+        {{ t('settings.models.windowFormatError') }}
       </p>
       <p
         v-else-if="probeStatus"
@@ -70,10 +74,10 @@
         class="ms-hint tabular-nums"
         :class="compact ? 'win-hint-compact mt-1' : 'mt-1.5'"
       >
-        {{ windowTokens.toLocaleString() }} tokens
+        {{ windowTokens.toLocaleString(locale) }} tokens
       </p>
       <p v-else-if="!compact && required" class="ms-hint mt-1.5">
-        无法从内置目录匹配该 ID，请填写上下文窗口或选择上方参照规格。
+        {{ t('settings.models.windowUnknownHint') }}
       </p>
     </div>
   </div>
@@ -82,6 +86,9 @@
 <script setup lang="ts">
 import { useId } from 'vue'
 import { Loader2, RefreshCw } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
+
+const { t, locale } = useI18n()
 
 defineProps<{
   windowTokens?: number

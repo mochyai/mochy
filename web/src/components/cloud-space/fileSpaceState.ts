@@ -1,5 +1,6 @@
 import { ref, type Component } from 'vue'
 import { BookOpenText, Code2, Download, FileText, Folder, Image, Upload, Zap } from '@/shared/icons'
+import { locale, t } from '@/shared/i18n'
 import type { CloudFile, UploadProgress } from '@/features/cloud-space'
 import { formatSpaceUri as escapeSpaceUri } from '@/shared/uri/resourceUri'
 
@@ -104,7 +105,7 @@ export const formatSpaceUploadProgress = (
       : ''
   return {
     pct,
-    label: `正在上传${countPart}${sizePart}`,
+    label: t('files.uploadingWithMeta', { count: countPart, size: sizePart }),
   }
 }
 
@@ -150,6 +151,6 @@ export const sortSpaceEntries = (entries: readonly CloudFile[], isRoot: boolean)
         return ai - bi
       }
     }
-    return a.name.localeCompare(b.name, 'zh-CN')
+    return a.name.localeCompare(b.name, locale.value)
   })
 }

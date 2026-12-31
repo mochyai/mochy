@@ -28,7 +28,7 @@ export interface LiveStack {
   unexpectedApiErrors: () => ObservedApiResponse[]
 }
 
-interface LiveSummaryEntry {
+export interface LiveSummaryEntry {
   title: string
   file: string
   project: string
@@ -42,7 +42,7 @@ interface LiveSummaryFile {
   tests: LiveSummaryEntry[]
 }
 
-function appendLiveSummary(entry: LiveSummaryEntry): void {
+export function appendLiveSummary(entry: LiveSummaryEntry): void {
   // globalSetup creates the file. A missing or corrupt record must fail the run.
   const current = JSON.parse(readFileSync(LIVE_SUMMARY_PATH, 'utf8')) as LiveSummaryFile
   current.tests.push(entry)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { ChevronLeft, ChevronRight, Image, Quote, RefreshCw, X } from '@/shared/icons'
 import { filePreviewIcon, fileTypeLabel } from '@/features/file-preview'
 import { useImageSources } from './useImageSources'
@@ -36,24 +37,30 @@ const srcOf = (image: ComposerImageAttachment) =>
     : ''
 
 const nameOf = (image: ComposerImageAttachment) =>
-  image.name || (image.quotedRef ? '引用的图片' : isImageItem(image) ? '图片' : '文件')
+  image.name ||
+  (image.quotedRef
+    ? t('session.image.quotedImage')
+    : isImageItem(image)
+      ? t('chat.error.imageFileFallback')
+      : t('session.image.fileFallback'))
 
 const fileMetaOf = (image: ComposerImageAttachment) =>
   [
     fileTypeLabel(image.name || '', image.mimeType),
     image.size ? formatImageSize(image.size) : '',
-    isSpaceEntry(image) ? '文件空间' : '',
+    isSpaceEntry(image) ? t('files.title') : '',
   ]
     .filter(Boolean)
     .join(' · ')
 
 const titleOf = (image: ComposerImageAttachment) =>
   image.quotedRef
-    ? '引用的图片'
+    ? t('session.image.quotedImage')
     : [
-        image.name || (isImageItem(image) ? '待发送图片' : '待发送文件'),
+        image.name ||
+          (isImageItem(image) ? t('session.image.pendingImage') : t('session.image.pendingFile')),
         image.size ? formatImageSize(image.size) : '',
-        isSpaceEntry(image) ? '文件空间' : '',
+        isSpaceEntry(image) ? t('files.title') : '',
       ]
         .filter(Boolean)
         .join(' · ')
@@ -94,7 +101,7 @@ function preview(index: number) {
 
 <template>
   <div class="composer-image-tray" :class="{ 'is-editing': editing }">
-    <ol class="composer-image-list" aria-label="待发送图片">
+    <ol class="composer-image-list" :aria-label="t('session.image.pendingImage')">
       <li
         v-for="(image, index) in images"
         :key="image.id"
@@ -126,7 +133,7 @@ function preview(index: number) {
           type="button"
           class="composer-tile-open"
           :title="titleOf(image)"
-          :aria-label="`预览 ${nameOf(image)}`"
+          :aria-label="t('session.image.previewItemAria', { name: nameOf(image) })"
           @click="preview(index)"
         >
           <img
@@ -140,7 +147,12 @@ function preview(index: number) {
             @load="imageEvent(image, $event)"
             @error="imageEvent(image, $event)"
           />
-          <Image v-else :size="20" class="text-ink-3" aria-label="图片暂时无法预览" />
+          <Image
+            v-else
+            :size="20"
+            class="text-ink-3"
+            :aria-label="t('session.image.cannotPreviewAria')"
+          />
         </button>
 
         <span
@@ -148,7 +160,7 @@ function preview(index: number) {
           data-testid="composer-image-quote"
           class="composer-tile-quote"
           role="img"
-          aria-label="引用"
+          :aria-label="t('session.image.quote')"
         >
           <Quote :size="12" aria-hidden="true" />
         </span>
@@ -165,7 +177,11 @@ function preview(index: number) {
           v-if="image.uploading"
           class="composer-tile-cover"
           role="progressbar"
-          :aria-label="`${image.name || '图片'} 上传进度`"
+          :aria-label="
+            t('session.image.uploadProgressAria', {
+              name: image.name || t('chat.error.imageFileFallback'),
+            })
+          "
           :aria-valuenow="image.uploadProgress ?? undefined"
           :aria-valuetext="uploadLabel(image)"
           aria-valuemin="0"
@@ -183,17 +199,25 @@ function preview(index: number) {
           v-else-if="retryable(image)"
           type="button"
           class="composer-tile-cover composer-tile-retry media-theme-dark"
-          :aria-label="`重试上传 ${image.name || '图片'}`"
+          :aria-label="
+            t('session.image.retryUploadAria', {
+              name: image.name || t('chat.error.imageFileFallback'),
+            })
+          "
           @click="emit('retry', image.id)"
         >
           <RefreshCw :size="14" aria-hidden="true" />
-          <span>重试</span>
+          <span>{{ t('session.image.retry') }}</span>
         </button>
 
         <button
           type="button"
           class="composer-tile-control composer-tile-remove media-theme-dark"
-          :aria-label="`移除 ${image.name || '图片'}`"
+          :aria-label="
+            t('session.image.removeAria', {
+              name: image.name || t('chat.error.imageFileFallback'),
+            })
+          "
           @click="emit('remove', image.id)"
         >
           <X :size="12" />
@@ -203,7 +227,7 @@ function preview(index: number) {
             v-if="index > 0"
             type="button"
             class="media-theme-dark"
-            :aria-label="`前移 ${nameOf(image)}`"
+            :aria-label="t('session.image.moveEarlierAria', { name: nameOf(image) })"
             @click="emit('move', image.id, -1)"
           >
             <ChevronLeft :size="12" />
@@ -212,7 +236,7 @@ function preview(index: number) {
             v-if="index < images.length - 1"
             type="button"
             class="media-theme-dark"
-            :aria-label="`后移 ${nameOf(image)}`"
+            :aria-label="t('session.image.moveLaterAria', { name: nameOf(image) })"
             @click="emit('move', image.id, 1)"
           >
             <ChevronRight :size="12" />

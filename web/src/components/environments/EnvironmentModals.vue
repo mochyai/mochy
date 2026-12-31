@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import {
   environmentDisplayName,
@@ -43,6 +44,7 @@ const emit = defineEmits<{
   confirmRevokeMachine: [machine: UserMachine]
 }>()
 
+const { t } = useI18n()
 const showTierPicker = computed(() => props.availableTiers.length > 1)
 const showProfilePicker = computed(() => props.availableProfiles.length > 1)
 
@@ -100,6 +102,10 @@ const submitRename = () => {
   if (!props.renameTarget) return
   const trimmed = renameValue.value.trim()
   if (!trimmed) return
+  if (trimmed === props.renameTarget.name.trim()) {
+    emit('closeRename')
+    return
+  }
   emit('confirmRename', props.renameTarget, trimmed)
 }
 
@@ -135,24 +141,26 @@ const submitCreateWorkspace = () => {
       @submit.prevent="submitRename"
     >
       <h3 class="text-base font-medium text-ink">
-        {{ renameTarget.kind === 'machine' ? '重命名设备' : '重命名环境' }}
+        {{ renameTarget.kind === 'machine' ? t('env.modalRenameDevice') : t('env.modalRenameEnv') }}
       </h3>
       <input
         v-model="renameValue"
         type="text"
         maxlength="64"
-        aria-label="名称"
-        placeholder="输入新名称"
+        :aria-label="t('env.modalNameAria')"
+        :placeholder="t('env.modalNamePlaceholder')"
         class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink placeholder:text-ink-3"
       />
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-        <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeRename')">取消</button>
+        <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeRename')">
+          {{ t('devices.cancel') }}
+        </button>
         <button
           type="submit"
           class="ms-btn ms-btn-primary"
           :disabled="!renameValue.trim() || submitting"
         >
-          {{ submitting ? '保存中…' : '保存' }}
+          {{ submitting ? t('env.modalSaving') : t('env.modalSave') }}
         </button>
       </div>
     </form>
@@ -167,24 +175,24 @@ const submitCreateWorkspace = () => {
       @submit.prevent="submitSpec"
     >
       <h3 class="text-base font-medium text-ink">
-        {{ specMode === 'spec' ? '配置与规格' : '启动脚本设置' }}
+        {{ specMode === 'spec' ? t('env.modalSpecTitle') : t('env.modalStartupTitle') }}
       </h3>
       <div class="space-y-3">
         <label v-if="specMode === 'spec' && showTierPicker" class="block space-y-1.5">
-          <span class="block text-xs text-ink-2">规格档位</span>
+          <span class="block text-xs text-ink-2">{{ t('env.modalTierLabel') }}</span>
           <select
             v-model="specTier"
-            aria-label="规格档位"
+            :aria-label="t('env.modalTierLabel')"
             class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink"
           >
             <option v-for="tier in availableTiers" :key="tier" :value="tier">{{ tier }}</option>
           </select>
         </label>
         <label v-if="specMode === 'spec' && showProfilePicker" class="block space-y-1.5">
-          <span class="block text-xs text-ink-2">资源配置</span>
+          <span class="block text-xs text-ink-2">{{ t('env.modalProfileLabel') }}</span>
           <select
             v-model="specProfile"
-            aria-label="资源配置"
+            :aria-label="t('env.modalProfileLabel')"
             class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink"
           >
             <option v-for="p in availableProfiles" :key="p" :value="p">
@@ -193,25 +201,27 @@ const submitCreateWorkspace = () => {
           </select>
         </label>
         <label class="block space-y-1.5">
-          <span class="block text-xs text-ink-2">启动命令（唤醒时执行）</span>
+          <span class="block text-xs text-ink-2">{{ t('env.modalStartupCmdLabel') }}</span>
           <textarea
             v-model="startupCmd"
             rows="3"
-            placeholder="例如：~/.mochy/on-start.sh"
-            aria-label="启动命令"
+            :placeholder="t('env.modalStartupCmdPlaceholder')"
+            :aria-label="t('env.modalStartupCmdAria')"
             class="surface-input w-full rounded-lg px-3 py-2 font-mono text-xs text-ink placeholder:text-ink-3"
           />
         </label>
       </div>
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-        <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeSpec')">取消</button>
+        <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeSpec')">
+          {{ t('devices.cancel') }}
+        </button>
         <button
           type="submit"
           data-testid="confirm-spec-btn"
           class="ms-btn ms-btn-primary"
           :disabled="submitting"
         >
-          {{ submitting ? '保存中…' : '应用' }}
+          {{ submitting ? t('env.modalSaving') : t('env.modalApply') }}
         </button>
       </div>
     </form>
@@ -228,34 +238,34 @@ const submitCreateWorkspace = () => {
       data-testid="create-workspace-modal"
       @submit.prevent="submitCreateWorkspace"
     >
-      <h3 class="text-base font-medium text-ink">新建工作区</h3>
+      <h3 class="text-base font-medium text-ink">{{ t('env.newWorkspace') }}</h3>
       <div class="space-y-3">
         <label class="block space-y-1.5">
-          <span class="block text-xs text-ink-2">名称（可选）</span>
+          <span class="block text-xs text-ink-2">{{ t('env.modalNameOptional') }}</span>
           <input
             v-model="newWorkspaceName"
             type="text"
             maxlength="64"
             :placeholder="nextWorkspaceName"
-            aria-label="工作区名称"
+            :aria-label="t('env.modalWorkspaceNameAria')"
             class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink placeholder:text-ink-3"
           />
         </label>
         <label v-if="showTierPicker" class="block space-y-1.5">
-          <span class="block text-xs text-ink-2">规格档位</span>
+          <span class="block text-xs text-ink-2">{{ t('env.modalTierLabel') }}</span>
           <select
             v-model="newWorkspaceTier"
-            aria-label="规格档位"
+            :aria-label="t('env.modalTierLabel')"
             class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink"
           >
             <option v-for="tier in availableTiers" :key="tier" :value="tier">{{ tier }}</option>
           </select>
         </label>
         <label v-if="showProfilePicker" class="block space-y-1.5">
-          <span class="block text-xs text-ink-2">资源配置</span>
+          <span class="block text-xs text-ink-2">{{ t('env.modalProfileLabel') }}</span>
           <select
             v-model="newWorkspaceProfile"
-            aria-label="资源配置"
+            :aria-label="t('env.modalProfileLabel')"
             class="surface-input min-h-11 md:min-h-9 w-full rounded-lg px-3 py-2 text-sm text-ink"
           >
             <option v-for="p in availableProfiles" :key="p" :value="p">
@@ -266,7 +276,7 @@ const submitCreateWorkspace = () => {
       </div>
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
         <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeCreateWorkspace')">
-          取消
+          {{ t('devices.cancel') }}
         </button>
         <button
           type="submit"
@@ -274,7 +284,7 @@ const submitCreateWorkspace = () => {
           class="ms-btn ms-btn-primary"
           :disabled="submitting"
         >
-          {{ submitting ? '创建中…' : '创建工作区' }}
+          {{ submitting ? t('env.modalCreating') : t('env.createWorkspace') }}
         </button>
       </div>
     </form>
@@ -293,13 +303,13 @@ const submitCreateWorkspace = () => {
       data-testid="confirm-delete-env-modal"
     >
       <h3 class="text-base font-medium text-ink">
-        销毁「{{ environmentDisplayName(deleteTarget) }}」？
+        {{ t('env.modalDestroyTitle', { name: environmentDisplayName(deleteTarget) }) }}
       </h3>
       <p class="text-sm leading-6 text-ink-2">
         {{
           deleteRequiresCheck
-            ? '永久删除此工作区及其磁盘数据，无法恢复。'
-            : '立刻销毁此临时环境及其数据，无法恢复。'
+            ? t('env.modalDestroyWorkspaceBody')
+            : t('env.modalDestroyEphemeralBody')
         }}
       </p>
       <label
@@ -312,10 +322,12 @@ const submitCreateWorkspace = () => {
           data-testid="confirm-delete-checkbox"
           class="h-4 w-4 rounded border-edge accent-primary"
         />
-        <span>确认永久销毁此工作区</span>
+        <span>{{ t('env.modalDestroyConfirmCheck') }}</span>
       </label>
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-        <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeDelete')">取消</button>
+        <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeDelete')">
+          {{ t('devices.cancel') }}
+        </button>
         <button
           type="button"
           data-testid="confirm-delete-env-btn"
@@ -323,7 +335,7 @@ const submitCreateWorkspace = () => {
           :disabled="(deleteRequiresCheck && !deleteChecked) || submitting"
           @click="emit('confirmDelete', deleteTarget)"
         >
-          {{ submitting ? '销毁中…' : '销毁' }}
+          {{ submitting ? t('env.modalDestroying') : t('env.modalDestroy') }}
         </button>
       </div>
     </div>
@@ -342,12 +354,16 @@ const submitCreateWorkspace = () => {
       data-testid="confirm-revoke-machine-modal"
     >
       <h3 class="text-base font-medium text-ink">
-        解绑「{{ revokeMachineTarget.name || revokeMachineTarget.hostname }}」？
+        {{
+          t('env.modalUnbindTitle', {
+            name: revokeMachineTarget.name || revokeMachineTarget.hostname,
+          })
+        }}
       </h3>
-      <p class="text-sm leading-6 text-ink-2">解绑后该设备立即断开，需重新配对才能使用。</p>
+      <p class="text-sm leading-6 text-ink-2">{{ t('env.modalUnbindBody') }}</p>
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
         <button type="button" class="ms-btn ms-btn-quiet" @click="emit('closeRevokeMachine')">
-          取消
+          {{ t('devices.cancel') }}
         </button>
         <button
           type="button"
@@ -356,7 +372,7 @@ const submitCreateWorkspace = () => {
           :disabled="submitting"
           @click="emit('confirmRevokeMachine', revokeMachineTarget)"
         >
-          {{ submitting ? '解绑中…' : '确认解绑' }}
+          {{ submitting ? t('env.modalUnbinding') : t('env.modalUnbindConfirm') }}
         </button>
       </div>
     </div>

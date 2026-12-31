@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import { BookOpenText, Folder, FolderOpen, Home, Loader2, Search, X, Zap } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { cloudEntryKey, fetchCloudFiles, type CloudFile } from '@/features/cloud-space'
-import { normalizeApiError } from '@/shared/api/errors'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { createCoalescedSpaceRefresh, onSpaceChanged } from '@/shared/lib/spaceEvents'
 import { springDriver } from '@/shared/motion/springAnimate'
 import FileSpaceModals from './FileSpaceModals.vue'
@@ -52,6 +53,7 @@ const emit = defineEmits<{
   quoteFile: [file: CloudFile]
 }>()
 
+const { t } = useI18n()
 const normalizedActivePath = computed(() => normalizeSpacePath(props.activePath))
 const activeAgentKind = computed(() => getAgentSpaceKind(normalizedActivePath.value))
 
@@ -194,7 +196,7 @@ const runSearch = async (query: string, options?: { silent?: boolean }) => {
   } catch (error) {
     if (seq === searchSeq && !silent) {
       searchResults.value = []
-      searchError.value = normalizeApiError(error, '搜索失败，请重试').message
+      searchError.value = localizeApiErrorMessage(error, t('files.searchFailedRetry'))
     }
   } finally {
     if (seq === searchSeq) searching.value = false
@@ -404,19 +406,19 @@ const contextMenuFolderExpanded = computed(() => {
       :style="fullBleed ? { paddingTop: 'env(safe-area-inset-top)' } : undefined"
     >
       <div class="flex h-[52px] items-center justify-between gap-2 px-3 md:px-2">
-        <h1 v-if="!collapsed" class="text-lg font-medium text-ink">文件空间</h1>
+        <h1 v-if="!collapsed" class="text-lg font-medium text-ink">{{ t('files.title') }}</h1>
         <Folder v-else :size="18" class="mx-auto text-ink-2" aria-hidden="true" />
         <button
           v-if="!collapsed && inChat"
           type="button"
           class="open-manager-btn inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-ink-2 transition-colors hover:bg-fill-1 hover:text-ink"
-          title="打开完整文件管理"
-          aria-label="打开文件管理"
+          :title="t('files.openFullManagerTitle')"
+          :aria-label="t('files.openManagerAria')"
           data-testid="open-file-manager-btn"
           @click="emit('openManager', normalizedActivePath)"
         >
           <FolderOpen :size="14" aria-hidden="true" />
-          <span>管理</span>
+          <span>{{ t('files.manageShort') }}</span>
         </button>
       </div>
 
@@ -428,15 +430,15 @@ const contextMenuFolderExpanded = computed(() => {
             v-model="searchQuery"
             type="search"
             class="min-w-0 flex-1 border-0 bg-transparent text-xs text-ink placeholder:text-ink-3 focus:outline-none"
-            placeholder="搜索文件…"
-            aria-label="搜索文件空间"
+            :placeholder="t('files.searchFilesPlaceholder')"
+            :aria-label="t('files.searchSpaceAria')"
             data-testid="master-tree-search"
           />
           <button
             v-if="searchQuery"
             type="button"
             class="grid h-4 w-4 shrink-0 place-items-center rounded text-ink-3 hover:text-ink"
-            aria-label="清空搜索"
+            :aria-label="t('files.clearSearchAria')"
             @click="searchQuery = ''"
           >
             <X :size="12" aria-hidden="true" />
@@ -456,9 +458,12 @@ const contextMenuFolderExpanded = computed(() => {
         hidden
         aria-hidden="true"
       />
-
       <!-- Search results mode -->
-      <section v-if="!collapsed && searchQuery.trim()" class="master-section" aria-label="搜索结果">
+      <section
+        v-if="!collapsed && searchQuery.trim()"
+        class="master-section"
+        :aria-label="t('files.searchResultsAria')"
+      >
         <div v-if="searching" class="flex justify-center py-6" role="status">
           <Loader2 :size="16" class="animate-spin text-ink-3" aria-hidden="true" />
         </div>
@@ -473,14 +478,14 @@ const contextMenuFolderExpanded = computed(() => {
             class="mt-2 rounded-md bg-fill-1 px-2.5 py-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
             @click="void runSearch(searchQuery)"
           >
-            重试
+            {{ t('files.retry') }}
           </button>
         </div>
         <div
           v-else-if="visibleSearchResults.length === 0"
           class="px-3 py-6 text-center text-xs text-ink-3"
         >
-          没有匹配的文件
+          {{ t('env.noMatchingFiles') }}
         </div>
         <div v-else class="master-list">
           <FileSpaceTreeFileRow
@@ -501,9 +506,9 @@ const contextMenuFolderExpanded = computed(() => {
       <!-- Default tree mode -->
       <template v-else>
         <!-- Section 1: Unix-home root directory & file tree -->
-        <section class="master-section" aria-label="文件空间位置">
+        <section class="master-section" :aria-label="t('files.locationsAria')">
           <div v-if="!collapsed" class="master-section-head">
-            <span class="master-section-title">位置</span>
+            <span class="master-section-title">{{ t('files.locationsTitle') }}</span>
             <span class="font-mono text-meta text-ink-3">space:/</span>
           </div>
 
@@ -522,7 +527,9 @@ const contextMenuFolderExpanded = computed(() => {
                 @click="emit('select', '')"
               >
                 <Home :size="17" class="nav-icon shrink-0 text-ink-3" aria-hidden="true" />
-                <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm">主目录</span>
+                <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm">{{
+                  t('files.homeDir')
+                }}</span>
                 <span v-if="!collapsed" class="font-mono text-meta text-ink-3">/</span>
               </button>
             </div>
@@ -569,14 +576,14 @@ const contextMenuFolderExpanded = computed(() => {
           </div>
         </section>
 
-        <!-- Section 2: Dedicated 记忆与技能 shortcuts (always visible, orthogonal to hidden-files toggle) -->
+        <!-- Section 2: Dedicated Memories & Skills shortcuts (always visible, orthogonal to hidden-files toggle) -->
         <section
           class="master-section"
-          aria-label="记忆与技能"
+          :aria-label="t('files.memoriesAndSkills')"
           data-testid="file-space-agent-shortcuts"
         >
           <div v-if="!collapsed" class="master-section-head">
-            <span class="master-section-title">记忆与技能</span>
+            <span class="master-section-title">{{ t('files.memoriesAndSkills') }}</span>
             <span class="font-mono text-meta text-ink-3">/.agents</span>
           </div>
 
@@ -601,7 +608,9 @@ const contextMenuFolderExpanded = computed(() => {
                 "
                 aria-hidden="true"
               />
-              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">记忆</span>
+              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">{{
+                t('files.memories')
+              }}</span>
             </button>
 
             <button
@@ -622,21 +631,23 @@ const contextMenuFolderExpanded = computed(() => {
                 :class="!inChat && activeAgentKind === 'skills' ? 'text-accent-ink' : 'text-ink-2'"
                 aria-hidden="true"
               />
-              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">技能</span>
+              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-sm text-ink">{{
+                t('files.skills')
+              }}</span>
             </button>
           </div>
         </section>
 
-        <!-- Section 3: Hidden root directories (shown only when 显示隐藏文件 is ON) -->
+        <!-- Section 3: Hidden root directories (shown only when show hidden files is ON) -->
         <section
           v-if="!collapsed && hiddenRootFolders.length > 0"
           class="master-section"
-          aria-label="隐藏目录"
+          :aria-label="t('files.hiddenDirs')"
           data-testid="file-space-hidden-dirs"
         >
           <div class="master-section-head">
-            <span class="master-section-title">隐藏目录</span>
-            <span class="font-mono text-meta text-ink-3">dot-prefix</span>
+            <span class="master-section-title">{{ t('files.hiddenDirs') }}</span>
+            <span class="font-mono text-meta text-ink-3">{{ t('files.dotPrefix') }}</span>
           </div>
 
           <div class="master-list">
@@ -706,7 +717,7 @@ const contextMenuFolderExpanded = computed(() => {
       @confirm-delete="confirmDelete"
     />
 
-    <!-- Bottom footer: 显示隐藏文件 (⌘⇧.) switch -->
+    <!-- Bottom footer: Show hidden files (⌘⇧.) switch -->
     <div
       v-if="!collapsed"
       class="cloud-sidebar-footer shrink-0 px-2 md:px-0 pb-[calc(env(safe-area-inset-bottom)+var(--mobile-nav-footer-clearance))] md:pb-2"
@@ -717,13 +728,13 @@ const contextMenuFolderExpanded = computed(() => {
         role="switch"
         class="flex min-h-11 md:min-h-9 w-full items-center justify-between gap-2 rounded-md px-2.5 text-left hover:bg-fill-1 transition-colors duration-150"
         :aria-checked="fileSpaceShowHidden"
-        aria-label="显示隐藏文件"
-        title="快捷键 ⌘⇧. 切换是否显示以 . 开头的隐藏文件与目录"
+        :aria-label="t('files.showHidden')"
+        :title="t('files.showHiddenTitle')"
         data-testid="toggle-hidden-files"
         @click="toggleFileSpaceHidden"
       >
         <span class="flex min-w-0 items-center gap-1.5">
-          <span class="truncate text-xs text-ink-2">显示隐藏文件</span>
+          <span class="truncate text-xs text-ink-2">{{ t('files.showHidden') }}</span>
           <kbd class="kbd-hint hidden md:inline-flex">⌘⇧.</kbd>
         </span>
         <span class="ui-switch ui-switch--sm" aria-hidden="true" />
@@ -740,6 +751,10 @@ const contextMenuFolderExpanded = computed(() => {
 .master-search input {
   user-select: text;
   -webkit-user-select: text;
+}
+.master-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 .selection-slip {
   background: var(--selected-surface);

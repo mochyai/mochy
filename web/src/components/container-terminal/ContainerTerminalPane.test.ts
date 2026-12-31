@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
+import { setLocalePreference } from '@/shared/i18n'
 import { useContainerTerminalStore } from '@/features/container-terminal'
 import ContainerTerminalPane from './ContainerTerminalPane.vue'
 
@@ -28,13 +29,17 @@ const addTab = (containerId: string, status: 'ready' | 'connecting' = 'ready') =
 }
 
 describe('ContainerTerminalPane', () => {
+  afterEach(() => {
+    setLocalePreference('zh-CN')
+  })
+
   it('shows a single terminal in one header row without a redundant tab strip', () => {
     addTab('alpha123456')
     const wrapper = mountPane()
 
-    expect(wrapper.find('[aria-label="Open terminal sessions"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="已打开的终端会话"]').exists()).toBe(false)
     expect(wrapper.get('header').text()).toContain('alpha123')
-    expect(wrapper.get('header').text()).toContain('Connected')
+    expect(wrapper.get('header').text()).toContain('已连接')
     expect(wrapper.text().match(/alpha123/g)).toHaveLength(1)
   })
 
@@ -42,9 +47,9 @@ describe('ContainerTerminalPane', () => {
     const store = addTab('alpha123456')
     addTab('bravo123456')
     const wrapper = mountPane()
-    const sessions = wrapper.get('[aria-label="Open terminal sessions"]')
+    const sessions = wrapper.get('[aria-label="已打开的终端会话"]')
 
-    expect(wrapper.get('h2').text()).toBe('Terminal')
+    expect(wrapper.get('h2').text()).toBe('终端')
     expect(sessions.text()).toContain('alpha123')
     expect(sessions.text()).toContain('bravo123')
     expect(sessions.classes()).not.toContain('bg-terminal')
@@ -59,13 +64,13 @@ describe('ContainerTerminalPane', () => {
     addTab('bravo123456')
     const wrapper = mountPane()
 
-    await wrapper.get('button[aria-label="Close terminal"]').trigger('click')
+    await wrapper.get('button[aria-label="关闭终端"]').trigger('click')
     expect(store.tabs).toHaveLength(1)
     expect(wrapper.emitted('close')).toBeUndefined()
-    expect(wrapper.find('[aria-label="Open terminal sessions"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="已打开的终端会话"]').exists()).toBe(false)
 
     // The last shell stays on screen while the panel slides out; the layout closes it.
-    await wrapper.get('button[aria-label="Close terminal"]').trigger('click')
+    await wrapper.get('button[aria-label="关闭终端"]').trigger('click')
     expect(store.tabs).toHaveLength(1)
     expect(wrapper.emitted('close')).toHaveLength(1)
   })
@@ -76,9 +81,22 @@ describe('ContainerTerminalPane', () => {
       props: { closing: true },
       global: { stubs: { ContainerTerminalView: true } },
     })
-    const pane = wrapper.get('[aria-label="Container terminal"]')
+    const pane = wrapper.get('[aria-label="容器终端"]')
     expect(pane.classes()).toContain('is-closing')
     expect(pane.attributes('aria-hidden')).toBe('true')
     expect(pane.attributes('inert')).toBeDefined()
+  })
+
+  it('renders English titles, status labels, and accessible labels when switched to English', () => {
+    setLocalePreference('en')
+    addTab('alpha123456')
+    addTab('bravo123456')
+    const wrapper = mountPane()
+
+    expect(wrapper.find('[aria-label="Container terminal"]').exists()).toBe(true)
+    expect(wrapper.get('h2').text()).toBe('Terminal')
+    expect(wrapper.get('header').text()).toContain('Connected')
+    expect(wrapper.find('[aria-label="Open terminal sessions"]').exists()).toBe(true)
+    expect(wrapper.find('button[aria-label="Close terminal"]').exists()).toBe(true)
   })
 })

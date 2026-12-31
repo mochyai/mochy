@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ToolCallPreviewTransition from './ToolCallPreviewTransition.vue'
 import { computed, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { FileText } from '@/shared/icons'
 import { useInnerFold } from './useToolAutoDisclosure'
 import ToolInnerFold from './toolFold/ToolInnerFold.vue'
@@ -35,9 +36,9 @@ const modeLabel = computed(() => {
     case 'content':
       return ''
     case 'count':
-      return '计数'
+      return t('tools.grep.modeCount')
     default:
-      return '文件'
+      return t('tools.grep.modeFiles')
   }
 })
 
@@ -45,8 +46,8 @@ const filters = computed(() => {
   const items: string[] = []
   if (props.grep.glob) items.push(props.grep.glob)
   if (props.grep.type) items.push(`type:${props.grep.type}`)
-  if (props.grep.caseInsensitive) items.push('忽略大小写')
-  if (props.grep.multiline) items.push('跨行')
+  if (props.grep.caseInsensitive) items.push(t('tools.grep.caseInsensitive'))
+  if (props.grep.multiline) items.push(t('tools.grep.multiline'))
   if (props.grep.headLimit) items.push(`limit:${props.grep.headLimit}`)
   if (props.grep.offset) items.push(`offset:${props.grep.offset}`)
   return items
@@ -61,25 +62,31 @@ const hasResultData = computed(
 )
 
 const resultSummary = computed(() => {
-  if (props.isRunning && !props.grep.pattern) return '正在读取搜索条件...'
-  if (props.isRunning && !hasResultData.value) return '正在搜索...'
-  if (props.grep.noMatches) return '没有找到匹配'
+  if (props.isRunning && !props.grep.pattern) return t('tools.grep.readingCondition')
+  if (props.isRunning && !hasResultData.value) return t('tools.grep.searching')
+  if (props.grep.noMatches) return t('tools.grep.noMatches')
   // No result data, nothing to summarize unless the search truncated before results.
-  if (!hasResultData.value) return props.grep.truncated ? '搜索结果已截断' : ''
+  if (!hasResultData.value) return props.grep.truncated ? t('tools.grep.truncated') : ''
   if (props.grep.mode === 'content') {
     const totalMatches = Math.max(props.grep.numMatches, props.grep.contentMatches.length)
-    return `${props.grep.numFiles} 个文件中找到 ${totalMatches} 处匹配项`
+    return t('tools.grep.contentSummary', {
+      files: props.grep.numFiles,
+      matches: totalMatches,
+    })
   }
   if (props.grep.mode === 'count') {
-    return `找到 ${props.grep.numFiles} 个文件，${props.grep.numMatches} 次匹配`
+    return t('tools.grep.countSummary', {
+      files: props.grep.numFiles,
+      matches: props.grep.numMatches,
+    })
   }
-  return `找到 ${props.grep.numFiles} 个文件`
+  return t('tools.glob.foundFiles', { count: props.grep.numFiles })
 })
 
 const contentGroups = computed(() => {
   const groups = new Map<string, FriendlyGrepContentMatch[]>()
   for (const match of props.grep.contentMatches) {
-    const key = match.file || '匹配内容'
+    const key = match.file || t('tools.grep.matchContentFallback')
     const list = groups.get(key) ?? []
     list.push(match)
     groups.set(key, list)
@@ -119,7 +126,7 @@ function hidePreview(id: string) {
 }
 
 function lineLabel(match: FriendlyGrepContentMatch) {
-  return match.lineNumber ? `L${match.lineNumber}` : '行号未知'
+  return match.lineNumber ? `L${match.lineNumber}` : t('tools.grep.lineUnknown')
 }
 </script>
 
@@ -128,12 +135,12 @@ function lineLabel(match: FriendlyGrepContentMatch) {
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ink-2">
       <span class="font-mono text-ink-soft [overflow-wrap:anywhere]">
         <ToolStreamText v-if="grep.pattern" :text="grep.pattern" :streaming="argsStreaming" />
-        <template v-else>正在读取 pattern...</template>
+        <template v-else>{{ t('tools.glob.readingPatternRaw') }}</template>
       </span>
       <span class="text-ink-3">in</span>
       <span class="font-mono text-ink-2 [overflow-wrap:anywhere]">
         <ToolStreamText v-if="grep.path" :text="grep.path" :streaming="argsStreaming" />
-        <template v-else>当前工作目录</template>
+        <template v-else>{{ t('tools.glob.cwd') }}</template>
       </span>
       <span v-if="filters.length" class="inline-flex flex-wrap items-center gap-1">
         <span
@@ -154,17 +161,19 @@ function lineLabel(match: FriendlyGrepContentMatch) {
       </template>
       <template v-if="grep.truncated">
         <span class="text-ink-3">·</span>
-        <span>结果已截断</span>
+        <span>{{ t('tools.glob.truncated') }}</span>
       </template>
       <template v-else-if="grep.displayLimited">
         <span class="text-ink-3">·</span>
-        <span>仅展示部分结果</span>
+        <span>{{ t('tools.glob.displayLimited') }}</span>
       </template>
     </div>
 
     <ToolCallDivider v-if="grep.noMatches || fileListItemCount > 0" tight />
 
-    <div v-if="grep.noMatches" class="text-meta text-ink-3">没有匹配的文件或内容。</div>
+    <div v-if="grep.noMatches" class="text-meta text-ink-3">
+      {{ t('tools.grep.noMatchesDetail') }}
+    </div>
 
     <ToolInnerFold
       v-else
@@ -189,7 +198,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
         >
           <FileText class="h-3 w-3 shrink-0 text-ink-3" />
           <span class="min-w-0 flex-1 truncate font-mono text-xs leading-4 text-ink-soft">
-            {{ group.file || '匹配内容' }}
+            {{ group.file || t('tools.grep.matchContentFallback') }}
           </span>
           <span class="flex shrink-0 flex-wrap justify-end gap-1">
             <span
@@ -198,7 +207,12 @@ function lineLabel(match: FriendlyGrepContentMatch) {
               role="button"
               tabindex="0"
               class="relative inline-flex h-4 cursor-default items-center rounded-sm bg-fill-1 px-1.5 font-mono text-meta leading-none text-ink-soft outline-none transition-colors hover:bg-accent-fill-1 hover:text-accent-ink"
-              :aria-label="`${group.file || '匹配内容'} ${lineLabel(match)} 预览`"
+              :aria-label="
+                t('tools.grep.previewAria', {
+                  file: group.file || t('tools.grep.matchContentFallback'),
+                  line: lineLabel(match),
+                })
+              "
               @mouseenter="showPreview(match.id, $event)"
               @mouseleave="hidePreview(match.id)"
               @focus="showPreview(match.id, $event)"
@@ -216,7 +230,7 @@ function lineLabel(match: FriendlyGrepContentMatch) {
                   :style="previewStyle"
                 >
                   <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
-                    {{ match.file || group.file || '匹配内容' }}
+                    {{ match.file || group.file || t('tools.grep.matchContentFallback') }}
                   </span>
                   <span
                     :ref="setPreviewBodyRef"

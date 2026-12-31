@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ShieldCheck, ShieldQuestion, ShieldX } from '@/shared/icons'
 import type { AskUserPrompt } from '@/features/chat/types'
+import { localizeApprovalPrompt } from './localizeApprovalPrompt'
 import {
   ASK_USER_WARN_SECONDS,
   type AskUserCard,
@@ -44,15 +46,23 @@ const {
   settled,
 } = props.card
 
-const header = computed(() => props.prompt.header || '需要你的确认')
-const defaultText = computed(() => `默认「${props.prompt.default}」`)
+const localized = computed(() => localizeApprovalPrompt(props.prompt))
+const header = computed(() => localized.value.header || t('tools.gate.defaultHeader'))
+const defaultDisplayLabel = computed(
+  () =>
+    localized.value.options.find((o) => o.value === localized.value.defaultValue)?.displayLabel ??
+    localized.value.defaultValue
+)
+const defaultText = computed(() =>
+  t('tools.gate.defaultLabel', { label: defaultDisplayLabel.value })
+)
 // The default leads, then the rest in server order. One primary action at most:
 // the lone alternative to the default. With several alternatives none is
 // singled out; which one matters is not ours to say.
 const buttons = computed(() => {
-  const options = props.prompt.options.map((o) => ({
+  const options = localized.value.options.map((o) => ({
     ...o,
-    isDefault: o.label === props.prompt.default,
+    isDefault: o.value === localized.value.defaultValue,
   }))
   const others = options.filter((o) => !o.isDefault).length
   return [...options.filter((o) => o.isDefault), ...options.filter((o) => !o.isDefault)].map(
@@ -64,6 +74,11 @@ const buttons = computed(() => {
 const chosen = computed(() =>
   settled.value ? settled.value[0]?.selected[0] : drafts[0]?.selected[0]
 )
+const chosenDisplayLabel = computed(() => {
+  const raw = chosen.value
+  if (!raw) return ''
+  return localized.value.options.find((o) => o.value === raw)?.displayLabel ?? raw
+})
 
 // The buttons go away under the user: keep focus on the line saying what
 // happened, without scrolling (that would move the conversation and break
@@ -85,8 +100,13 @@ watch(pending, (open) => {
 // Announce only at the warning threshold and on expiry, not every second.
 const announcement = computed(() => {
   if (!pending.value || engaged.value) return ''
-  if (expired.value) return `无人作答，已${defaultText.value}`
-  return warning.value ? `${ASK_USER_WARN_SECONDS} 秒内无人查看将${defaultText.value}` : ''
+  if (expired.value) return t('tools.gate.expiredDefault', { defaultText: defaultText.value })
+  return warning.value
+    ? t('tools.gate.warnDefault', {
+        seconds: ASK_USER_WARN_SECONDS,
+        defaultText: defaultText.value,
+      })
+    : ''
 })
 
 const mark = computed(() => {
@@ -100,12 +120,14 @@ const markIcon = { ask: ShieldQuestion, allow: ShieldCheck, deny: ShieldX }
 const statusText = computed(() => {
   const text: Record<AskUserLifecycle, string> = {
     open: '',
-    expiring: `无人作答，正在${defaultText.value}…`,
-    awaiting: '正在提交…',
-    answered: chosen.value ? `已${chosen.value}` : '已回答',
-    timed_out: '超时驳回',
-    cancelled: '已取消',
-    superseded: '你发送了新消息，此问题已关闭',
+    expiring: t('tools.gate.expiringDefault', { defaultText: defaultText.value }),
+    awaiting: t('tools.ask.awaiting'),
+    answered: chosenDisplayLabel.value
+      ? t('tools.gate.answeredChosen', { choice: chosenDisplayLabel.value })
+      : t('tools.ask.answered'),
+    timed_out: t('tools.gate.timedOut'),
+    cancelled: t('tools.ask.cancelled'),
+    superseded: t('tools.ask.superseded'),
     unknown: '',
   }
   return text[lifecycle.value]
@@ -117,7 +139,7 @@ const statusText = computed(() => {
     as="section"
     :padding="pending ? 'default' : 'bar'"
     class="gate"
-    :aria-label="`系统确认：${header}`"
+    :aria-label="t('tools.gate.aria', { header })"
     :data-status="status"
     data-testid="ask-user"
   >
@@ -125,7 +147,7 @@ const statusText = computed(() => {
       <component :is="markIcon[mark]" class="gate-icon" :data-mark="mark" aria-hidden="true" />
       <template v-if="pending">
         <span class="gate-header">{{ header }}</span>
-        <span class="gate-badge" data-testid="tool-gate-badge">系统确认</span>
+        <span class="gate-badge" data-testid="tool-gate-badge">{{ t('tools.gate.badge') }}</span>
       </template>
       <p
         v-if="!pending && statusText"
@@ -145,10 +167,10 @@ const statusText = computed(() => {
         <fieldset
           class="gate-body"
           :disabled="!interactive"
-          :aria-describedby="prompt.detail ? detailId : undefined"
+          :aria-describedby="localized.detail ? detailId : undefined"
         >
-          <legend class="gate-title">{{ prompt.question }}</legend>
-          <p v-if="prompt.detail" :id="detailId" class="gate-detail">{{ prompt.detail }}</p>
+          <legend class="gate-title">{{ localized.question }}</legend>
+          <p v-if="localized.detail" :id="detailId" class="gate-detail">{{ localized.detail }}</p>
           <div class="gate-footer">
             <div class="gate-note">
               <Transition name="gate-swap">
@@ -158,7 +180,7 @@ const statusText = computed(() => {
                   :progress="progress"
                   :warning="warning"
                 >
-                  无人查看，到时将{{ defaultText }}
+                  {{ t('tools.gate.countdownDefault', { defaultText }) }}
                 </AskUserCountdown>
                 <p
                   v-else-if="statusText"
@@ -175,18 +197,18 @@ const statusText = computed(() => {
             <div class="gate-buttons">
               <button
                 v-for="(opt, i) in buttons"
-                :key="opt.label"
+                :key="opt.value"
                 type="button"
                 class="gate-button"
                 :class="{
                   'is-primary': opt.primary,
-                  'is-chosen': phase !== 'idle' && chosen === opt.label,
+                  'is-chosen': phase !== 'idle' && chosen === opt.value,
                 }"
                 :data-testid="opt.isDefault ? 'ask-user-fallback' : 'ask-user-action'"
                 :aria-describedby="opt.description ? `${detailId}-${i}` : undefined"
-                @click="decide(opt.label)"
+                @click="decide(opt.value)"
               >
-                {{ opt.label }}
+                {{ opt.displayLabel }}
               </button>
             </div>
             <!-- Each answer's own effect, for a screen reader moving between buttons. -->
@@ -194,11 +216,11 @@ const statusText = computed(() => {
               v-for="(opt, i) in buttons"
               v-show="false"
               :id="`${detailId}-${i}`"
-              :key="opt.label"
+              :key="opt.value"
               >{{ opt.description }}</span
             >
           </div>
-          <p v-if="failed" role="alert" class="gate-error">提交失败，请重试</p>
+          <p v-if="failed" role="alert" class="gate-error">{{ t('tools.ask.submitFailed') }}</p>
         </fieldset>
       </div>
     </ToolCallDetailsTransition>

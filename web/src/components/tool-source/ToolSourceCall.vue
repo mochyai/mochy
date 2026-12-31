@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { AlertCircle, Check, Copy } from '@/shared/icons'
 import ToolCallImages from '@/components/chat/toolCall/ToolCallImages.vue'
 import ToolOutputNotice from '@/components/chat/toolCall/ToolOutputNotice.vue'
@@ -61,14 +62,18 @@ interface PartMeta {
 function buildPartMeta(part: Part): PartMeta {
   const layout = layouts.value[part]
   const raw = part === 'args' ? rawArgs.value : props.call.result
-  const title = part === 'args' ? '输入' : '输出'
+  const title = part === 'args' ? t('tools.source.input') : t('tools.source.output')
 
   if (part === 'args' && isReencodedArgs.value) {
     return {
       title,
       raw,
       layout,
-      badge: { label: '已重编码', warn: true, title: '参数为对象，已按 JSON 重新编码' },
+      badge: {
+        label: t('tools.source.reencoded'),
+        warn: true,
+        title: t('tools.source.reencodedTitle'),
+      },
       partial: false,
     }
   }
@@ -80,7 +85,7 @@ function buildPartMeta(part: Part): PartMeta {
       title,
       raw,
       layout,
-      badge: { label: layout.style === 'spaced' ? 'JSON · 空格' : 'JSON' },
+      badge: { label: layout.style === 'spaced' ? t('tools.source.jsonSpaced') : 'JSON' },
       partial: layout.partial,
     }
   }
@@ -97,7 +102,7 @@ function buildPartMeta(part: Part): PartMeta {
     title,
     raw,
     layout,
-    badge: { label: '文本' },
+    badge: { label: t('tools.source.text') },
     partial: false,
   }
 }
@@ -131,15 +136,19 @@ const copyState = (part: Part): 'idle' | 'ok' | 'fail' => {
 
 const copyText = (part: Part) => {
   const state = copyState(part)
-  return state === 'ok' ? '已复制' : state === 'fail' ? '复制失败' : '复制'
+  return state === 'ok'
+    ? t('session.banner.copied')
+    : state === 'fail'
+      ? t('session.banner.copyFailed')
+      : t('tools.menu.copy')
 }
 
 const copyAriaLabel = (part: Part) => {
-  const target = part === 'args' ? '输入原文' : '输出原文'
+  const target = part === 'args' ? t('tools.source.inputRaw') : t('tools.source.outputRaw')
   const state = copyState(part)
-  if (state === 'ok') return `已复制${target}`
-  if (state === 'fail') return `复制${target}失败`
-  return `复制${target}`
+  if (state === 'ok') return t('tools.source.copiedTarget', { target })
+  if (state === 'fail') return t('tools.source.copyFailedTarget', { target })
+  return t('tools.source.copyTarget', { target })
 }
 </script>
 
@@ -185,7 +194,7 @@ const copyAriaLabel = (part: Part) => {
               >
                 {{ part.badge.label }}
               </span>
-              <span v-if="part.partial" class="ms-badge">接收中</span>
+              <span v-if="part.partial" class="ms-badge">{{ t('tools.source.receiving') }}</span>
             </div>
             <button
               v-if="part.raw !== undefined"
@@ -220,7 +229,7 @@ const copyAriaLabel = (part: Part) => {
           <ToolSourceText v-if="part.layout" :layout="part.layout" />
 
           <div v-else-if="part.raw === ''" class="px-3 py-2 font-mono text-xs leading-5 text-ink-3">
-            <span class="tool-source-empty" />
+            <span class="tool-source-empty" :data-empty-label="t('tools.source.empty')" />
           </div>
 
           <div
@@ -228,7 +237,7 @@ const copyAriaLabel = (part: Part) => {
             class="flex items-center gap-2 px-3 py-3 text-xs text-ink-3"
           >
             <span class="ms-lamp ms-lamp-run" aria-hidden="true" />
-            <span>等待结果…</span>
+            <span>{{ t('tools.source.waitingResult') }}</span>
           </div>
 
           <div
@@ -236,16 +245,16 @@ const copyAriaLabel = (part: Part) => {
             class="flex items-center gap-2 px-3 py-3 text-xs text-ink-3"
           >
             <span class="ms-lamp ms-lamp-waiting" aria-hidden="true" />
-            <span>等待回应…</span>
+            <span>{{ t('tools.source.waitingReply') }}</span>
           </div>
 
           <p v-else class="px-3 py-3 text-xs text-ink-3">
             {{
               part.key === 'args'
-                ? '没有收到参数'
+                ? t('tools.source.noArgs')
                 : status.kind === 'not-executed'
-                  ? '调用未执行'
-                  : '没有结果'
+                  ? t('tools.source.notExecuted')
+                  : t('tools.source.noResult')
             }}
           </p>
         </div>
@@ -258,17 +267,19 @@ const copyAriaLabel = (part: Part) => {
       </section>
 
       <!-- Model-visible images section in matching recessed well -->
-      <section v-if="imageCount" aria-label="图片">
+      <section v-if="imageCount" :aria-label="t('tools.source.images')">
         <div class="tool-source-well tool-code-well overflow-hidden rounded-lg">
           <div class="flex items-center gap-2 border-b border-line px-3 py-2">
-            <span class="text-xs font-medium text-ink">图片</span>
-            <span class="ms-chip tabular-nums">{{ imageCount }} 张</span>
+            <span class="text-xs font-medium text-ink">{{ t('tools.source.images') }}</span>
+            <span class="ms-chip tabular-nums">{{
+              t('session.image.countLabel', { count: imageCount })
+            }}</span>
           </div>
           <div class="px-3 pb-3 pt-1">
             <ToolCallImages
               :images="call.images ?? []"
               :image-items="call.imageItems"
-              :label="`图片 · ${imageCount}`"
+              :label="t('tools.source.imagesLabel', { count: imageCount })"
             />
           </div>
         </div>
@@ -282,7 +293,7 @@ const copyAriaLabel = (part: Part) => {
   border-radius: var(--radius-lg);
 }
 .tool-source-empty::before {
-  content: '（空）';
+  content: attr(data-empty-label);
 }
 .tool-source-warn-chip {
   flex-shrink: 0;

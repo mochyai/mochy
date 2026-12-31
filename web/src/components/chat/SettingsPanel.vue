@@ -77,11 +77,11 @@
             >
               <h3 :id="`display-${group.id}`" class="display-group-title">{{ group.label }}</h3>
               <div v-if="group.id === 'appearance'" class="display-row">
-                <span class="text-sm text-ink">主题</span>
+                <span class="text-sm text-ink">{{ t('settings.display.theme') }}</span>
                 <PillToggle
                   :ref="(el) => setPillToggleRef('theme', el)"
                   class="settings-toggle"
-                  aria-label="主题"
+                  :aria-label="t('settings.display.theme')"
                   :model-value="theme"
                   :options="themeOptions"
                   @update:model-value="setTheme($event as ThemeMode)"
@@ -95,7 +95,20 @@
                 </PillToggle>
               </div>
               <div v-if="group.id === 'appearance'" class="display-row">
-                <span id="accent-preset-label" class="text-sm text-ink">主题色</span>
+                <span class="text-sm text-ink">{{ t('settings.display.language') }}</span>
+                <PillToggle
+                  :ref="(el) => setPillToggleRef('language', el)"
+                  class="settings-toggle"
+                  :aria-label="t('settings.display.language')"
+                  :model-value="localePreference"
+                  :options="languageOptions"
+                  @update:model-value="setLocalePreference($event as LocalePreference)"
+                />
+              </div>
+              <div v-if="group.id === 'appearance'" class="display-row">
+                <span id="accent-preset-label" class="text-sm text-ink">{{
+                  t('settings.display.accentColor')
+                }}</span>
                 <div
                   role="radiogroup"
                   aria-labelledby="accent-preset-label"
@@ -164,8 +177,10 @@
               >
                 <User :size="28" />
               </div>
-              <span class="text-sm font-medium text-ink">本地用户</span>
-              <span class="text-xs text-ink-2 -mt-1">多用户认证未启用</span>
+              <span class="text-sm font-medium text-ink">{{ t('settings.localUser') }}</span>
+              <span class="text-xs text-ink-2 -mt-1">{{
+                t('settings.multiUserAuthDisabled')
+              }}</span>
             </template>
 
             <!-- Loading state -->
@@ -175,8 +190,10 @@
 
             <!-- Not logged in -->
             <template v-else-if="!user">
-              <p class="text-sm text-ink-2">未登录</p>
-              <button type="button" class="ms-btn ms-btn-quiet mt-2" @click="login">登录</button>
+              <p class="text-sm text-ink-2">{{ t('settings.notLoggedIn') }}</p>
+              <button type="button" class="ms-btn ms-btn-quiet mt-2" @click="login">
+                {{ t('settings.login') }}
+              </button>
             </template>
 
             <!-- User info -->
@@ -191,7 +208,7 @@
               <button
                 type="button"
                 class="relative w-16 h-16 rounded-full group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mark focus-visible:ring-offset-2"
-                aria-label="更换头像"
+                :aria-label="t('settings.changeAvatar')"
                 :aria-busy="uploading || undefined"
                 :disabled="uploading"
                 @click="fileInputRef?.click()"
@@ -218,7 +235,9 @@
                 </div>
               </button>
 
-              <span v-if="uploading" role="status" class="sr-only">正在上传头像…</span>
+              <span v-if="uploading" role="status" class="sr-only">{{
+                t('settings.uploadingAvatar')
+              }}</span>
               <span v-if="uploadError" role="alert" class="text-xs text-danger-ink -mt-1">
                 {{ uploadError }}
               </span>
@@ -237,7 +256,7 @@
               >
                 <Loader2 v-if="loggingOut" :size="14" class="animate-spin" aria-hidden="true" />
                 <LogOut v-else :size="14" aria-hidden="true" />
-                退出登录
+                {{ t('settings.logout') }}
               </button>
             </template>
           </div>
@@ -263,6 +282,7 @@ import {
 } from 'vue'
 import { Sun, Moon, Monitor, Loader2, LogOut, Camera, User } from '@/shared/icons'
 import { storeToRefs } from 'pinia'
+import { useI18n, type LocalePreference, type PlainMessageKey } from '@/shared/i18n'
 import { useTheme } from '@/shared/composables/useTheme'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import PageHeader from '@/components/settings/ui/PageHeader.vue'
@@ -271,7 +291,7 @@ import { useUserProfile } from '@/features/auth/composables/useUserProfile'
 import { uploadAvatar } from '@/shared/api/auth'
 import type { ThemeMode } from '@/shared/types'
 import { ACCENT_PRESETS, derivePalette } from '@/shared/theme/palette'
-import { resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
+import { resolveExtensionLabel, resolveStandalonePage, useDeploymentUI } from '@/extensions/ui'
 import type {
   BuiltInSettingsSection,
   SettingsSection,
@@ -301,6 +321,7 @@ const emit = defineEmits<{
   (e: 'back'): void
 }>()
 
+const { t, localePreference, setLocalePreference } = useI18n()
 const ui = useDeploymentUI()
 const extSection = computed(() =>
   !resolveStandalonePage(ui.value) && ui.value?.settingsSection?.section === props.section
@@ -308,20 +329,22 @@ const extSection = computed(() =>
     : undefined
 )
 
-const SECTION_TITLES: Record<BuiltInSettingsSection, string> = {
-  account: '账户',
-  features: '功能',
-  display: '显示',
-  channels: '渠道',
-  models: '模型',
-  agents: 'Agent',
-  search: '网页搜索',
-  devices: '我的设备',
-  usage: '用量统计',
+const SECTION_TITLE_KEYS: Record<BuiltInSettingsSection, PlainMessageKey> = {
+  account: 'settings.section.account',
+  features: 'settings.section.features',
+  display: 'settings.section.display',
+  channels: 'settings.section.channels',
+  models: 'settings.section.models',
+  agents: 'settings.section.agents',
+  search: 'settings.section.search',
+  devices: 'settings.section.devices',
+  usage: 'settings.section.usage',
 }
-const sectionTitle = computed(
-  () => extSection.value?.label ?? SECTION_TITLES[props.section as BuiltInSettingsSection] ?? ''
-)
+const sectionTitle = computed(() => {
+  if (extSection.value?.label) return resolveExtensionLabel(extSection.value.label)
+  const key = SECTION_TITLE_KEYS[props.section as BuiltInSettingsSection]
+  return key ? t(key) : ''
+})
 // The sections with pages of their own; each draws its own header.
 const PAGED = ['features', 'channels', 'models', 'agents'] as const
 const paged = computed(() =>
@@ -355,7 +378,7 @@ const {
 const accentOptions = computed(() =>
   ACCENT_PRESETS.map((preset) => ({
     id: preset.id,
-    name: preset.name,
+    name: t(`accent.${preset.id}`),
     color: derivePalette(preset, isDark.value ? 'dark' : 'light')['--accent-color'],
   }))
 )
@@ -366,18 +389,27 @@ const { user, userDisplayName, userInitials, avatarUrl, bumpAvatarVersion } = us
 const loggingOut = ref(false)
 const avatarFailed = ref(false)
 const uploading = ref(false)
-const uploadError = ref('')
+const uploadErrorKey = ref<PlainMessageKey | null>(null)
+const uploadError = computed(() => (uploadErrorKey.value ? t(uploadErrorKey.value) : ''))
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 interface ThemeOption extends PillOption {
   icon: Component
 }
 
-const themeOptions: ThemeOption[] = [
-  { value: 'light', label: '浅色', icon: Sun },
-  { value: 'dark', label: '深色', icon: Moon },
-  { value: 'system', label: '跟随系统', icon: Monitor },
-]
+const themeOptions = computed<ThemeOption[]>(() => [
+  { value: 'light', label: t('theme.light'), icon: Sun },
+  { value: 'dark', label: t('theme.dark'), icon: Moon },
+  { value: 'system', label: t('theme.system'), icon: Monitor },
+])
+
+// Endonyms stay in their own scripts so a user in the other language can always
+// recognise their own option without translating back.
+const languageOptions = computed<PillOption[]>(() => [
+  { value: 'system', label: t('settings.display.languageSystem') },
+  { value: 'zh-CN', label: t('settings.display.languageZhCN') },
+  { value: 'en', label: t('settings.display.languageEn') },
+])
 
 // Yes/no items render as a switch; options are only for two named modes.
 interface ToggleItem {
@@ -396,128 +428,128 @@ const showTimestamp = computed(() => !hideTimestamp.value)
 const displayItems = computed<ToggleItem[]>(() => [
   {
     key: 'reasoning',
-    label: '次要长内容',
-    description: '控制思考过程等辅助内容的展开方式',
+    label: t('settings.display.secondaryLongContent'),
+    description: t('settings.display.secondaryLongContentDesc'),
     value: secondaryLongContentAutoCollapse,
     options: [
-      { value: false, label: '始终展开' },
-      { value: true, label: '自动折叠' },
+      { value: false, label: t('settings.display.alwaysExpand') },
+      { value: true, label: t('settings.display.autoCollapse') },
     ],
     setter: preferenceStore.setSecondaryLongContentAutoCollapse,
   },
   {
     key: 'header',
-    label: '思考标题',
+    label: t('settings.display.reasoningHeader'),
     value: reasoningShowHeader,
     options: [
-      { value: false, label: '简洁' },
-      { value: true, label: '带标题' },
+      { value: false, label: t('settings.display.compact') },
+      { value: true, label: t('settings.display.withHeader') },
     ],
     setter: preferenceStore.setReasoningShowHeader,
   },
   {
     key: 'timestamp',
-    label: '消息时间',
+    label: t('settings.display.timestamp'),
     value: showTimestamp,
     setter: (value: boolean) => preferenceStore.setHideTimestamp(!value),
   },
   {
     key: 'lightStyle',
-    label: '浅色风格',
+    label: t('settings.display.lightStyle'),
     value: classicLight,
     options: [
-      { value: false, label: '清透' },
-      { value: true, label: '经典' },
+      { value: false, label: t('settings.display.lightClear') },
+      { value: true, label: t('settings.display.lightClassic') },
     ],
     setter: (classic: boolean) => preferenceStore.setLightStyle(classic ? 'classic' : 'clear'),
   },
   {
     key: 'shadow',
-    label: '界面阴影',
+    label: t('settings.display.shadow'),
     value: showShadow,
     setter: preferenceStore.setShowShadow,
   },
   {
     key: 'immersive',
-    label: '移动端样式',
+    label: t('settings.display.mobileStyle'),
     value: immersiveChat,
     options: [
-      { value: true, label: '沉浸' },
-      { value: false, label: '卡片' },
+      { value: true, label: t('settings.display.immersive') },
+      { value: false, label: t('settings.display.card') },
     ],
     setter: preferenceStore.setImmersiveChat,
   },
   {
     key: 'conversationListCompact',
-    label: '会话列表',
-    description: '紧凑模式下，每项仅显示一行',
+    label: t('settings.display.conversationList'),
+    description: t('settings.display.conversationListDesc'),
     value: conversationListCompact,
     options: [
-      { value: false, label: '标准' },
-      { value: true, label: '紧凑' },
+      { value: false, label: t('settings.display.standard') },
+      { value: true, label: t('settings.display.dense') },
     ],
     setter: preferenceStore.setConversationListCompact,
   },
   {
     key: 'hideSubagentConversations',
-    label: '子任务会话',
-    description: '由 Agent 启动的会话是否出现在会话列表',
+    label: t('settings.display.subagentConversations'),
+    description: t('settings.display.subagentConversationsDesc'),
     value: hideSubagentConversations,
     options: [
-      { value: false, label: '显示' },
-      { value: true, label: '隐藏' },
+      { value: false, label: t('settings.display.show') },
+      { value: true, label: t('settings.display.hide') },
     ],
     setter: preferenceStore.setHideSubagentConversations,
   },
   {
     key: 'conversationRunningHalo',
-    label: '运行状态样式',
-    description: '会话运行时使用头像光圈或普通转圈提示',
+    label: t('settings.display.runningStyle'),
+    description: t('settings.display.runningStyleDesc'),
     value: conversationRunningHalo,
     options: [
-      { value: true, label: '光圈' },
-      { value: false, label: '普通转圈' },
+      { value: true, label: t('settings.display.halo') },
+      { value: false, label: t('settings.display.spinner') },
     ],
     setter: preferenceStore.setConversationRunningHalo,
   },
   {
     key: 'conversationPeek',
-    label: '右侧悬停会话',
-    description: '手机上回到会话列表时，当前会话停在右侧，点一下回去',
+    label: t('settings.display.conversationPeek'),
+    description: t('settings.display.conversationPeekDesc'),
     value: conversationPeek,
     setter: preferenceStore.setConversationPeek,
   },
   {
     key: 'fileInspectorStyle',
-    label: '文件预览样式',
+    label: t('settings.display.fileInspectorStyle'),
     value: fileInspectorInset,
     options: [
-      { value: true, label: '单板内嵌' },
-      { value: false, label: '同底渐隐' },
+      { value: true, label: t('settings.display.fileInspectorInset') },
+      { value: false, label: t('settings.display.fileInspectorTapered') },
     ],
     setter: (inset: boolean) => preferenceStore.setFileInspectorStyle(inset ? 'inset' : 'tapered'),
   },
   {
     key: 'toolCallCompact',
-    label: '工具调用样式',
-    value: toolCallCompact,
+    label: t('settings.display.toolCallStyle'),
     options: [
-      { value: true, label: '简洁' },
-      { value: false, label: '经典' },
+      { value: true, label: t('settings.display.compact') },
+      { value: false, label: t('settings.display.classic') },
     ],
+    value: toolCallCompact,
     setter: preferenceStore.setToolCallCompact,
   },
   {
     key: 'mergeToolCalls',
-    label: '合并工具调用',
-    description: '连续调用以一组摘要展示',
+    label: t('settings.display.mergeToolCalls'),
+    description: t('settings.display.mergeToolCallsDesc'),
     value: mergeToolCalls,
     setter: preferenceStore.setMergeToolCalls,
   },
   {
     key: 'autoExpandStreamingTools',
-    label: '流式工具自动展开',
-    description: '展开末尾连续运行中的工具，各自完成或出现其他消息后自动收起',
+    label: t('settings.display.autoExpandStreamingTools'),
+    description: t('settings.display.autoExpandStreamingToolsDesc'),
     value: autoExpandStreamingTools,
     setter: preferenceStore.setAutoExpandStreamingTools,
   },
@@ -527,7 +559,7 @@ const displayGroups = computed(() =>
   [
     {
       id: 'appearance',
-      label: '外观',
+      label: t('settings.display.groupAppearance'),
       keys: [
         'lightStyle',
         'shadow',
@@ -541,12 +573,12 @@ const displayGroups = computed(() =>
     },
     {
       id: 'reading',
-      label: '消息阅读',
+      label: t('settings.display.groupReading'),
       keys: ['reasoning', 'header', 'timestamp'],
     },
     {
       id: 'tools',
-      label: '工具调用',
+      label: t('settings.display.groupTools'),
       keys: ['toolCallCompact', 'mergeToolCalls', 'autoExpandStreamingTools'],
     },
   ].map((group) => ({
@@ -578,12 +610,12 @@ let unmounted = false
 const clearUploadError = () => {
   clearTimeout(uploadErrorTimer)
   uploadErrorTimer = undefined
-  uploadError.value = ''
+  uploadErrorKey.value = null
 }
-const showUploadError = (message: string) => {
+const showUploadError = (key: PlainMessageKey) => {
   if (unmounted) return
   clearTimeout(uploadErrorTimer)
-  uploadError.value = message
+  uploadErrorKey.value = key
   uploadErrorTimer = setTimeout(clearUploadError, 4000)
 }
 
@@ -594,11 +626,11 @@ const handleAvatarUpload = async (event: Event) => {
   if (!file) return
 
   if (!ALLOWED_TYPES.has(file.type)) {
-    showUploadError('仅支持 PNG、JPEG、GIF、WebP 格式')
+    showUploadError('settings.avatarFormatError')
     return
   }
   if (file.size > MAX_AVATAR_SIZE) {
-    showUploadError('文件大小不能超过 5MB')
+    showUploadError('settings.avatarSizeError')
     return
   }
 
@@ -609,7 +641,7 @@ const handleAvatarUpload = async (event: Event) => {
     bumpAvatarVersion()
     avatarFailed.value = false
   } catch {
-    showUploadError('上传失败，请重试')
+    showUploadError('settings.avatarUploadFailed')
   } finally {
     uploading.value = false
   }

@@ -17,12 +17,12 @@
       <div v-if="prompt" class="notification-card workspace-popover" role="status">
         <template v-if="prompt === 'granted'">
           <span class="granted-mark" aria-hidden="true"><Check :size="16" /></span>
-          <span class="text-sm font-medium text-ink">通知已开启</span>
+          <span class="text-sm font-medium text-ink">{{ t('settings.ui.notifyEnabled') }}</span>
         </template>
         <template v-else>
           <Loader2 :size="20" class="animate-spin text-ink-3" aria-hidden="true" />
-          <span class="text-sm font-medium text-ink">允许通知</span>
-          <span class="text-xs text-ink-2">请在系统窗口里点「允许」</span>
+          <span class="text-sm font-medium text-ink">{{ t('settings.ui.notifyAllowTitle') }}</span>
+          <span class="text-xs text-ink-2">{{ t('settings.ui.notifyAllowHint') }}</span>
         </template>
       </div>
     </Transition>
@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { Check, Loader2 } from '@/shared/icons'
 import { useEventListener } from '@/shared/composables/useEventListener'
 

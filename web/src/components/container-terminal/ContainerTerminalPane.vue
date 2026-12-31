@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from 'vue'
 import { Loader2, RefreshCw, TerminalSquare, X } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { useContainerTerminalStore } from '@/features/container-terminal'
 import type { TerminalStatus } from '@/features/container-terminal'
 
@@ -8,19 +9,26 @@ const ContainerTerminalView = defineAsyncComponent(() => import('./ContainerTerm
 
 defineProps<{ closing?: boolean; hosted?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
+const { t } = useI18n()
 const store = useContainerTerminalStore()
 
 const statusLabel = computed(() => {
   const tab = store.activeTab
   if (!tab) return ''
-  if (tab.status === 'ready') return 'Connected'
-  if (tab.status === 'connecting') return 'Connecting…'
-  if (tab.status === 'exited') return `Exited${tab.exitCode === null ? '' : ` · ${tab.exitCode}`}`
-  return tab.status === 'disconnected' ? 'Disconnected' : 'Connection error'
+  if (tab.status === 'ready') return t('env.termStateConnected')
+  if (tab.status === 'connecting') return t('env.termStateConnecting')
+  if (tab.status === 'exited') {
+    return tab.exitCode === null
+      ? t('env.termStateExited')
+      : t('env.termStateExitedCode', { code: tab.exitCode })
+  }
+  return tab.status === 'disconnected' ? t('env.termStateDisconnected') : t('env.termStateError')
 })
 
 const panelTitle = computed(() =>
-  store.chatTabs.length > 1 ? 'Terminal' : store.activeTab?.label || 'Terminal'
+  store.chatTabs.length > 1
+    ? t('env.termPaneTitle')
+    : store.activeTab?.label || t('env.termPaneTitle')
 )
 
 const statusLamp = (status: TerminalStatus) => {
@@ -49,7 +57,7 @@ const closeTab = (containerId: string) => {
     ]"
     :aria-hidden="closing || undefined"
     :inert="closing"
-    aria-label="Container terminal"
+    :aria-label="t('env.termPaneAria')"
   >
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-edge px-3">
       <span
@@ -80,8 +88,8 @@ const closeTab = (containerId: string) => {
         "
         class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
         type="button"
-        title="Start a new shell"
-        aria-label="Retry terminal"
+        :title="t('env.termRetryTitle')"
+        :aria-label="t('env.termRetryAria')"
         @click="store.retry(store.activeTab.containerId)"
       >
         <RefreshCw class="h-4 w-4" />
@@ -89,8 +97,8 @@ const closeTab = (containerId: string) => {
       <button
         class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
         type="button"
-        title="Close terminal"
-        aria-label="Close terminal"
+        :title="t('env.termClose')"
+        :aria-label="t('env.termClose')"
         @click="store.activeTab && closeTab(store.activeTab.containerId)"
       >
         <X class="h-4 w-4" />
@@ -100,7 +108,7 @@ const closeTab = (containerId: string) => {
     <div
       v-if="store.chatTabs.length > 1"
       class="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-edge bg-fill-1 px-2"
-      aria-label="Open terminal sessions"
+      :aria-label="t('env.termSessionsAria')"
     >
       <div
         v-for="tab in store.chatTabs"
@@ -124,7 +132,7 @@ const closeTab = (containerId: string) => {
         <button
           type="button"
           class="grid h-7 w-7 shrink-0 place-items-center self-center rounded opacity-50 hover:bg-fill-1 hover:opacity-100"
-          :aria-label="`Close terminal ${tab.label}`"
+          :aria-label="t('env.termCloseTabAria', { label: tab.label })"
           @click.stop="closeTab(tab.containerId)"
         >
           <X class="h-3 w-3" />

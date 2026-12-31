@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it'
 import image from 'markdown-it/lib/rules_inline/image.mjs'
 import link from 'markdown-it/lib/rules_inline/link.mjs'
 import type Token from 'markdown-it/lib/token.mjs'
+import { t } from '@/shared/i18n'
 import { mayHoldDeliverableUri, parseDeliverableUri } from '@/shared/uri/deliverableUri'
 
 export interface MarkdownSegmentImage {
@@ -132,7 +133,9 @@ function extractStandaloneFileLinks(
     if (depth !== 0) return null
     const rawLabel = labelParts.join('').trim()
     const fallbackName =
-      deliverable.kind === 'space' || deliverable.kind === 'env' ? deliverable.name : '文件'
+      deliverable.kind === 'space' || deliverable.kind === 'env'
+        ? deliverable.name
+        : t('session.image.fileFallback')
     items.push({
       file: {
         ref: deliverable.canonical,

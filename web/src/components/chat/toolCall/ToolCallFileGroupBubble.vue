@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import {
   toolCallDisplayStatus,
   toolCallIndicatorStatus,
@@ -42,9 +43,15 @@ export type FileGroupKind = 'read' | 'write' | 'edit'
 type FriendlyFileView = FriendlyReadView | FriendlyWriteView | FriendlyEditView
 
 const HEADER_LABELS: Record<FileGroupKind, string> = {
-  read: '读取文件',
-  write: '写入文件',
-  edit: '编辑文件',
+  get read() {
+    return t('tools.name.read')
+  },
+  get write() {
+    return t('tools.name.write')
+  },
+  get edit() {
+    return t('tools.name.edit')
+  },
 }
 
 function isMatchingFileView(
@@ -102,7 +109,9 @@ const groupOutputBadge = computed(() => {
     .filter((output): output is NonNullable<typeof output> => !!output)
   if (!outputs.length) return null
   const failed = outputs.some((output) => !output.path || !output.environment_id || !!output.error)
-  return failed ? { label: '转存失败', warn: true } : { label: '已转存', warn: false }
+  return failed
+    ? { label: t('tools.call.saveFailed'), warn: true }
+    : { label: t('tools.call.saved'), warn: false }
 })
 
 const parsedEntries = computed(() =>
@@ -181,7 +190,9 @@ const groupStatus = computed<ToolCallState['status']>(() => {
   return hasRunningToolCall.value ? 'running' : 'done'
 })
 
-const groupFileCountLabel = computed(() => `${props.toolCalls.length} 个文件`)
+const groupFileCountLabel = computed(() =>
+  t('tools.call.fileCount', { count: props.toolCalls.length })
+)
 const groupLineTotals = computed(() => {
   if (props.kind === 'edit') {
     let added = 0

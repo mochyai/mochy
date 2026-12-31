@@ -4,9 +4,11 @@
   <BaseDialog :is-open="open" max-width="md:max-w-sm" :labelledby="titleId" @close="emit('close')">
     <div class="flex max-h-[80vh] flex-col">
       <div class="px-5 pt-3 pb-3">
-        <h3 :id="titleId" class="text-base font-medium text-ink">参照内置模型规格</h3>
+        <h3 :id="titleId" class="text-base font-medium text-ink">
+          {{ t('settings.models.referenceSheetTitle') }}
+        </h3>
         <p class="mt-1 text-xs leading-5 text-ink-3">
-          套用所选内置模型的上下文窗口、甜点压缩线与默认思考档位。
+          {{ t('settings.models.referenceSheetDesc') }}
         </p>
       </div>
 
@@ -15,7 +17,7 @@
           ref="listEl"
           class="ms-rows"
           role="listbox"
-          aria-label="参照规格列表"
+          :aria-label="t('settings.models.referenceListAria')"
           @keydown="rovingKey"
         >
           <button
@@ -28,8 +30,12 @@
           >
             <span class="ref-empty-avatar" aria-hidden="true">—</span>
             <span class="ms-row-main">
-              <span class="ms-row-title"><span>未指定</span></span>
-              <span class="ms-row-sub"><span>手动设置窗口与档位</span></span>
+              <span class="ms-row-title"
+                ><span>{{ t('settings.models.referenceNoneTitle') }}</span></span
+              >
+              <span class="ms-row-sub"
+                ><span>{{ t('settings.models.referenceNoneSub') }}</span></span
+              >
             </span>
             <Check v-if="!modelValue" :size="16" class="text-primary" />
           </button>
@@ -64,6 +70,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { Check } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import type { ModelPreset } from '@/features/provider'
@@ -81,6 +88,7 @@ const emit = defineEmits<{
   (e: 'select', presetId: string): void
 }>()
 
+const { t } = useI18n()
 const titleId = useId()
 const listEl = ref<HTMLElement>()
 

@@ -7,8 +7,10 @@ import {
 import {
   createLocalDemoConversations,
   createLocalDemoMessages,
+  syncLocalDemoLocale,
 } from '@/features/chat/demoConversation'
 import type { useChatStore } from '@/features/chat/stores/chatStore'
+import { locale } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { debounce } from '@/shared/lib/debounce'
 
@@ -57,6 +59,10 @@ export function useConversationListCache(chatStore: ReturnType<typeof useChatSto
     }
   )
 
+  const stopLocaleSync = watch(locale, () => {
+    syncLocalDemoLocale(chatStore.conversations, chatStore.messages)
+  })
+
   // Cancel any queued write on account reset or teardown so a logout / account switch
   // can't be undone by a pending debounce firing afterwards and contaminating the next user.
   // chatStore registers its reset listener before this composable, so conversations may
@@ -70,6 +76,7 @@ export function useConversationListCache(chatStore: ReturnType<typeof useChatSto
   // failSilently: useChat runs inside component setup in production, but several
   // unit tests call it bare (no active scope) — don't warn there.
   onScopeDispose(() => {
+    stopLocaleSync()
     stopAccountReset()
     persistDebounced.cancel()
   }, true)

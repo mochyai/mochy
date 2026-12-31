@@ -3,6 +3,7 @@
 // side's counterpart of the switch hint under a reply ("已从 X 切换到 Y"), under the
 // user side's waiting dots, the bubble about to be.
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { describeSkipped, type NextRoute } from '@/features/provider'
 import { USER_BUBBLE_WIDTH_CLASS, USER_WAITING_PILL_CLASS } from './messageBubble/bubbleWidth'
 import StreamWaitingDots from './StreamWaitingDots.vue'
@@ -16,11 +17,11 @@ const props = defineProps<{
 
 const describe = (route: NextRoute) => {
   const first = route.skipped[0]?.providerName
-  if (!route.via) return `${first} 不可用，当前模型没有可用渠道`
-  if (first) return `将从 ${first} 切换到 ${route.via.providerName}`
+  if (!route.via) return t('chatUi.routeHint.unavailable', { first: first ?? '' })
+  if (first) return t('chatUi.routeHint.switch', { first, next: route.via.providerName })
   return route.via.sticky
-    ? `将沿用 ${route.via.providerName}（缓存期内）`
-    : `将使用 ${route.via.providerName}`
+    ? t('chatUi.routeHint.cached', { channel: route.via.providerName })
+    : t('chatUi.routeHint.use', { channel: route.via.providerName })
 }
 const text = computed(() => (props.route ? describe(props.route) : ''))
 // The words stay while the line folds away, so they leave with it.
