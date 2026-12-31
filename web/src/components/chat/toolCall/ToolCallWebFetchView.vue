@@ -25,7 +25,7 @@ const pageName = computed(
 <template>
   <ToolCallPanel>
     <div class="flex min-w-0 items-center gap-1.5">
-      <ToolCallFavicon :favicon="webFetch.favicon" />
+      <ToolCallFavicon :host="webFetch.host" :favicon="webFetch.favicon" />
       <a
         v-if="webFetch.url"
         :href="webFetch.url"

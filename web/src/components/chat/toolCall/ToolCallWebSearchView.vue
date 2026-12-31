@@ -137,6 +137,7 @@ function escapeDomainPattern(domain: string): string {
           class="-mx-1 flex min-w-0 items-start gap-1.5 rounded-sm px-1 py-0.5 text-xs leading-4 transition-colors hover:bg-fill-1"
         >
           <ToolCallFavicon
+            :host="result.host"
             icon-class="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-sm object-contain"
             fallback-class="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-3"
           />

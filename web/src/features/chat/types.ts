@@ -267,6 +267,7 @@ export interface WebSearchDisplayHit {
   title: string
   url: string
   snippet?: string
+  site?: string
 }
 
 export interface WebSearchToolDisplayMeta {
