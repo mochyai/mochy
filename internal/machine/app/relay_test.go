@@ -469,10 +469,19 @@ func TestRelayCancelMidBodyStopsTheRequest(t *testing.T) {
 // another process at its next chunk: the old attempt's request stops
 // being billed. The failure is the path's, not the channel's.
 func TestRelayStopsWhenTheCallerLeaseIsLost(t *testing.T) {
-	onEngines(t, testRelayStopsWhenTheCallerLeaseIsLost)
+	t.Run("next_chunk", func(t *testing.T) {
+		onEngines(t, func(t *testing.T, w *world) {
+			testRelayStopsWhenTheCallerLeaseIsLost(t, w, false)
+		})
+	})
+	t.Run("hint_sweep_before_next_chunk", func(t *testing.T) {
+		onEngines(t, func(t *testing.T, w *world) {
+			testRelayStopsWhenTheCallerLeaseIsLost(t, w, true)
+		})
+	})
 }
 
-func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world) {
+func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world, sweepBeforeNextChunk bool) {
 	more := make(chan struct{})
 	stopped := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -481,6 +490,7 @@ func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world) {
 		select {
 		case <-more:
 		case <-r.Context().Done():
+			close(stopped)
 			return
 		}
 		io.WriteString(w, "second")
@@ -491,7 +501,7 @@ func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world) {
 	t.Cleanup(up.Close) // after the executor stops its requests
 	a, b := w.process("pa"), w.process("pb")
 	id := w.local(a)
-	dialDaemon(t, w, a, newExecutor(t), id, allCaps)
+	dc := dialDaemon(t, w, a, newExecutor(t), id, allCaps)
 	holdRelayCaller(w)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -506,12 +516,41 @@ func testRelayStopsWhenTheCallerLeaseIsLost(t *testing.T, w *world) {
 		t.Fatalf("first chunk %q %v", chunk, err)
 	}
 	w.fenceCaller()
+	if sweepBeforeNextChunk {
+		if err := a.OnMachineHint(ctx, id, dc.epoch); err != nil {
+			t.Fatal(err)
+		}
+	}
 	close(more)
-	advanceCoalesceWindow(t, w.clock)
-	_, err = next()
+	var (
+		target  time.Time
+		advance bool
+	)
+	testkit.Eventually(t, "coalescer window armed or call ended", testkit.Patience, func() bool {
+		w.clock.mu.Lock()
+		cutoff := w.clock.now.Add(50 * time.Millisecond)
+		for _, tm := range w.clock.timers {
+			if !tm.done && !tm.at.After(cutoff) {
+				target = tm.at
+				advance = true
+				w.clock.mu.Unlock()
+				return true
+			}
+		}
+		w.clock.mu.Unlock()
+		open, err := w.reader().ListCalls(ctx, app.CallFilter{
+			Machine: id,
+			States:  []domain.CallState{domain.CallQueuedState, domain.CallDispatchedState, domain.CallCancelRequestedState},
+		})
+		return err == nil && len(open) == 0
+	})
+	if advance {
+		w.clock.Set(target)
+	}
+	chunk, err := next()
 	var re *domain.RelayError
-	if !errors.As(err, &re) || !re.CallerLost || !re.Path {
-		t.Fatalf("err = %v (%+v), want the caller lost", err, re)
+	if chunk != "" || !errors.As(err, &re) || !re.CallerLost || !re.Path {
+		t.Fatalf("chunk = %q, err = %v (%+v), want empty chunk and caller lost", chunk, err, re)
 	}
 	select {
 	case <-stopped:
