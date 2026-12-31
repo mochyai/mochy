@@ -89,6 +89,7 @@ type Cursor struct {
 	BranchUpToSeq         kernel.Seq
 	DueAt                 *time.Time
 	Closed                bool
+	Tainted               bool
 	ResetEpoch            int64
 }
 
@@ -277,6 +278,7 @@ type HandedEdit struct {
 	BaseToken            string       `json:"base,omitempty"`
 	ObservedToken        string       `json:"token"`
 	ObservedText         string       `json:"text,omitempty"`
+	DiffTruncated        bool         `json:"diff_truncated,omitempty"`
 	Adopted              bool         `json:"adopted,omitempty"`
 	AdoptedToken         string       `json:"adopted_token,omitempty"`
 	LegacyObservedRef    string       `json:"observed_ref,omitempty"`

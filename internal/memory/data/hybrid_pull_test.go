@@ -150,8 +150,8 @@ func TestCommitIncrementEmptyTerminalReplyAndNoPreToolFallback(t *testing.T) {
 			t.Fatal("librarian run not dispatched")
 		}
 
-		// Turn 1: pre-tool narration + tool call; tool result; Turn 2 (terminal): empty assistant node.
-		l.appendToBranch(req.run.Branch, 2, []wire.Entry{
+		// Turn 1: ReadSession + pre-tool narration + tool call; tool result; Turn 2 (terminal): empty assistant node.
+		l.appendToBranch(req.run.Branch, 2, append(readSessionLedgerNodes(br, 2, head),
 			wire.Node{
 				ID: kernel.NodeID("n-" + uniq()), Role: wire.RoleAssistant,
 				Parts: wire.Parts{
@@ -167,7 +167,7 @@ func TestCommitIncrementEmptyTerminalReplyAndNoPreToolFallback(t *testing.T) {
 				ID: kernel.NodeID("n-" + uniq()), Role: wire.RoleAssistant,
 				Parts: wire.Parts{},
 			},
-		})
+		))
 		must(t, "end empty terminal reply", fenceEnd(l.fx, maintEnded(l.owner, req.run.Branch, req.run.ID, "test-model", true)))
 
 		cur, found := fenceCursor(l.fx, br)
@@ -191,7 +191,7 @@ func TestCommitIncrementEmptyTerminalReplyAndNoPreToolFallback(t *testing.T) {
 		if !ok {
 			t.Fatal("second librarian run not dispatched")
 		}
-		l.appendToBranch(req2.run.Branch, 2, []wire.Entry{aNode("User works in Rust and Go.")})
+		l.appendToBranch(req2.run.Branch, 2, append(readSessionLedgerNodes(br, head+1, head+2), aNode("User works in Rust and Go.")))
 		must(t, "end valid reply", fenceEnd(l.fx, maintEnded(l.owner, req2.run.Branch, req2.run.ID, "test-model", true)))
 		must(t, "count episodes 2", l.db.Read(l.ctx(), func(_ context.Context, sn store.Snapshot) error {
 			return query.Of(sn).QueryRow(`SELECT COUNT(*) FROM branch_episodes WHERE branch_id = ?`, br).Scan(&epCount)

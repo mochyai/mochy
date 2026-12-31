@@ -28,7 +28,7 @@ const ToolGlob = domain.ToolGlob
 func globDesc(hasSpace bool) string {
 	spaceBullet := ""
 	if hasSpace {
-		spaceBullet = "\n- Supports File Space paths (e.g. path=\"space:/\" or \"space:/folder\") without starting a machine; prefer Tree to inspect folder hierarchy"
+		spaceBullet = "\n- Supports File Space paths (e.g. path=\"space:/\" or \"space:/folder\") without starting a machine"
 	}
 	return `Fast file pattern matching tool that works with any codebase size.
 - Supports glob patterns like "**/*.js" or "src/**/*.ts"` + spaceBullet + `

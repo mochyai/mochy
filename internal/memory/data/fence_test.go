@@ -78,6 +78,16 @@ func fenceFx(t *testing.T, db store.DB) (*fx, *fenceCloud) {
 	return f, fc
 }
 
+func fenceConvFx(t *testing.T, db store.DB) (*fx, *fenceCloud) {
+	fc := &fenceCloud{}
+	f := newFxWithConv(t, db, func(d app.Deps) app.Deps {
+		fc.FileTree, d.Tree = d.Tree, fc
+		return d
+	})
+	f.enable(true)
+	return f, fc
+}
+
 func fenceBranch(name string) kernel.BranchID { return kernel.BranchID("b-" + name + "-" + uniq()) }
 func fenceRun(name string) kernel.RunID       { return kernel.RunID("r-" + name + "-" + uniq()) }
 
@@ -178,7 +188,7 @@ func fenceCleanup(f *fx, run kernel.RunID) app.Task {
 func TestFenceHolderSuccessCommitsSlotTarget(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f, _ := fenceConvFx(t, db)
 		src := fenceBranch("src")
 		fenceForeground(f, src)
 		f.inTx(func(_ context.Context, _ store.Tx, r app.Repos) error {
@@ -193,6 +203,7 @@ func TestFenceHolderSuccessCommitsSlotTarget(t *testing.T) {
 			t.Fatal("a second run took a held slot")
 		}
 		e := fenceLibrarian(f, run, true)
+		f.seedHiddenBranch(e.Branch, readSessionLedgerNodes(src, 2, 7))
 		must(t, "librarian end", fenceEnd(f, e))
 
 		if c, ok := fenceCursor(f, src); !ok || c.BranchUpToSeq != 7 || c.DueAt != nil {

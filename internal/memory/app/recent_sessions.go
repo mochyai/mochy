@@ -101,6 +101,10 @@ func (s *Service) recentUncoveredSessions(ctx context.Context, o kernel.OwnerID,
 		if err != nil {
 			return err
 		}
+		canReadBranch, err := s.d.Sessions.NewBranchAccessIn(sn, currentBranch)
+		if err != nil {
+			return err
+		}
 		treeCache := map[kernel.TreeID]convdomain.TreeMap{}
 		for _, e := range entries {
 			if e.Branch == "" || e.Branch == currentBranch || e.HeadSeq < 2 {
@@ -113,8 +117,10 @@ func (s *Service) recentUncoveredSessions(ctx context.Context, o kernel.OwnerID,
 				}
 				// Reset retains legacy tainted cursors with progress zeroed and
 				// due_at cleared; do not resurface them until new foreground
-				// activity schedules them again.
-				if st.ResetEpoch > 0 && cur.BranchUpToSeq == 0 && cur.DueAt == nil {
+				// activity schedules them again. Untainted isolated cursors
+				// whose due_at was cleared by Maintain stay visible within
+				// their own isolated boundary.
+				if st.ResetEpoch > 0 && cur.Tainted && cur.BranchUpToSeq == 0 && cur.DueAt == nil {
 					continue
 				}
 			} else {
@@ -133,6 +139,13 @@ func (s *Service) recentUncoveredSessions(ctx context.Context, o kernel.OwnerID,
 				return err
 			}
 			if !ok {
+				continue
+			}
+			allowed, err := canReadBranch(e.Branch)
+			if err != nil {
+				return err
+			}
+			if !allowed {
 				continue
 			}
 			probe, err := s.d.Sessions.ProbeRangeIn(ctx, sn, o, e.Branch, fromSeq, 0)

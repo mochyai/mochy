@@ -10,6 +10,7 @@ import (
 	actapp "github.com/mochyai/mochy/internal/activity/app"
 	convapp "github.com/mochyai/mochy/internal/conversation/app"
 	convdomain "github.com/mochyai/mochy/internal/conversation/domain"
+	envapp "github.com/mochyai/mochy/internal/environment/app"
 	envdomain "github.com/mochyai/mochy/internal/environment/domain"
 	execapp "github.com/mochyai/mochy/internal/execution/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
@@ -267,6 +268,40 @@ func eachPhysical(ctx context.Context, br convapp.BranchRepo, o kernel.OwnerID, 
 		cur = sl.ToSeq + 1
 	}
 	return nil
+}
+
+func branchBoundaryIn(sn store.Snapshot, repo envapp.BranchEnvRepo, b kernel.BranchID) (envdomain.Boundary, error) {
+	if repo == nil || b == "" {
+		return envdomain.PersonalBoundary(), nil
+	}
+	e, _, err := repo.GetIn(sn, b)
+	if errors.Is(err, store.ErrNotFound) {
+		return envdomain.PersonalBoundary(), nil
+	}
+	if err != nil {
+		return envdomain.Boundary{}, err
+	}
+	return e.Boundary(), nil
+}
+
+// NewBranchAccessIn resolves caller's isolation boundary once inside sn (empty
+// caller means the personal boundary) and returns a checker for target
+// branches, avoiding repeated caller lookups across candidates.
+func (s SessionReads) NewBranchAccessIn(sn store.Snapshot, caller kernel.BranchID) (func(target kernel.BranchID) (bool, error), error) {
+	if s.EnvBranches == nil {
+		return func(kernel.BranchID) (bool, error) { return true, nil }, nil
+	}
+	callerB, err := branchBoundaryIn(sn, s.EnvBranches, caller)
+	if err != nil {
+		return nil, err
+	}
+	return func(target kernel.BranchID) (bool, error) {
+		targetB, err := branchBoundaryIn(sn, s.EnvBranches, target)
+		if err != nil {
+			return false, err
+		}
+		return callerB.Equal(targetB), nil
+	}, nil
 }
 
 // RangeProbe is the strongly-typed result of probing a branch's physical

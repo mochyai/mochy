@@ -78,7 +78,7 @@ func TestSettleGenerationOffLeavesNewSessionsUnextracted(t *testing.T) {
 func TestSettleClearsMaintenanceSlotOnSuccessAndFailure(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f, _ := fenceConvFx(t, db)
 		b := fenceBranch("src")
 		fenceForeground(f, b)
 
@@ -86,7 +86,9 @@ func TestSettleClearsMaintenanceSlotOnSuccessAndFailure(t *testing.T) {
 		if !fenceAcquire(f, runOK, domain.ActiveTarget{Branch: b, ToSeq: 6}, 0) {
 			t.Fatal("slot not acquired for succeeding run")
 		}
-		must(t, "librarian end success", fenceEnd(f, fenceLibrarian(f, runOK, true)))
+		eOK := fenceLibrarian(f, runOK, true)
+		f.seedHiddenBranch(eOK.Branch, readSessionLedgerNodes(b, 2, 6))
+		must(t, "librarian end success", fenceEnd(f, eOK))
 		if c, _ := fenceCursor(f, b); c.BranchUpToSeq != 6 {
 			t.Fatalf("source cursor after success = %d, want 6", c.BranchUpToSeq)
 		}

@@ -17,8 +17,9 @@ const (
 
 // TreeArgs are the model arguments to Tree.
 type TreeArgs struct {
-	Path  string `json:"path"`
-	Depth *int   `json:"depth"`
+	Path          string `json:"path"`
+	Depth         *int   `json:"depth"`
+	IncludeHidden bool   `json:"include_hidden"`
 }
 
 // EffectiveDepth resolves the requested depth: nil defaults to
@@ -39,10 +40,14 @@ func (a TreeArgs) EffectiveDepth() (int, error) {
 
 // TreeNode is one node in a rendered directory tree.
 type TreeNode struct {
-	Name     string
-	IsDir    bool
-	Size     int64
-	Children []*TreeNode
+	Name          string
+	IsDir         bool
+	Size          int64
+	Children      []*TreeNode
+	Omitted       int
+	Unexpanded    bool
+	ErrNote       string
+	HiddenOmitted int
 }
 
 // FormatTreeWithDisplay renders root deterministically as an ASCII hierarchy
@@ -56,7 +61,11 @@ func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, tru
 		Truncated: truncated,
 	}
 	if root == nil || len(root.Children) == 0 {
-		b.WriteString("\n(empty directory)")
+		if root != nil && root.HiddenOmitted > 0 {
+			fmt.Fprintf(&b, "\n(no visible entries; %d hidden omitted — pass include_hidden=true to show)", root.HiddenOmitted)
+		} else {
+			b.WriteString("\n(empty directory)")
+		}
 		return b.String(), disp
 	}
 	if maxEntries <= 0 {
@@ -64,8 +73,8 @@ func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, tru
 	}
 	printed := 0
 	var entries []TreeEntry
-	var render func(nodes []*TreeNode, prefix, relDir string, depth int)
-	render = func(nodes []*TreeNode, prefix, relDir string, depth int) {
+	var render func(nodes []*TreeNode, omitted int, prefix, relDir string, depth int)
+	render = func(nodes []*TreeNode, omitted int, prefix, relDir string, depth int) {
 		sorted := slices.Clone(nodes)
 		slices.SortFunc(sorted, func(a, b *TreeNode) int {
 			return cmp.Compare(a.Name, b.Name)
@@ -76,7 +85,7 @@ func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, tru
 				return
 			}
 			printed++
-			last := i == len(sorted)-1
+			last := i == len(sorted)-1 && omitted == 0
 			connector := "├── "
 			nextPrefix := prefix + "│   "
 			if last {
@@ -93,14 +102,22 @@ func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, tru
 			}
 			if n.IsDir {
 				b.WriteByte('/')
+				if n.ErrNote != "" {
+					b.WriteString("  ")
+					b.WriteString(n.ErrNote)
+				} else if n.Unexpanded {
+					b.WriteString("  (not expanded)")
+				} else if len(n.Children) == 0 && n.Omitted == 0 && n.HiddenOmitted > 0 {
+					fmt.Fprintf(&b, "  (no visible entries; %d hidden omitted — pass include_hidden=true to show)", n.HiddenOmitted)
+				}
 				entries = append(entries, TreeEntry{
 					Name:  n.Name,
 					Path:  rel + "/",
 					IsDir: true,
 					Depth: depth,
 				})
-				if len(n.Children) > 0 {
-					render(n.Children, nextPrefix, rel, depth+1)
+				if len(n.Children) > 0 || n.Omitted > 0 {
+					render(n.Children, n.Omitted, nextPrefix, rel, depth+1)
 				}
 			} else {
 				sz := formatTreeSize(n.Size)
@@ -116,8 +133,14 @@ func FormatTreeWithDisplay(rootLabel string, root *TreeNode, maxEntries int, tru
 				})
 			}
 		}
+		if omitted > 0 {
+			truncated = true
+			b.WriteByte('\n')
+			b.WriteString(prefix)
+			fmt.Fprintf(&b, "└── … (%d more entries)", omitted)
+		}
 	}
-	render(root.Children, "", "", 0)
+	render(root.Children, root.Omitted, "", "", 0)
 	if truncated {
 		b.WriteString("\n… (truncated; narrow path or lower depth)")
 	}

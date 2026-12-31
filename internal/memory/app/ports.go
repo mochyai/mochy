@@ -122,6 +122,9 @@ const (
 // memory/app contains zero deployment-mode branches.
 type FileTree interface {
 	Root() RootSpec
+	// EnsureRoot idempotently creates the backing root directory when the
+	// adapter uses a local host directory (no-op on cloud space).
+	EnsureRoot(ctx context.Context, o kernel.OwnerID) error
 	List(ctx context.Context, o kernel.OwnerID) (map[string]domain.ListedFile, error)
 	Read(ctx context.Context, o kernel.OwnerID, relPath string) (data []byte, token string, err error)
 	ReadMeta(ctx context.Context, o kernel.OwnerID, relPath string) (ReadResult, error)

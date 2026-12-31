@@ -551,6 +551,7 @@ func (s *Service) absorbManualEditsWithListed(ctx context.Context, o kernel.Owne
 			BaseToken:     obs.baseTok,
 			ObservedToken: obs.curTok,
 			ObservedText:  domain.TruncateUTF8Lines(obs.curText, domain.MaxInlineObservedSummaryBytes),
+			DiffTruncated: len(obs.diff) > domain.MaxManualDiffPageBytes,
 		}
 		if obs.pendingRecord != nil {
 			if candidates == nil {

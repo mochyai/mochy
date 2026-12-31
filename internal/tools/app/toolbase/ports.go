@@ -56,6 +56,7 @@ type CloudSpace interface {
 	MoveEntryWithOptions(ctx context.Context, owner kernel.OwnerID, src, dst filesdomain.Path, opts filesapp.MoveOptions, check func(context.Context, store.Tx) error) (filesdomain.EntryView, error)
 	MoveTree(ctx context.Context, owner kernel.OwnerID, srcDir, dstDir filesdomain.Path, check func(context.Context, store.Tx) error) (int, error)
 	SpaceID(ctx context.Context, owner kernel.OwnerID) (string, error)
+	Browse(ctx context.Context, owner kernel.OwnerID, dir filesdomain.Path, q string) (filesdomain.Browsed, error)
 	Walk(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, fn func(filesdomain.EntryView) error) error
 	Read(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path, offset, length int64) (filesdomain.EntryView, io.ReadCloser, error)
 	Stat(ctx context.Context, owner kernel.OwnerID, p filesdomain.Path) (filesdomain.EntryView, error)

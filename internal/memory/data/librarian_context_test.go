@@ -805,9 +805,9 @@ func TestLibrarianMaintainDispatchPayloadAndSettle(t *testing.T) {
 			Sources:   []domain.CardSource{{BranchID: string(br), FromSeq: 2, ToSeq: int64(head)}},
 			Body:      "User prefers Go for backend services.",
 		})
-		l.appendToBranch(rec.Branch, 2, []wire.Entry{
+		l.appendToBranch(rec.Branch, 2, append(readSessionLedgerNodes(br, 2, head),
 			aNode("Extracted Go backend preference from Go 1.25 search session."),
-		})
+		))
 
 		// 4. Librarian completes -> OnRunEnded + Cleanup advance cursor, save episode, refresh summary.
 		must(t, "librarian run ended", fenceEnd(l.fx, maintEnded(l.owner, rec.Branch, rec.ID, "gpt-test", true)))

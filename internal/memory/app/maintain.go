@@ -87,6 +87,9 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 		}
 		return succeededOutcome
 	}
+	if err := s.d.Tree.EnsureRoot(ctx, t.Owner); err != nil {
+		return s.failed(ctx, err)
+	}
 	if _, err := s.ResumeActiveSweep(ctx, t.Owner); err != nil {
 		return s.failed(ctx, err)
 	}
@@ -261,14 +264,28 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 		plan  *pullPlan
 		model string
 	)
+	treeCache := map[kernel.TreeID]convdomain.TreeMap{}
 	for _, c := range due {
 		eligible := true
-		if s.d.BindRead != nil {
-			treeCache := map[kernel.TreeID]convdomain.TreeMap{}
+		accessible := true
+		if s.d.BindRead != nil || s.d.Sessions != nil {
 			if err := s.d.DB.Read(ctx, func(rCtx context.Context, sn store.Snapshot) error {
-				var berr error
-				eligible, berr = s.branchEligibleRead(rCtx, sn, s.d.BindRead(sn), t.Owner, c.BranchID, treeCache)
-				return berr
+				if s.d.BindRead != nil {
+					var berr error
+					eligible, berr = s.branchEligibleRead(rCtx, sn, s.d.BindRead(sn), t.Owner, c.BranchID, treeCache)
+					if berr != nil || !eligible {
+						return berr
+					}
+				}
+				if s.d.Sessions != nil {
+					canRead, aerr := s.d.Sessions.NewBranchAccessIn(sn, "")
+					if aerr != nil {
+						return aerr
+					}
+					accessible, aerr = canRead(c.BranchID)
+					return aerr
+				}
+				return nil
 			}); err != nil {
 				return s.failed(ctx, err)
 			}
@@ -278,6 +295,22 @@ func (s *Service) Maintain(ctx context.Context, in workapp.AttemptInput) workdom
 				_, err := r.V2.MarkCursorClosed(t.Owner, t.ScopeID, c.BranchID)
 				return err
 			}); err != nil {
+				return s.failed(ctx, err)
+			}
+			continue
+		}
+		if !accessible {
+			// Isolated branch is unreadable by personal-boundary maintenance:
+			// leave it open without advancing BranchUpToSeq, clearing due_at
+			// so it neither dispatches a doomed run nor starves other branches.
+			if err := s.d.DB.InTx(ctx, func(ctx context.Context, tx store.Tx) error {
+				r := s.d.Bind(tx)
+				if err := r.V2.LockScope(t.Owner, t.ScopeID); err != nil {
+					return err
+				}
+				_, err := r.V2.AdvanceCursor(t.Owner, t.ScopeID, c.BranchID, c.BranchUpToSeq, nil, st.ResetEpoch)
+				return err
+			}); err != nil && !errors.Is(err, domain.ErrEpochMismatch) {
 				return s.failed(ctx, err)
 			}
 			continue

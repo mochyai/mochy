@@ -3,10 +3,13 @@
 package app_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/tools/app"
 	"github.com/mochyai/mochy/internal/tools/domain"
@@ -128,4 +131,143 @@ func TestTreeDesktopHidesCloudSpace(t *testing.T) {
 		t.Fatalf("Desktop Tree params leaked cloud space: %s", snap.ParamsJSON)
 	}
 	wantText(t, s.callNoWorld(t, app.ToolTree, args("path", "space:/")), true, "File Space is unavailable")
+}
+
+func TestTreeHiddenFilteringAndExplicitHiddenRoot(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	s.put(t, ".env", "secret=1\n")
+	s.put(t, ".agents/memories/global/summary.md", "hi\n")
+	s.put(t, "src/main.go", "package main\n")
+
+	// Default include_hidden=false hides dot-prefixed children.
+	o := s.call(t, app.ToolTree, args("depth", 2))
+	wantVisible := strings.Join([]string{
+		".",
+		"└── src/",
+		"    └── main.go  (13 B)",
+	}, "\n")
+	wantExact(t, o, false, wantVisible)
+
+	// include_hidden=true reveals dot-prefixed children.
+	oInc := s.call(t, app.ToolTree, args("depth", 1, "include_hidden", true))
+	wantInc := strings.Join([]string{
+		".",
+		"├── .agents/",
+		"├── .env  (9 B)",
+		"└── src/",
+	}, "\n")
+	wantExact(t, oInc, false, wantInc)
+
+	// Explicit hidden root path is never filtered out.
+	oHiddenRoot := s.call(t, app.ToolTree, args("path", ".agents/memories", "depth", 2))
+	wantHiddenRoot := strings.Join([]string{
+		".agents/memories",
+		"└── global/",
+		"    └── summary.md  (3 B)",
+	}, "\n")
+	wantExact(t, oHiddenRoot, false, wantHiddenRoot)
+
+	// Root directory with ONLY hidden entries explains hidden omission clearly.
+	sOnlyHidden := newSession(t)
+	sOnlyHidden.put(t, ".a", "1")
+	sOnlyHidden.put(t, ".b", "2")
+	wantExact(t, sOnlyHidden.call(t, app.ToolTree, args("depth", 1)), false,
+		".\n(no visible entries; 2 hidden omitted — pass include_hidden=true to show)")
+}
+
+func TestTreeRoundRobinFairnessAndUnreadableChild(t *testing.T) {
+	t.Parallel()
+	s := newSession(t)
+	for i := range 250 {
+		s.put(t, fmt.Sprintf("Downloads/file-%03d.bin", i), "x")
+	}
+	s.put(t, "Projects/mochy/go.mod", "module mochy\n")
+	s.put(t, "Documents/notes.txt", "notes\n")
+
+	// Downloads/ has 250 files (> TreeMaxEntries), yet round-robin keeps
+	// Projects/mochy/ and Documents/notes.txt visible at depth=2 while showing
+	// an explicit omitted count under Downloads/.
+	o := s.call(t, app.ToolTree, args("depth", 2))
+	if o.IsError {
+		t.Fatalf("Tree error: %s", text(o))
+	}
+	got := text(o)
+	for _, want := range []string{
+		"Projects/",
+		"mochy/",
+		"Documents/",
+		"notes.txt",
+		"Downloads/",
+		"more entries)",
+		"… (truncated; narrow path or lower depth)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("round-robin Tree missing %q:\n%s", want, got)
+		}
+	}
+
+	// Unreadable child directory renders "(unreadable)" without failing Tree.
+	sUnreadable := newSession(t)
+	sUnreadable.put(t, "ok/a.txt", "hi")
+	sUnreadable.put(t, "locked/secret.txt", "no")
+	inv := sUnreadable.e.inv(app.ToolTree, jsonArgs(args("depth", 2)))
+	inv.World = unreadableDirWorld{World: sUnreadable.world, deniedSuffix: "/locked"}
+	oUnread := sUnreadable.e.exec(t, inv)
+	if oUnread.IsError {
+		t.Fatalf("Tree with unreadable child failed: %s", text(oUnread))
+	}
+	wantUnread := strings.Join([]string{
+		".",
+		"├── locked/  (unreadable)",
+		"└── ok/",
+		"    └── a.txt  (2 B)",
+	}, "\n")
+	wantExact(t, oUnread, false, wantUnread)
+}
+
+type unreadableDirWorld struct {
+	execenv.World
+	deniedSuffix string
+}
+
+func (w unreadableDirWorld) FS() execenv.FS {
+	return unreadableDirFS{FS: w.World.FS(), deniedSuffix: w.deniedSuffix}
+}
+
+type unreadableDirFS struct {
+	execenv.FS
+	deniedSuffix string
+}
+
+func (f unreadableDirFS) ReadDir(ctx context.Context, t execenv.Target) ([]execenv.Info, error) {
+	if strings.HasSuffix(t.Path, f.deniedSuffix) {
+		return nil, errors.New("permission denied")
+	}
+	return f.FS.ReadDir(ctx, t)
+}
+
+func TestTreeCloudSpaceEmptyFolderBrowse(t *testing.T) {
+	t.Parallel()
+	sp := newMemSpace()
+	sp.makeFolder("Projects")
+	sp.makeFolder("Documents/Reports")
+	sp.seed("notes/a.md", "alpha")
+	sp.seed(".hidden/secret.md", "shh")
+	s := newCloudSession(t, sp)
+
+	o := s.callNoWorld(t, app.ToolTree, args("path", "space:/", "depth", 2))
+	want := strings.Join([]string{
+		"space:/",
+		"├── Documents/",
+		"│   └── Reports/",
+		"├── Projects/",
+		"└── notes/",
+		"    └── a.md  (5 B)",
+	}, "\n")
+	wantExact(t, o, false, want)
+
+	// Explicit hidden cloud directory works even with default include_hidden=false.
+	oHid := s.callNoWorld(t, app.ToolTree, args("path", "space:/.hidden", "depth", 1))
+	wantExact(t, oHid, false, "space:/.hidden/\n└── secret.md  (3 B)")
 }

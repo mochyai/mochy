@@ -205,7 +205,7 @@ func (s *Service) defaultAgentModel(ctx context.Context, o kernel.OwnerID) (stri
 	if err != nil {
 		return "", err
 	}
-	if !capsWriteText(caps) {
+	if !capsFitMemory(caps) {
 		return "", nil
 	}
 	if caps.Key != "" {
@@ -387,11 +387,12 @@ func (s *Service) writeFenced(ctx context.Context, o kernel.OwnerID, scopeID, re
 	return err
 }
 
-func capsWriteText(caps modelapp.Capabilities) bool {
-	return len(caps.Out) == 0 || slices.Contains(caps.Out, modeldomain.ModalityText)
+func capsFitMemory(caps modelapp.Capabilities) bool {
+	return caps.SupportsTools && (len(caps.Out) == 0 || slices.Contains(caps.Out, modeldomain.ModalityText))
 }
 
-// isTextToolModel reports whether modelName is in o's catalog and writes text.
+// isTextToolModel reports whether modelName is in o's catalog, writes text,
+// and supports tool calling.
 func (s *Service) isTextToolModel(ctx context.Context, o kernel.OwnerID, modelName string) (bool, error) {
 	if modelName == "" {
 		return false, nil
@@ -410,7 +411,7 @@ func (s *Service) isTextToolModel(ctx context.Context, o kernel.OwnerID, modelNa
 	if err != nil {
 		return false, err
 	}
-	return capsWriteText(caps), nil
+	return capsFitMemory(caps), nil
 }
 
 func (s *Service) resolveModelID(ctx context.Context, o kernel.OwnerID, name string) (modeldomain.ModelID, error) {

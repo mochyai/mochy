@@ -112,6 +112,10 @@ func WalkHost(ctx, softCtx context.Context, rootDir string, spec WalkSpec) (Walk
 }
 
 func walkLocalTree(ctx, softCtx context.Context, ops localTreeOps, matchers []*regexp.Regexp, spec WalkSpec) (WalkResult, error) {
+	var canEnterDir func(relDir string) bool
+	if !spec.FailOnUnreadable && len(spec.MatchRegex) > 0 {
+		canEnterDir = buildWalkDirPruner(spec.MatchRegex)
+	}
 	var out WalkResult
 	var usedBytes int64
 	var step func(relPrefix string) error
@@ -155,8 +159,10 @@ func walkLocalTree(ctx, softCtx context.Context, ops localTreeOps, matchers []*r
 				rel = relPrefix + "/" + name
 			}
 			if typ.IsDir() {
-				if err := step(rel); err != nil {
-					return err
+				if canEnterDir == nil || canEnterDir(rel) {
+					if err := step(rel); err != nil {
+						return err
+					}
 				}
 				continue
 			}
@@ -170,8 +176,10 @@ func walkLocalTree(ctx, softCtx context.Context, ops localTreeOps, matchers []*r
 					continue
 				}
 				if fi.IsDir() {
-					if err := step(rel); err != nil {
-						return err
+					if canEnterDir == nil || canEnterDir(rel) {
+						if err := step(rel); err != nil {
+							return err
+						}
 					}
 					continue
 				}

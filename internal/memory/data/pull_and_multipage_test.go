@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mochyai/mochy/internal/blob/localfs"
+	convdata "github.com/mochyai/mochy/internal/conversation/data"
 	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	filesworker "github.com/mochyai/mochy/internal/files/worker"
@@ -32,7 +33,7 @@ import (
 func TestManualEditOver24KBTruncatesWithReadHintAndRetry(t *testing.T) {
 	t.Parallel()
 	runMatrix(t, func(t *testing.T, db store.DB) {
-		f, _ := fenceFx(t, db)
+		f, _ := fenceConvFx(t, db)
 		editPutCards(f, domain.GlobalCardsPrefix, "alpha")
 		editRefresh(f, domain.GlobalSectionID)
 		baseTok := f.state().LastTokens[domain.GlobalSummaryRelPath]
@@ -75,7 +76,9 @@ func TestManualEditOver24KBTruncatesWithReadHintAndRetry(t *testing.T) {
 			_, err := r.V2.TryAcquireActiveRun(f.owner, domain.DefaultScopeID, rOK, domain.ActiveTarget{}, handed2, 0)
 			return err
 		})
-		must(t, "ok run end", fenceEnd(f, fenceLibrarian(f, rOK, true)))
+		eOK := fenceLibrarian(f, rOK, true)
+		f.seedHiddenBranch(eOK.Branch, readFileLedgerNodes(f.clouds.Root(), domain.GlobalSummaryRelPath))
+		must(t, "ok run end", fenceEnd(f, eOK))
 		if st := f.state(); st.LastTokens[domain.GlobalSummaryRelPath] != bigTok || !st.HandedEdits[domain.GlobalSummaryRelPath].IsAdopted(bigTok) {
 			t.Fatalf("succeeded run did not adopt >24KB edit: %+v", st)
 		}
@@ -115,7 +118,7 @@ func TestPullRangeCapsAtMaxMaintainSeqSpanAndReschedules(t *testing.T) {
 		}
 
 		// Finish pass 1 -> cursor moves to 201 and DueAt is set immediately for [202..211].
-		l.appendToBranch(req1.run.Branch, 2, []wire.Entry{aNode("Covered turns 2..201.")})
+		l.appendToBranch(req1.run.Branch, 2, append(readSessionLedgerNodes(br, 2, wantEnd1), aNode("Covered turns 2..201.")))
 		must(t, "pass 1 end", fenceEnd(l.fx, maintEnded(l.owner, req1.run.Branch, req1.run.ID, "test-model", true)))
 		cur1, found := fenceCursor(l.fx, br)
 		if !found || cur1.BranchUpToSeq != wantEnd1 || cur1.DueAt == nil {
@@ -148,7 +151,7 @@ func TestPullRangeCapsAtMaxMaintainSeqSpanAndReschedules(t *testing.T) {
 //   - Adopt cleanly on run success and are replaced by Refresh.
 func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 	t.Parallel()
-	migs := []store.Migrations{memorydata.Migrations(), workdata.Migrations(), filesdata.Migrations()}
+	migs := []store.Migrations{convdata.Migrations(), memorydata.Migrations(), workdata.Migrations(), filesdata.Migrations()}
 	for _, backend := range []string{"local", "cloud"} {
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
@@ -161,7 +164,7 @@ func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 					_ = err
 					must(t, "NewLocal", err)
 					realCloud = local
-					f = newFxWith(t, db, func(d app.Deps) app.Deps {
+					f = newFxWithConv(t, db, func(d app.Deps) app.Deps {
 						d.Tree = realCloud
 						return d
 					})
@@ -186,7 +189,7 @@ func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 						Writer:  filesapp.NewWriteEntry(db, bind, blobs, f.clock, cfg),
 						Deleter: filesapp.NewDeleteEntry(db, bind, f.clock, cfg),
 					}
-					f = newFxWith(t, db, func(d app.Deps) app.Deps {
+					f = newFxWithConv(t, db, func(d app.Deps) app.Deps {
 						d.Tree = realCloud
 						return d
 					})
@@ -249,7 +252,9 @@ func TestManualEditOver256KiBCapsInlineWithZeroExternalSnapshots(t *testing.T) {
 					_, err := r.V2.TryAcquireActiveRun(f.owner, domain.DefaultScopeID, rID, domain.ActiveTarget{}, handed, 0)
 					return err
 				})
-				must(t, "end huge run", fenceEnd(f, fenceLibrarian(f, rID, true)))
+				eHuge := fenceLibrarian(f, rID, true)
+				f.seedHiddenBranch(eHuge.Branch, readFileLedgerNodes(realCloud.Root(), domain.GlobalSummaryRelPath))
+				must(t, "end huge run", fenceEnd(f, eHuge))
 				st := f.state()
 				if st.LastTokens[domain.GlobalSummaryRelPath] != hugeTok || !st.HandedEdits[domain.GlobalSummaryRelPath].IsAdopted(hugeTok) {
 					t.Fatalf("huge edit did not adopt: %+v", st)

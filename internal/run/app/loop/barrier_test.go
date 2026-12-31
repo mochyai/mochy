@@ -1001,6 +1001,10 @@ type stubSpace map[string]string
 
 func (stubSpace) SpaceID(context.Context, kernel.OwnerID) (string, error) { return "space-1", nil }
 
+func (stubSpace) Browse(context.Context, kernel.OwnerID, filesdomain.Path, string) (filesdomain.Browsed, error) {
+	return filesdomain.Browsed{}, nil
+}
+
 func (stubSpace) Walk(context.Context, kernel.OwnerID, filesdomain.Path, func(filesdomain.EntryView) error) error {
 	return nil
 }

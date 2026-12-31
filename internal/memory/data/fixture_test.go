@@ -5,29 +5,39 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path"
+	"path/filepath"
 	"testing"
 	"time"
 
+	convapp "github.com/mochyai/mochy/internal/conversation/app"
+	convdata "github.com/mochyai/mochy/internal/conversation/data"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/machine/app/localroot"
 	"github.com/mochyai/mochy/internal/memory/app"
 	memorydata "github.com/mochyai/mochy/internal/memory/data"
 	"github.com/mochyai/mochy/internal/memory/domain"
 	memoryworker "github.com/mochyai/mochy/internal/memory/worker"
+	"github.com/mochyai/mochy/internal/msg/wire"
+	"github.com/mochyai/mochy/internal/resourceuri"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/testkit/logicalclock"
+	"github.com/mochyai/mochy/internal/toolrt"
+	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
 	workapp "github.com/mochyai/mochy/internal/work/app"
 	workdata "github.com/mochyai/mochy/internal/work/data"
 	workdomain "github.com/mochyai/mochy/internal/work/domain"
 )
 
 // fx is one memory service on db with an in-memory memory root per owner, the
-// real work store and a logical clock. It has no conversation, run or model
-// services: tests that need them build their own Deps from f.deps().
+// real work store, conversation store, and a logical clock. Tests that also
+// need run or model services build their own Deps from f.deps().
 type fx struct {
 	t      *testing.T
 	db     store.DB
 	clock  *logicalclock.Clock
+	conv   *convdata.Store
+	cs     *convapp.Service
 	clouds *clouds
 	cloud  *cloud // the owner's files in clouds
 	work   *workdata.Store
@@ -83,6 +93,106 @@ func (f *fx) peer() *fx {
 // deps are the service's dependencies this fixture provides.
 func (f *fx) deps() app.Deps {
 	return app.Deps{DB: f.db, Bind: memorydata.Binder(f.db), BindRead: memorydata.ReadBinder(f.db), Work: f.queue, Tree: f.clouds, Clock: f.clock}
+}
+
+// newFxWithConv is newFxWith with d.Conv wired to the fixture's real
+// conversation store so settlement tests can seed hidden branch ledgers.
+func newFxWithConv(t *testing.T, db store.DB, with func(app.Deps) app.Deps, edit ...func(*domain.Config)) *fx {
+	t.Helper()
+	conv := convdata.New(db, wire.NewRegistry())
+	cs := convapp.NewService(conv.Bind, conv)
+	f := newFxWith(t, db, func(d app.Deps) app.Deps {
+		d.Conv = cs
+		if with != nil {
+			d = with(d)
+		}
+		return d
+	}, edit...)
+	f.conv, f.cs = conv, cs
+	return f
+}
+
+// seedHiddenBranch creates a hidden maintenance branch in f.conv and appends
+// entries so OnRunEnded can inspect a real tool-call/result ledger.
+func (f *fx) seedHiddenBranch(br kernel.BranchID, entries []wire.Entry) {
+	f.t.Helper()
+	ctx := f.ctx()
+	held, release := f.db.Process().Hold(ctx, kernel.WriterKey(br))
+	defer release()
+	must(f.t, "seed hidden branch "+string(br), f.db.InTx(held, func(ctx context.Context, tx store.Tx) error {
+		r := f.conv.Bind(tx, noopFacts{})
+		if err := convapp.NewOpenRoot().Do(ctx, r, f.owner, kernel.TreeID("t-hid-"+string(br)), br, f.clock.Now()); err != nil {
+			return err
+		}
+		if len(entries) == 0 {
+			return nil
+		}
+		lease, err := r.Leases().Acquire(ctx, kernel.WriterKey(br))
+		if err != nil {
+			return err
+		}
+		if _, _, err := convapp.NewAppendEntries().Do(ctx, r, br, 1, &lease, entries); err != nil {
+			return err
+		}
+		return r.Leases().Release(ctx, lease)
+	}))
+}
+
+func readSessionLedgerNodes(target kernel.BranchID, fromSeq, toSeq kernel.Seq) []wire.Entry {
+	args, _ := json.Marshal(map[string]any{
+		"session_id": string(target),
+		"from_seq":   int64(fromSeq),
+		"to_seq":     int64(toSeq),
+	})
+	res, _ := json.Marshal(map[string]any{
+		"schemaVersion": 1,
+		"page": map[string]any{
+			"fromSeq": int64(fromSeq),
+			"toSeq":   int64(toSeq),
+			"hasMore": false,
+		},
+		"items": []any{},
+	})
+	return readSessionRawLedgerNodes(string(args), string(res))
+}
+
+func readSessionRawLedgerNodes(argsJSON, contentJSON string) []wire.Entry {
+	callID := "c-rs-" + uniq()
+	return []wire.Entry{
+		wire.Node{
+			ID:    kernel.NodeID("n-" + uniq()),
+			Role:  wire.RoleAssistant,
+			Parts: wire.Parts{wire.ToolCall{CallID: callID, Name: "ReadSession", Args: argsJSON}},
+		},
+		wire.Node{
+			ID:    kernel.NodeID("n-" + uniq()),
+			Role:  wire.RoleTool,
+			Parts: wire.Parts{wire.ToolResult{CallID: callID, Name: "ReadSession", Status: wire.ToolOK, Content: contentJSON}},
+		},
+	}
+}
+
+func readFileLedgerNodes(root app.RootSpec, relPath string) []wire.Entry {
+	var filePath string
+	if root.Space == toolrt.PathSpaceWorld {
+		filePath = filepath.Join(root.Prefix, filepath.FromSlash(relPath))
+	} else {
+		filePath = resourceuri.FormatSpace(path.Join(root.Prefix, relPath))
+	}
+	args, _ := json.Marshal(map[string]any{"file_path": filePath})
+	callID := "c-rd-" + uniq()
+	return []wire.Entry{
+		wire.Node{
+			ID:    kernel.NodeID("n-" + uniq()),
+			Role:  wire.RoleAssistant,
+			Parts: wire.Parts{wire.ToolCall{CallID: callID, Name: toolsdomain.ToolRead, Args: string(args)}},
+		},
+		wire.Node{
+			ID:    kernel.NodeID("n-" + uniq()),
+			Role:  wire.RoleTool,
+			Parts: wire.Parts{wire.ToolResult{CallID: callID, Name: toolsdomain.ToolRead, Status: wire.ToolOK, Content: "1\tmanual summary"}},
+		},
+	}
 }
 
 func (f *fx) ctx() context.Context { return context.Background() }
