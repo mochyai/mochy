@@ -88,6 +88,7 @@ describe('EnvironmentDetailView', () => {
 
     const capabilities = useCapabilitiesStore()
     capabilities.loaded = true
+    capabilities.machinesEnabled = true
     capabilities.sandboxes = ['docker']
     capabilities.sandboxTiers = ['standard']
     capabilities.sandboxProfiles = ['default']

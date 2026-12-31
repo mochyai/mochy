@@ -115,7 +115,6 @@ beforeEach(() => {
 
 afterEach(() => {
   stopActivePinia()
-  setActivePinia(undefined)
 })
 
 // Install once up-front too, for module-load-time access.
