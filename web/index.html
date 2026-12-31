@@ -73,18 +73,52 @@
          index.html points at an entry chunk that no longer exists (deploy raced a
          stale service worker), no bundled JS ever runs, so nothing else can react and
          the home-screen app sits on a bare background until killed. Escalates per
-         failure within WINDOW_MS: 1st reload, 2nd drop the SW (bypass its precache)
-         and reload, then give up so a truly-down origin can't reload-loop. Never reloads
-         while the origin is unreachable (offline): that can't fix anything.
+         failure within WINDOW_MS: 1st cache-busting reload (?__reload=... bypasses
+         Workbox's NavigationRoute precache while preserving pathname for iOS
+         standalone), 2nd bounded parallel SW + Cache Storage teardown then reload,
+         then give up so a truly-down origin can't reload-loop. Never reloads on a
+         reachable-check failure (offline), unless both the HEAD probe and local
+         sw.getRegistrations() hang (deadlocked Safari/WebKit SW daemon).
          Lazy-chunk failures are forwarded here from src/shared/lib/staleBuildRecovery.ts. -->
     <script id="stale-build-recovery">
       ;(function () {
         var KEY = 'eino_flow_ui:stale_build_recovery'
         var WINDOW_MS = 60000
         var MAX_ATTEMPTS = 2
+        var PROBE_TIMEOUT_MS = 3000
+        var SW_CHECK_TIMEOUT_MS = 800
+        var TEARDOWN_TIMEOUT_MS = 1500
         // One failure often surfaces through several channels (resource error,
         // vite:preloadError, router.onError); count it once per page.
         var recovering = false
+        function keptParams(search) {
+          return (search || '')
+            .replace(/^\?/, '')
+            .split('&')
+            .filter(function (part) {
+              return part && !/^__reload=/.test(part)
+            })
+        }
+        // Strip our cache-busting query before main.ts / restoreLastConversation / router boot.
+        ;(function () {
+          var search = location && location.search
+          if (!search || !/[?&]__reload=/.test(search)) return
+          var hist =
+            (window && window.history) || (typeof history !== 'undefined' ? history : null)
+          if (!hist || typeof hist.replaceState !== 'function') return
+          var kept = keptParams(search)
+          try {
+            hist.replaceState(
+              hist.state,
+              '',
+              (location.pathname || '/') +
+                (kept.length ? '?' + kept.join('&') : '') +
+                (location.hash || '')
+            )
+          } catch (e) {
+            // Ignore restricted history environments.
+          }
+        })()
         function nextAttempt() {
           try {
             var prev = JSON.parse(sessionStorage.getItem(KEY) || 'null')
@@ -96,21 +130,125 @@
             return 0
           }
         }
+        function hardReload() {
+          if (location && typeof location.replace === 'function' && location.pathname) {
+            var params = keptParams(location.search)
+            params.push('__reload=' + Date.now())
+            location.replace(location.pathname + '?' + params.join('&') + (location.hash || ''))
+            return
+          }
+          location.reload()
+        }
+        function teardownSwAndCaches(done) {
+          var tasks = []
+          var sw = navigator && navigator.serviceWorker
+          if (sw && typeof sw.getRegistrations === 'function') {
+            tasks.push(
+              Promise.resolve()
+                .then(function () {
+                  return sw.getRegistrations()
+                })
+                .then(function (regs) {
+                  return Promise.all(
+                    regs.map(function (r) {
+                      return Promise.resolve()
+                        .then(function () {
+                          return r.unregister()
+                        })
+                        .catch(function () {})
+                    })
+                  )
+                })
+                .catch(function () {})
+            )
+          }
+          var cacheStore =
+            (window && window.caches) || (typeof caches !== 'undefined' ? caches : null)
+          if (cacheStore && typeof cacheStore.keys === 'function') {
+            tasks.push(
+              Promise.resolve()
+                .then(function () {
+                  return cacheStore.keys()
+                })
+                .then(function (keys) {
+                  return Promise.all(
+                    keys.map(function (k) {
+                      return Promise.resolve()
+                        .then(function () {
+                          return cacheStore.delete(k)
+                        })
+                        .catch(function () {})
+                    })
+                  )
+                })
+                .catch(function () {})
+            )
+          }
+          if (!tasks.length) return done()
+          var finished = false
+          var finish = function () {
+            if (finished) return
+            finished = true
+            clearTimeout(timer)
+            done()
+          }
+          var timer = setTimeout(finish, TEARDOWN_TIMEOUT_MS)
+          Promise.all(tasks).then(finish, finish)
+        }
         // A reload can only help when the origin is up and serving a newer index. Offline
         // (or origin down) it just swaps the app for the browser's error page and burns the
         // budget — e.g. the idle mermaid preload failing on the subway. HEAD with a unique
-        // query bypasses both the HTTP cache and the SW (Workbox only routes GET).
+        // query bypasses both the HTTP cache and the SW (Workbox only routes GET), UNLESS
+        // the WebKit SW daemon itself is deadlocked: then both HEAD and local
+        // sw.getRegistrations() hang, while on a blackhole offline network getRegistrations()
+        // resolves locally in a few milliseconds.
         function whenReachable(then) {
           if (typeof fetch !== 'function') return then(true)
+          var settled = false
+          var swTimer
+          var finish = function (ok) {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            clearTimeout(swTimer)
+            then(ok)
+          }
+          var timer = setTimeout(function () {
+            if (settled) return
+            var sw = navigator && navigator.serviceWorker
+            if (
+              (navigator && navigator.onLine === false) ||
+              !sw ||
+              !sw.controller ||
+              typeof sw.getRegistrations !== 'function'
+            ) {
+              return finish(false)
+            }
+            swTimer = setTimeout(function () {
+              finish(true)
+            }, SW_CHECK_TIMEOUT_MS)
+            Promise.resolve()
+              .then(function () {
+                return sw.getRegistrations()
+              })
+              .then(
+                function () {
+                  finish(false)
+                },
+                function () {
+                  finish(false)
+                }
+              )
+          }, PROBE_TIMEOUT_MS)
           fetch('/index.html?stale-probe=' + Date.now(), {
             method: 'HEAD',
             cache: 'no-store',
           }).then(
             function (res) {
-              then(res.ok)
+              finish(!!res.ok)
             },
             function () {
-              then(false)
+              finish(false)
             }
           )
         }
@@ -130,24 +268,15 @@
               recovering = false
               return
             }
-            var reload = function () {
-              location.reload()
-            }
-            var sw = navigator.serviceWorker
-            if (attempt < 2 || !sw || !sw.getRegistrations) return reload()
-            sw.getRegistrations()
-              .then(function (regs) {
-                return Promise.all(
-                  regs.map(function (r) {
-                    return r.unregister()
-                  })
-                )
-              })
-              .then(reload, reload)
+            if (attempt < 2) return hardReload()
+            teardownSwAndCaches(hardReload)
           })
           return true
         }
         window.__recoverStaleBuild = recover
+        window.__forceRefresh = function () {
+          teardownSwAndCaches(hardReload)
+        }
         addEventListener(
           'error',
           function (e) {

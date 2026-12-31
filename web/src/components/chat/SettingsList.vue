@@ -199,6 +199,7 @@ import {
   useDeploymentUI,
 } from '@/extensions/ui'
 import { fetchBackendVersion } from '@/shared/api/systemApi'
+import { forceRefreshToLatest } from '@/shared/lib/staleBuildRecovery'
 import { officialChannelExhausted, useOfficialChannelStore } from '@/features/provider'
 import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
 import { useAuth } from '@/features/auth/composables/useAuth'
@@ -225,26 +226,12 @@ const backendHash = ref('')
 const backendLoading = ref(false)
 const refreshing = ref(false)
 
-// Force the freshest frontend build. A plain reload is not enough: the precache
-// service worker would still serve the old cached shell/assets. So we tear down every
-// SW + Cache Storage entry first, guaranteeing the reload goes to the network.
-async function forceRefresh() {
+// Force the freshest frontend build with bounded SW/cache teardown so a wedged
+// browser SW daemon can never strand the button in an infinite spinner.
+function forceRefresh() {
   if (refreshing.value) return
   refreshing.value = true
-  try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations()
-      await Promise.all(regs.map((r) => r.unregister()))
-    }
-    if ('caches' in window) {
-      const keys = await caches.keys()
-      await Promise.all(keys.map((k) => caches.delete(k)))
-    }
-  } catch {
-    // Even if teardown partially fails, fall through to a reload — best effort.
-  }
-  // SW + caches are gone, so this navigation goes to the network for a fresh shell.
-  window.location.reload()
+  forceRefreshToLatest()
 }
 
 const { isAuthEnabled, isAdmin } = useAuth()
