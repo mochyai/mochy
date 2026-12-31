@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronLeft, ChevronRight } from '@/shared/icons'
 import type { MessageBranchInfo } from '@/features/chat'
 
@@ -36,7 +37,7 @@ const emitBranch = (direction: -1 | 1) => {
   >
     <button
       type="button"
-      aria-label="上一个分支"
+      :aria-label="t('tools.bubble.prevBranch')"
       class="branch-step-btn relative grid h-6 w-6 place-items-center rounded-full transition-colors hover:bg-fill-1 hover:text-ink"
       :disabled="disabled || branchInfo?.current === 1"
       :class="disabled || branchInfo?.current === 1 ? 'cursor-not-allowed opacity-35' : ''"
@@ -47,7 +48,7 @@ const emitBranch = (direction: -1 | 1) => {
     <span class="select-none tabular-nums">{{ branchLabel }}</span>
     <button
       type="button"
-      aria-label="下一个分支"
+      :aria-label="t('tools.bubble.nextBranch')"
       class="branch-step-btn relative grid h-6 w-6 place-items-center rounded-full transition-colors hover:bg-fill-1 hover:text-ink"
       :disabled="disabled || branchInfo?.current === branchInfo?.total"
       :class="

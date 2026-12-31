@@ -118,6 +118,10 @@ export interface LiveServerOptions {
   binaryPath: string
   frontendDir: string
   upstreamBaseUrl: string
+  /** When set, enables built-in password authentication via MOCHY_PASSWORD. */
+  password?: string
+  /** Explicit auth.cookie_secure override in deploy.json for plain HTTP loopback tests. */
+  cookieSecure?: boolean
 }
 
 export interface ServerExitInfo {
@@ -227,7 +231,10 @@ export class LiveServer {
             ],
           },
           server: { base_url: baseUrl },
-          auth: { frontend_url: baseUrl },
+          auth: {
+            frontend_url: baseUrl,
+            ...(options.cookieSecure !== undefined ? { cookie_secure: options.cookieSecure } : {}),
+          },
           machines: {
             enabled: true,
             allow_unauthenticated_loopback: true,
@@ -259,9 +266,14 @@ export class LiveServer {
           '--drain-grace=2s',
         ]
 
+        const env = cleanServerEnv()
+        if (options.password) {
+          env.MOCHY_PASSWORD = options.password
+        }
+
         const child = spawn(options.binaryPath, args, {
           cwd: workDir,
-          env: cleanServerEnv(),
+          env,
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         child.stdout?.pipe(logStream, { end: false })

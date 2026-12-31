@@ -3,14 +3,14 @@
        whole address; and the address the next request would be sent to. -->
   <div class="endpoint">
     <PillToggle
-      :aria-label="`${formatLabel(format)} 的地址设置`"
+      :aria-label="t('settings.channels.epAddressAria', { format: formatLabel(format) })"
       :model-value="mode"
       :options="modeOptions"
       @update:model-value="setMode($event as Mode)"
     />
     <p v-if="mode === 'inherit'" class="ms-hint mt-2">
-      使用渠道的 Base URL，并拼接标准路径 <code class="font-mono">{{ formatPath(format) }}</code
-      >。
+      {{ t('settings.channels.epInheritPrefix') }}
+      <code class="font-mono">{{ formatPath(format) }}</code>
     </p>
     <template v-else>
       <input
@@ -24,28 +24,29 @@
         :placeholder="placeholder"
         :aria-label="
           mode === 'full'
-            ? `${formatLabel(format)} 的完整请求地址`
-            : `${formatLabel(format)} 的 Base URL`
+            ? t('settings.channels.epFullUrlAria', { format: formatLabel(format) })
+            : t('settings.channels.epBaseUrlAria', { format: formatLabel(format) })
         "
         :aria-invalid="!!check.error || undefined"
         @input="setUrl(($event.target as HTMLInputElement).value)"
       />
       <p v-if="mode === 'base'" class="ms-hint mt-2">
-        仍会拼接标准路径 <code class="font-mono">{{ formatPath(format) }}</code
-        >。
+        {{ t('settings.channels.epBaseHintPrefix') }}
+        <code class="font-mono">{{ formatPath(format) }}</code>
       </p>
       <p v-else-if="format === 'google'" class="ms-hint mt-2">
-        渠道内 ID 位于路径中，普通请求与流式请求地址不同：请使用
-        <code class="font-mono">{model}</code> 与 <code class="font-mono">{method}</code> 占位。
+        {{ t('settings.channels.epGeminiHintBefore') }}
+        <code class="font-mono">{model}</code> {{ t('settings.channels.epGeminiHintMid') }}
+        <code class="font-mono">{method}</code> {{ t('settings.channels.epGeminiHintAfter') }}
       </p>
-      <p v-else class="ms-hint mt-2">请求直接发送至此地址，渠道内 ID 在请求体中。</p>
+      <p v-else class="ms-hint mt-2">{{ t('settings.channels.epFullHint') }}</p>
     </template>
-    <div class="preview" aria-label="实际请求">
-      <span class="preview-title">实际请求</span>
+    <div class="preview" :aria-label="t('settings.channels.epPreviewTitle')">
+      <span class="preview-title">{{ t('settings.channels.epPreviewTitle') }}</span>
       <div v-for="row in urls" :key="row.label" class="preview-row">
         <span v-if="row.label" class="preview-label">{{ row.label }}</span>
         <code class="preview-url" :class="check.error && 'is-bad'">{{
-          row.url || '请先填写 Base URL'
+          row.url || t('settings.channels.epFillBaseFirst')
         }}</code>
       </div>
     </div>
@@ -58,6 +59,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
+import { t } from '@/shared/i18n'
 import { AlertCircle } from '@/shared/icons'
 import PillToggle from '@/shared/ui/PillToggle.vue'
 import type { ProviderEndpoint } from '@/features/provider'
@@ -73,11 +75,11 @@ const props = defineProps<{ format: string; baseUrl: string; model: string }>()
 /** This format's own address; unset follows the channel. */
 const endpoint = defineModel<ProviderEndpoint | undefined>()
 
-const modeOptions = [
-  { value: 'inherit', label: '跟随渠道' },
-  { value: 'base', label: '自定义 Base URL' },
-  { value: 'full', label: '完整端点' },
-]
+const modeOptions = computed(() => [
+  { value: 'inherit', label: t('settings.channels.epModeInherit') },
+  { value: 'base', label: t('settings.channels.epModeBase') },
+  { value: 'full', label: t('settings.channels.epModeFull') },
+])
 const mode = computed<Mode>(() => endpoint.value?.mode ?? 'inherit')
 const input = ref<HTMLInputElement | null>(null)
 

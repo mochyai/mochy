@@ -1,34 +1,40 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { LocalRunTiming } from '@/features/chat/types'
+import { t } from '@/shared/i18n'
+import { zhChatUi } from '@/shared/i18n/messages/zh-CN/chatUi'
 
-export const WAITING_PHRASES = [
-  '吃白饭',
-  '偷吃token',
-  '用1kb大脑思考',
-  '手撕代码',
-  '攻击你的余额',
-  '雷霆大思考',
-  '陷入长考',
-  '梳理思路',
-  '整理上下文',
-  '推敲细节',
-  '组织回答',
-  '检查逻辑',
-  '综合分析',
-  '整理要点',
-  '逐步推演',
-  '理解问题',
-  '分析关键条件',
-  '考虑不同方案',
-  '补充细节',
-  '细化处理步骤',
-  '梳理关联信息',
-  '斟酌表达',
-  '归纳重点',
-  '完善回答',
-  '整理结论',
-  '思考下一步',
-]
+const WAITING_PHRASE_KEYS = [
+  'chatUi.waiting.0',
+  'chatUi.waiting.1',
+  'chatUi.waiting.2',
+  'chatUi.waiting.3',
+  'chatUi.waiting.4',
+  'chatUi.waiting.5',
+  'chatUi.waiting.6',
+  'chatUi.waiting.7',
+  'chatUi.waiting.8',
+  'chatUi.waiting.9',
+  'chatUi.waiting.10',
+  'chatUi.waiting.11',
+  'chatUi.waiting.12',
+  'chatUi.waiting.13',
+  'chatUi.waiting.14',
+  'chatUi.waiting.15',
+  'chatUi.waiting.16',
+  'chatUi.waiting.17',
+  'chatUi.waiting.18',
+  'chatUi.waiting.19',
+  'chatUi.waiting.20',
+  'chatUi.waiting.21',
+  'chatUi.waiting.22',
+  'chatUi.waiting.23',
+  'chatUi.waiting.24',
+  'chatUi.waiting.25',
+] as const
+
+type WaitingPhraseKey = (typeof WAITING_PHRASE_KEYS)[number]
+
+export const WAITING_PHRASES: string[] = WAITING_PHRASE_KEYS.map((key) => zhChatUi[key])
 
 export function formatRunElapsed(milliseconds: number): string {
   const seconds = Math.max(0, Math.floor(milliseconds / 1000))
@@ -62,8 +68,8 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
 
   const visible = computed(() => !!timing())
   const actorName = computed(() => timing()?.actorName || 'AI')
-  const waitingPhrase = ref('')
-  let remaining: string[] = []
+  const waitingPhraseKey = ref<WaitingPhraseKey>(WAITING_PHRASE_KEYS[0])
+  let remaining: WaitingPhraseKey[] = []
   watch(
     [
       () => timing()?.runId,
@@ -79,7 +85,7 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
       if (step === null) return
       if (runId !== previousId || conversationId !== previousConversation) remaining = []
       if (!remaining.length) {
-        remaining = [...WAITING_PHRASES]
+        remaining = [...WAITING_PHRASE_KEYS]
         for (let i = remaining.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1))
           const a = remaining[i]
@@ -93,12 +99,12 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
         const last = remaining.length - 1
         const firstVal = remaining[0]
         const lastVal = remaining[last]
-        if (lastVal === waitingPhrase.value && firstVal !== undefined && lastVal !== undefined) {
+        if (lastVal === waitingPhraseKey.value && firstVal !== undefined && lastVal !== undefined) {
           remaining[0] = lastVal
           remaining[last] = firstVal
         }
       }
-      waitingPhrase.value = remaining.pop() ?? waitingPhrase.value
+      waitingPhraseKey.value = remaining.pop() ?? waitingPhraseKey.value
     },
     { immediate: true }
   )
@@ -106,14 +112,16 @@ export function useRunActivity(timing: () => LocalRunTiming | null, retryHint: (
   const verb = computed(() => {
     const run = timing()
     if (!run || !running.value) return ''
-    if (run.stopping) return '停止'
-    if (retryHint()) return '重连'
-    if (compacting.value) return '压缩上下文'
-    if (run.activityKind === 'image') return '画图'
-    return waitingPhrase.value
+    if (run.stopping) return t('chatUi.activity.verbStopping')
+    if (retryHint()) return t('chatUi.activity.verbReconnecting')
+    if (compacting.value) return t('chatUi.activity.verbCompacting')
+    if (run.activityKind === 'image') return t('chatUi.activity.verbDrawing')
+    return t(waitingPhraseKey.value)
   })
   const label = computed(() =>
-    running.value ? `${actorName.value} 正在${verb.value}...` : '本轮用时'
+    running.value
+      ? t('chatUi.activity.runningLabel', { actor: actorName.value, verb: verb.value })
+      : t('chatUi.activity.elapsedLabel')
   )
   const elapsed = computed(() => {
     const run = timing()

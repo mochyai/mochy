@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PillToggle from './PillToggle.vue'
@@ -59,5 +60,36 @@ describe('PillToggle', () => {
     ]
     const w3 = mount(PillToggle, { props: { modelValue: 'a', options: allDisabled } })
     expect(w3.findAll('[role="radio"]').map((r) => r.attributes('tabindex'))).toEqual(['-1', '-1'])
+  })
+
+  it('re-measures the active thumb when option labels change on live locale switch', async () => {
+    const w = mount(PillToggle, {
+      props: {
+        modelValue: 'system',
+        options: [
+          { value: 'system', label: '跟随系统' },
+          { value: 'en', label: 'English' },
+        ],
+      },
+    })
+    const btn = radio(w, '跟随系统').element as HTMLElement
+    let fakeWidth = 64
+    Object.defineProperty(btn, 'offsetWidth', {
+      configurable: true,
+      get: () => fakeWidth,
+    })
+
+    fakeWidth = 48
+    await w.setProps({
+      options: [
+        { value: 'system', label: 'System' },
+        { value: 'en', label: 'English' },
+      ],
+    })
+    await nextTick()
+    await nextTick()
+
+    const thumb = w.get('[role="radiogroup"] > div')
+    expect(thumb.attributes('style')).toContain('width: 48px')
   })
 })

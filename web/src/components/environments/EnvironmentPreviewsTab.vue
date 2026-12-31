@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, Check, Copy, Globe, Loader2, Plus, Trash2 } from '@/shared/icons'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
+import { useI18n } from '@/shared/i18n'
 import Collapse from '@/shared/ui/Collapse.vue'
 import {
   environmentTargetId,
@@ -15,6 +17,7 @@ const props = defineProps<{
   previewAvailable: boolean
 }>()
 
+const { t } = useI18n()
 const store = useContainerInspectorStore()
 const envKey = computed(() => environmentTargetId(props.env))
 const previews = computed(() => store.previewsByEnv[envKey.value] ?? [])
@@ -59,24 +62,26 @@ const formatRemaining = (iso: string): string => {
   const ts = Date.parse(iso)
   if (!Number.isFinite(ts)) return ''
   const diffMs = ts - now.value
-  if (diffMs <= 0) return '已过期'
+  if (diffMs <= 0) return t('env.previewExpired')
   const diffMin = Math.ceil(diffMs / 60000)
-  if (diffMin < 60) return `剩余 ${diffMin} 分钟`
+  if (diffMin < 60) return t('env.previewRemainingMins', { mins: diffMin })
   const hours = Math.floor(diffMin / 60)
   const mins = diffMin % 60
-  return mins ? `剩余 ${hours} 小时 ${mins} 分` : `剩余 ${hours} 小时`
+  return mins
+    ? t('env.previewRemainingHoursMins', { hours, mins })
+    : t('env.previewRemainingHours', { hours })
 }
 
 const handleCreate = async () => {
   formError.value = ''
   const port = Number(portInput.value)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    formError.value = '请输入有效端口（1–65535）'
+    formError.value = t('env.previewInvalidPort')
     return
   }
   const initialPath = pathInput.value.trim() || '/'
   if (!initialPath.startsWith('/')) {
-    formError.value = '路径需以 / 开头'
+    formError.value = t('env.previewPathMustStartSlash')
     return
   }
   submitting.value = true
@@ -115,7 +120,7 @@ const handleCopy = async (grant: PreviewGrant) => {
       if (copiedId.value === grant.id) copiedId.value = null
     }, 2000)
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : '复制链接失败'
+    actionError.value = localizeApiErrorMessage(error, t('env.previewCopyFailed'))
   }
 }
 
@@ -137,11 +142,11 @@ const handleRevoke = async (previewId: string) => {
         data-testid="toggle-preview-form-btn"
         class="ms-btn ms-btn-quiet"
         :disabled="!previewAvailable"
-        :title="previewAvailable ? '暴露端口预览' : '当前部署未启用预览代理'"
+        :title="previewAvailable ? t('env.previewExposePortTitle') : t('env.previewProxyDisabled')"
         @click="showForm = !showForm"
       >
         <Plus :size="15" aria-hidden="true" />
-        <span>暴露端口</span>
+        <span>{{ t('env.previewExposePort') }}</span>
       </button>
     </div>
 
@@ -157,22 +162,22 @@ const handleRevoke = async (previewId: string) => {
             type="number"
             min="1"
             max="65535"
-            placeholder="端口号"
-            aria-label="预览端口"
+            :placeholder="t('env.previewPortPlaceholder')"
+            :aria-label="t('env.previewPortAria')"
             class="surface-input min-h-11 md:min-h-9 rounded-lg px-3 py-1.5 font-mono text-sm text-ink placeholder:text-ink-3"
           />
           <input
             v-model="pathInput"
             type="text"
             placeholder="/"
-            aria-label="预览路径"
+            :aria-label="t('env.previewPathAria')"
             class="surface-input min-h-11 md:min-h-9 rounded-lg px-3 py-1.5 font-mono text-sm text-ink placeholder:text-ink-3"
           />
           <input
             v-model="titleInput"
             type="text"
-            placeholder="标题（可选）"
-            aria-label="预览标题"
+            :placeholder="t('env.previewTitlePlaceholder')"
+            :aria-label="t('env.previewTitleAria')"
             class="surface-input min-h-11 md:min-h-9 rounded-lg px-3 py-1.5 text-sm text-ink placeholder:text-ink-3"
           />
         </div>
@@ -180,11 +185,11 @@ const handleRevoke = async (previewId: string) => {
           <p v-if="formError" role="alert" class="text-xs text-danger-ink">{{ formError }}</p>
           <div class="ml-auto flex items-center gap-2">
             <button type="button" class="ms-btn ms-btn-ghost ms-btn-sm" @click="showForm = false">
-              取消
+              {{ t('devices.cancel') }}
             </button>
             <button type="submit" class="ms-btn ms-btn-primary ms-btn-sm" :disabled="submitting">
               <Loader2 v-if="submitting" :size="14" class="animate-spin" aria-hidden="true" />
-              <span>创建</span>
+              <span>{{ t('env.previewCreate') }}</span>
             </button>
           </div>
         </div>
@@ -215,7 +220,7 @@ const handleRevoke = async (previewId: string) => {
         <Globe :size="20" aria-hidden="true" />
       </div>
       <p class="text-sm font-medium text-ink">
-        {{ previewAvailable ? '暂无预览入口' : '当前部署未启用预览代理' }}
+        {{ previewAvailable ? t('env.previewEmpty') : t('env.previewProxyDisabled') }}
       </p>
     </div>
 
@@ -225,7 +230,7 @@ const handleRevoke = async (previewId: string) => {
         :key="grant.id"
         :data-preview-id="grant.id"
         :data-state="isExpired(grant.expires_at) ? 'expired' : 'active'"
-        class="flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 transition-colors duration-150"
+        class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg px-4 py-3 transition-colors duration-150"
         :class="
           isExpired(grant.expires_at)
             ? 'border border-line opacity-70 hover:bg-fill-1'
@@ -239,12 +244,14 @@ const handleRevoke = async (previewId: string) => {
             aria-hidden="true"
           />
           <span class="truncate text-sm font-medium text-ink">
-            {{ grant.title || `端口 :${grant.port}` }}
+            {{ grant.title || t('env.previewPortLabel', { port: grant.port }) }}
           </span>
-          <span class="ms-chip font-mono">
+          <span class="ms-chip max-w-full truncate font-mono">
             :{{ grant.port }}{{ grant.initial_path !== '/' ? grant.initial_path : '' }}
           </span>
-          <span v-if="isExpired(grant.expires_at)" class="ms-chip">已过期</span>
+          <span v-if="isExpired(grant.expires_at)" class="ms-chip">{{
+            t('env.previewExpired')
+          }}</span>
           <span v-else class="text-xs text-ink-2">{{ formatRemaining(grant.expires_at) }}</span>
         </div>
 
@@ -253,7 +260,7 @@ const handleRevoke = async (previewId: string) => {
             type="button"
             class="ms-btn ms-btn-quiet ms-btn-sm"
             :disabled="isExpired(grant.expires_at) || store.openingPreviewId === grant.id"
-            :aria-label="`打开预览 ${grant.title || grant.port}`"
+            :aria-label="t('env.previewOpenAria', { target: grant.title || grant.port })"
             @click="handleOpen(grant.id)"
           >
             <Loader2
@@ -263,29 +270,31 @@ const handleRevoke = async (previewId: string) => {
               aria-hidden="true"
             />
             <ArrowUpRight v-else :size="14" aria-hidden="true" />
-            <span>打开预览</span>
+            <span>{{ t('env.previewOpen') }}</span>
           </button>
           <button
             v-if="!isExpired(grant.expires_at)"
             type="button"
             class="ms-btn ms-btn-ghost ms-btn-sm"
-            :title="copiedId === grant.id ? '已复制' : '复制预览链接'"
-            :aria-label="`复制预览链接 ${grant.title || grant.port}`"
+            :title="copiedId === grant.id ? t('devices.copied') : t('env.previewCopyLinkTitle')"
+            :aria-label="t('env.previewCopyLinkAria', { target: grant.title || grant.port })"
             @click="handleCopy(grant)"
           >
             <Check v-if="copiedId === grant.id" :size="14" class="text-ok-ink" aria-hidden="true" />
             <Copy v-else :size="14" aria-hidden="true" />
-            <span class="hidden sm:inline">{{ copiedId === grant.id ? '已复制' : '复制' }}</span>
+            <span class="hidden sm:inline">{{
+              copiedId === grant.id ? t('devices.copied') : t('env.previewCopy')
+            }}</span>
           </button>
           <button
             type="button"
             class="ms-btn ms-btn-ghost-danger ms-btn-sm"
             :disabled="store.revokingPreviewId === grant.id"
-            :aria-label="`停止预览 ${grant.title || grant.port}`"
+            :aria-label="t('env.previewStopAria', { target: grant.title || grant.port })"
             @click="handleRevoke(grant.id)"
           >
             <Trash2 :size="14" aria-hidden="true" />
-            <span>停止</span>
+            <span>{{ t('env.previewStop') }}</span>
           </button>
         </div>
       </li>

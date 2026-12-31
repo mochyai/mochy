@@ -13,6 +13,7 @@ import * as imageEvents from './agUiImageEvents'
 import { normalizeRunStartedImageParams } from '@/shared/models/imageCapabilities'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import { toRaw } from 'vue'
+import { t } from '@/shared/i18n'
 import type { AguiEvent } from '@/shared/types'
 import type { InboxEntry, RunStop } from '@/features/chat/wire'
 import type {
@@ -44,7 +45,6 @@ import { forgetSettledQuestion } from '../questionRecoveryStorage'
 import {
   findTroubleHome,
   findTroubleTarget,
-  formatRetryHint,
   isActiveTrouble,
   isProviderFallbackInfo,
   isPureSlowTtft,
@@ -69,7 +69,7 @@ export { ROUND_REMNANT_EVENT }
 type SegmentKind = 'idle' | 'reasoning' | 'text' | 'tool_call'
 
 const clearRetry = (message: Message) => {
-  message.retryHint = undefined
+  message.retryInfo = undefined
 }
 
 let nextStreamMsgSeq = 0
@@ -525,11 +525,11 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
     const list = ensureList()
     // The run's retry hint and trouble line outlive the round; its retry notice
     // may arrive before or after the discard.
-    let retryHint = activeMsg?.retryHint
+    let retryInfo = activeMsg?.retryInfo
     for (let i = list.length - 1; messageId && i >= 0; i--) {
       const m = list[i]
       if (!m || m.sourceMessageId !== messageId) continue
-      retryHint ??= m.retryHint
+      retryInfo ??= m.retryInfo
       if (preserved) supersedeMessage(m)
       else list.splice(i, 1)
     }
@@ -540,7 +540,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
       list.push(replacement)
       activeMsg = list[list.length - 1] ?? replacement
     } else imageEvents.clearMessageImageFields(activeMsg)
-    if (retryHint) activeMsg.retryHint = retryHint
+    if (retryInfo) activeMsg.retryInfo = retryInfo
     // A removed or folded row hands the run's trouble line to its replacement.
     if (trouble && (!lineRow() || troubleRow?.superseded)) showTrouble(trouble, activeMsg)
     activeKind = 'idle'
@@ -817,7 +817,7 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
           }
           // The dock's run row says it retries; the reply's line says the rest.
           const row = troubleTarget()
-          row.retryHint = formatRetryHint(v)
+          row.retryInfo = { ...v }
           retryShown = true
           const next = nextRetryTrouble(v, trouble, Date.now())
           if (next) showTrouble(next, row)
@@ -939,7 +939,8 @@ export function createAgUiStreamHandler(config: StreamHandlerConfig): StreamHand
         const errored = activeMsg
         errored.status = 'error'
         const errorMessage =
-          event.message || (event.code === 'image_undeliverable' ? '图片无法发送给模型' : '')
+          event.message ||
+          (event.code === 'image_undeliverable' ? t('chat.error.imageUndeliverable') : '')
         // The reply's line already says the request failed: the error as the server wrote it.
         errored.errorText = errorMessage
         // A run that ends in error shows it as its trouble's last attempt, on the

@@ -1,6 +1,8 @@
 <template>
   <div v-if="provider" class="ms-body">
-    <p class="ms-lead">勾选要通过「{{ provider.name }}」使用的模型，即时生效。</p>
+    <p class="ms-lead">
+      {{ t('settings.channels.selectModelsLead', { name: provider.name }) }}
+    </p>
     <ChannelModelList
       :channel="provider"
       :base-url="provider.baseUrl"
@@ -18,6 +20,7 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { useProviderStore, useRemoteModels } from '@/features/provider'
 import { hostName } from '@/features/settings/channels/channelRules'
 import ChannelModelList from './ChannelModelList.vue'

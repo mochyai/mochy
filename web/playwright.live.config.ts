@@ -17,6 +17,7 @@ export default defineConfig({
     ...(process.env.CI ? ([['github']] as const) : []),
   ],
   use: {
+    locale: 'zh-CN',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'off',

@@ -114,7 +114,11 @@ button.ms-row:active {
 }
 /* The name alone as the row's link (its controls then sit beside the text, above it). */
 .ms-row-hit.ms-title-link {
-  display: inline;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ms-row-link > .ui-switch,
 .ms-row-link > .ms-handle {

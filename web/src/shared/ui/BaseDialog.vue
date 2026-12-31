@@ -5,7 +5,7 @@
       <div
         v-if="isOpen"
         class="dialog-scrim fixed inset-0 flex items-end px-2 pt-10 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:items-center md:justify-center md:p-4"
-        :class="role === 'alertdialog' ? 'z-[60]' : 'z-50'"
+        :class="role === 'alertdialog' ? 'z-[110]' : 'z-[100]'"
         @keydown.escape.prevent="close"
         @keydown.tab="trapTab"
       >
@@ -378,6 +378,10 @@ const trapTab = (e: KeyboardEvent) => {
   .dialog-backdrop-layer,
   .dialog-panel {
     transition: none;
+  }
+  .dialog-enter-from .dialog-panel,
+  .dialog-leave-to .dialog-panel {
+    transform: none;
   }
 }
 </style>

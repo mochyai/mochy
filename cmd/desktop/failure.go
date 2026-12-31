@@ -80,13 +80,15 @@ func onlyErrors(err error, match func(error) bool) bool {
 // windows ended there is nothing to show it on. It runs off the main
 // thread.
 func (w *windows) fail(reason string) {
-	title := "Mochy stopped"
+	loc := w.currentLocale()
+	cp := copyForLocale(loc)
+	title := cp.FailStoppedTitle
 	if !w.ready() {
-		title = "Mochy could not start"
+		title = cp.FailStartTitle
 	}
 	select {
 	case <-w.started:
-		showFailure(w.app, title, reason, w.logFile)
+		showFailure(w.app, title, reason, w.logFile, loc)
 	case <-w.ended:
 	}
 }
@@ -94,7 +96,8 @@ func (w *windows) fail(reason string) {
 // failAlone tells the person why Mochy could not start when no windows
 // ran, then exits with code: on macOS the application ends the process
 // when it quits.
-func failAlone(reason, logFile string, code int) {
+func failAlone(reason, logFile string, code int, loc desktopLocale) {
+	cp := copyForLocale(loc)
 	opts := application.Options{
 		Name:                        "Mochy",
 		DisableDefaultSignalHandler: true,
@@ -103,7 +106,7 @@ func failAlone(reason, logFile string, code int) {
 	a := application.New(opts)
 	a.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		go func() {
-			showFailure(a, "Mochy could not start", reason, logFile)
+			showFailure(a, cp.FailStartTitle, reason, logFile, loc)
 			os.Exit(code)
 		}()
 	})
@@ -118,7 +121,8 @@ func failAlone(reason, logFile string, code int) {
 // On Windows, Wails routes only Question dialogs through TaskDialogIndirect
 // (supporting custom "Show Log" and "Quit" buttons), whereas Error dialogs
 // fall back to an OK-only MessageBox.
-func showFailure(a *application.App, title, reason, logFile string) {
+func showFailure(a *application.App, title, reason, logFile string, loc desktopLocale) {
+	cp := copyForLocale(loc)
 	done := make(chan struct{})
 	var once sync.Once
 	dismiss := func() { once.Do(func() { close(done) }) }
@@ -129,11 +133,11 @@ func showFailure(a *application.App, title, reason, logFile string) {
 		d = a.Dialog.Error()
 	}
 	d.SetTitle(title).SetMessage(reason)
-	d.AddButton("Show Log").OnClick(func() {
+	d.AddButton(cp.ShowLog).OnClick(func() {
 		showLog(a, logFile)
 		dismiss()
 	})
-	quit := d.AddButton("Quit").OnClick(dismiss)
+	quit := d.AddButton(cp.Quit).OnClick(dismiss)
 	d.SetDefaultButton(quit)
 	d.SetCancelButton(quit)
 	d.Show()

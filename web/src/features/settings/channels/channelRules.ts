@@ -21,8 +21,17 @@ import {
 import type { BindingRef } from '@/features/provider/bindings'
 import type { UserMachine } from '@/features/machines/types'
 import { modelRequestState } from '@/features/machines/utils/modelRequests'
+import {
+  t,
+  type NamedMessageKey,
+  type PlainMessageKey,
+  type TranslationParams,
+  type ZhMessages,
+} from '@/shared/i18n'
+import type { ExtractParams } from '@/shared/i18n/types'
 import type { Named } from './modelMatch'
 import { agoText, balanceLow, balanceSegment, money } from './channelBalance'
+import { localizePresetKeyHint, presetDisplayName } from './presetDisplay'
 
 /** Every format the server speaks today, as GET /request-formats lists them. */
 export const KNOWN_FORMATS = [
@@ -35,8 +44,10 @@ export const KNOWN_FORMATS = [
   'openrouter',
 ]
 
-const FORMAT_LABELS: Record<string, string> = {
-  openai: 'OpenAI 兼容',
+const FORMAT_LABEL_KEYS: Record<string, PlainMessageKey> = {
+  openai: 'settings.channels.format.openai',
+}
+const FORMAT_STATIC_LABELS: Record<string, string> = {
   openairesponses: 'OpenAI Responses',
   anthropic: 'Anthropic',
   google: 'Gemini',
@@ -44,20 +55,25 @@ const FORMAT_LABELS: Record<string, string> = {
   newapi: 'New API',
   openrouter: 'OpenRouter',
 }
-
-const FORMAT_HINTS: Record<string, string> = {
-  openai: 'Chat Completions，兼容多数中转站与国产模型接口',
-  openairesponses: 'OpenAI 新一代 Responses 接口，支持 GPT 系列原生推理与工具调用',
-  anthropic: 'Claude 的原生 Messages 接口',
-  google: 'Gemini 的原生 generateContent 接口',
-  ollama: '本地 Ollama 服务',
-  newapi: 'New API / One API 网关',
-  openrouter: 'OpenRouter',
+const FORMAT_HINT_KEYS: Record<string, PlainMessageKey> = {
+  openai: 'settings.channels.formatHint.openai',
+  openairesponses: 'settings.channels.formatHint.openairesponses',
+  anthropic: 'settings.channels.formatHint.anthropic',
+  google: 'settings.channels.formatHint.google',
+  ollama: 'settings.channels.formatHint.ollama',
+  newapi: 'settings.channels.formatHint.newapi',
+  openrouter: 'settings.channels.formatHint.openrouter',
 }
 
 /** A format's name; one the server adds later shows as it is sent. */
-export const formatLabel = (f: string) => FORMAT_LABELS[f] ?? f
-export const formatHint = (f: string) => FORMAT_HINTS[f] ?? ''
+export const formatLabel = (f: string) => {
+  const key = FORMAT_LABEL_KEYS[f]
+  return key ? t(key) : (FORMAT_STATIC_LABELS[f] ?? f)
+}
+export const formatHint = (f: string) => {
+  const key = FORMAT_HINT_KEYS[f]
+  return key ? t(key) : ''
+}
 
 /** An ID on a channel and the model it stands for ('' none). */
 export interface Attachment {
@@ -83,11 +99,12 @@ export const hostName = (url: string) => urlHost(url).replace(/^(api|www)\./, ''
  * it can (or is being read). fetchError: what the last read said, null when it did not fail.
  */
 export const unreadReason = (baseUrl: string, fetchError: string | null, listsNone = false) => {
-  if (listsNone) return { title: '此渠道不提供可读的模型列表', detail: '', retry: false }
-  if (!baseUrl) return { title: '填写 Base URL 后可读取此渠道的模型', detail: '', retry: false }
+  if (listsNone) return { title: t('settings.channels.unreadNone'), detail: '', retry: false }
+  if (!baseUrl) return { title: t('settings.channels.unreadNoUrl'), detail: '', retry: false }
   if (!hostName(baseUrl))
-    return { title: 'Base URL 格式无效，修正后可读取此渠道的模型', detail: '', retry: false }
-  if (fetchError) return { title: '未能读取此渠道的模型列表', detail: fetchError, retry: true }
+    return { title: t('settings.channels.unreadBadUrl'), detail: '', retry: false }
+  if (fetchError)
+    return { title: t('settings.channels.unreadFailed'), detail: fetchError, retry: true }
   return null
 }
 
@@ -106,8 +123,16 @@ export const formatPath = (f: string) => FORMAT_PATHS[f] ?? '/chat/completions'
 /** The model a Gemini address is previewed with when the channel serves none over it. */
 export const SAMPLE_GEMINI_MODEL = 'gemini-3-pro'
 const GEMINI_CALLS = [
-  { label: '普通', method: 'generateContent', query: '' },
-  { label: '流式', method: 'streamGenerateContent', query: 'alt=sse' },
+  {
+    labelKey: 'settings.channels.geminiPlain' as PlainMessageKey,
+    method: 'generateContent',
+    query: '',
+  },
+  {
+    labelKey: 'settings.channels.geminiStream' as PlainMessageKey,
+    method: 'streamGenerateContent',
+    query: 'alt=sse',
+  },
 ]
 const trimSlash = (u: string) => u.trim().replace(/\/+$/, '')
 
@@ -152,7 +177,7 @@ export const requestUrls = (
   return GEMINI_CALLS.map((c) => {
     const url = filled.replaceAll('{method}', c.method)
     return {
-      label: c.label,
+      label: t(c.labelKey),
       url: full ? withSdkQuery(url, c.query) : c.query ? `${url}?${c.query}` : url,
     }
   })
@@ -169,28 +194,44 @@ export const endpointCheck = (
 ): { error?: string; warning?: string } => {
   const own = ep?.url.trim() ?? ''
   if (ep && !own)
-    return { error: ep.mode === 'full' ? '请填写完整请求地址' : '请填写此格式的 Base URL' }
+    return {
+      error:
+        ep.mode === 'full'
+          ? t('settings.channels.epFullRequired')
+          : t('settings.channels.epBaseRequired'),
+    }
   if (ep && !hostName(own.replaceAll('{model}', 'm').replaceAll('{method}', 'm')))
-    return { error: '地址格式无效' }
+    return { error: t('settings.channels.epInvalidUrl') }
   // The server's rules (422): a Base URL takes no placeholders, {method} is Gemini's.
   if (ep?.mode === 'base' && /\{(model|method)\}/.test(own))
-    return { error: 'Base URL 不能包含 {model} 或 {method}；需要占位符时请选择「完整端点」' }
+    return {
+      error: t('settings.channels.epNoPlaceholdersInBase', {
+        model: '{model}',
+        method: '{method}',
+      }),
+    }
   if (ep?.mode === 'full' && f !== 'google' && own.includes('{method}'))
-    return { error: '{method} 仅用于 Gemini 格式' }
+    return { error: t('settings.channels.epMethodGeminiOnly', { method: '{method}' }) }
   if (
     ep?.mode === 'full' &&
     f === 'google' &&
     !(own.includes('{model}') && own.includes('{method}'))
   )
-    return { error: 'Gemini 的完整端点需包含 {model} 与 {method}：普通请求与流式请求地址不同' }
+    return {
+      error: t('settings.channels.epGeminiNeedsBoth', {
+        model: '{model}',
+        method: '{method}',
+      }),
+    }
   const usedBase = ep?.mode === 'base' ? own : ep ? '' : base
   if (usedBase && ENDPOINT_TAIL.test(usedBase))
     return {
-      warning: 'Base URL 疑似完整端点，系统仍会拼接路径；如需填写完整地址，请选择「完整端点」',
+      warning: t('settings.channels.epLooksLikeFull'),
     }
   const url = requestUrls(base, f, ep, 'model')[0]?.url ?? ''
   const repeated = url.match(REPEATED_VERSION)
-  if (repeated) return { warning: `地址中 ${repeated[1]} 重复出现，请确认中转站确需如此` }
+  if (repeated?.[1])
+    return { warning: t('settings.channels.epRepeatedVersion', { segment: repeated[1] }) }
   return {}
 }
 
@@ -249,13 +290,16 @@ export const channelName = (d: ChannelDraft, fallback = '') =>
 
 /** Why the form cannot be saved; '' when it can. */
 export const draftProblem = (d: ChannelDraft): string => {
-  if (!d.baseUrl.trim() && !d.name.trim()) return '填写 Base URL 或名称'
-  if (d.baseUrl && !hostName(d.baseUrl)) return 'Base URL 格式无效'
-  if (!d.formats.length) return '请至少选择一种接口格式'
-  if (d.executionMode === 'machine' && !d.machineId) return '请选择发送请求的电脑'
+  if (!d.baseUrl.trim() && !d.name.trim()) return t('settings.channels.draftNeedUrlOrName')
+  if (d.baseUrl && !hostName(d.baseUrl)) return t('settings.channels.draftInvalidUrl')
+  if (!d.formats.length) return t('settings.channels.draftNeedFormat')
+  if (d.executionMode === 'machine' && !d.machineId) return t('settings.channels.draftNeedMachine')
   const bad = d.formats.find((f) => endpointCheck(d.baseUrl, f, d.endpoints[f]).error)
   if (bad)
-    return `${formatLabel(bad)} 的请求地址：${endpointCheck(d.baseUrl, bad, d.endpoints[bad]).error}`
+    return t('settings.channels.draftEndpointError', {
+      format: formatLabel(bad),
+      error: endpointCheck(d.baseUrl, bad, d.endpoints[bad]).error ?? '',
+    })
   const policyProblem = routingPolicyProblem(d.routingPolicy)
   if (policyProblem) return policyProblem
   return ''
@@ -291,10 +335,12 @@ export const channelBlocked = (
 ): string => {
   if (p.executionMode !== 'machine' || !machinesLoaded) return ''
   const m = machines.find((x) => x.id === p.machineId)
-  if (!m) return '绑定的电脑已移除'
+  if (!m) return t('settings.channels.blockedMachineRemoved')
   const state = modelRequestState(m)
-  if (state === 'offline') return `${machineName(m)} 离线`
-  if (state === 'upgrade') return `${machineName(m)} 需升级客户端`
+  if (state === 'offline')
+    return t('settings.channels.blockedMachineOffline', { name: machineName(m) })
+  if (state === 'upgrade')
+    return t('settings.channels.blockedMachineUpgrade', { name: machineName(m) })
   return ''
 }
 
@@ -307,14 +353,13 @@ export const hasModel = (channel: { bindings: readonly BindingRef[] }, modelId: 
 
 // --- Known channels --------------------------------------------------------------
 
+const CJK = /[\u4e00-\u9fff]/
 const LATIN = /[A-Za-z0-9]/
-const TIGHT = /[\s，。、：；？！…（）·“”]/
 const gap = (a = '', b = '') =>
-  a && b && !TIGHT.test(a) && !TIGHT.test(b) && LATIN.test(a) !== LATIN.test(b) ? ' ' : ''
-
+  (CJK.test(a) && LATIN.test(b)) || (LATIN.test(a) && CJK.test(b)) ? ' ' : ''
 /**
  * Words with a channel's name put in at {name}: a space where Latin meets Chinese
- * ("连接 DeepSeek"), none between Chinese ("连接智谱").
+ * ("连接 DeepSeek"), none between Chinese ("连接智谱") or beside English punctuation.
  */
 export const named = (text: string, name: string) =>
   text
@@ -323,6 +368,19 @@ export const named = (text: string, name: string) =>
       (out, part) => `${out}${gap(out.at(-1), name[0])}${name}${gap(name.at(-1), part[0])}${part}`
     )
 
+type ExtraNamedParams<K extends NamedMessageKey> = Exclude<ExtractParams<ZhMessages[K]>, 'name'>
+
+/** Formats a localized message containing `{name}`, applying CJK/Latin spacing around the name. */
+export function tNamed<K extends NamedMessageKey>(
+  key: K,
+  name: string,
+  ...rest: [ExtraNamedParams<K>] extends [never]
+    ? []
+    : [params: { [P in ExtraNamedParams<K>]: string | number }]
+): string {
+  const params: TranslationParams = { ...(rest[0] ?? {}), name: '{name}' }
+  return named((t as (k: NamedMessageKey, p: TranslationParams) => string)(key, params), name)
+}
 // The server says which known channel a saved one is (presetId); a draft is matched
 // here, by the same rule: its address's host, whole.
 
@@ -354,7 +412,7 @@ export const keyHint = (
         best = { preset: p, length: prefix.length }
   if (best && best.preset.id !== current?.id) return { other: best.preset }
   const note = current?.keyHints.find((h) => k.startsWith(h.prefix))
-  return note ? { level: note.level, text: note.text } : null
+  return note ? { level: note.level, text: localizePresetKeyHint(current?.id, note) } : null
 }
 
 /**
@@ -397,19 +455,28 @@ export const differsFromPreset = (
 
 /** A new channel's default name: the known channel's, numbered from 2 when it is taken. */
 export const presetChannelName = (p: ChannelPreset, taken: readonly string[]) => {
-  if (!taken.includes(p.name)) return p.name
+  const baseName = presetDisplayName(p)
+  if (!taken.includes(baseName)) return baseName
   let n = 2
-  while (taken.includes(`${p.name} ${n}`)) n++
-  return `${p.name} ${n}`
+  while (taken.includes(`${baseName} ${n}`)) n++
+  return `${baseName} ${n}`
 }
 
 /** Where a channel's key is got: its key page, else its console. */
-export const keyLink = (p: ChannelPreset) =>
-  p.links.apiKey
-    ? { url: p.links.apiKey, label: named('还没有 Key？去{name}获取', p.name) }
+export const keyLink = (p: ChannelPreset) => {
+  const displayName = presetDisplayName(p)
+  return p.links.apiKey
+    ? {
+        url: p.links.apiKey,
+        label: tNamed('settings.channels.keyLinkGet', displayName),
+      }
     : p.links.console
-      ? { url: p.links.console, label: named('还没有 Key？去{name}控制台', p.name) }
+      ? {
+          url: p.links.console,
+          label: tNamed('settings.channels.keyLinkConsole', displayName),
+        }
       : null
+}
 
 /** A known channel's links, in a fixed order; at most these four. */
 export const presetLinks = (p: ChannelPreset) => {
@@ -418,25 +485,32 @@ export const presetLinks = (p: ChannelPreset) => {
       ? p.links.billing
       : undefined
   return [
-    { label: '获取 Key', url: p.links.apiKey },
-    { label: '账单', url: billing },
-    { label: '控制台', url: p.links.console },
-    { label: '文档', url: p.links.docs },
+    { label: t('settings.channels.linkApiKey'), url: p.links.apiKey },
+    { label: t('settings.channels.linkBilling'), url: billing },
+    { label: t('settings.channels.linkConsole'), url: p.links.console },
+    { label: t('settings.channels.linkDocs'), url: p.links.docs },
   ].filter((l): l is { label: string; url: string } => !!l.url)
 }
 
 /** The line under a balance: where it is from and when, or what it is out of. */
 export const balanceNote = (b: ChannelBalance, channel: string, agoMs: number) => {
-  const updated = `${named('来自{name}', channel)} · ${agoText(agoMs)}更新`
-  if (b.kind === 'account') return balanceLow(b) ? '余额不足' : updated
+  const updated = `${tNamed('settings.channels.balanceUpdatedFrom', channel)} · ${t('settings.channels.balanceUpdatedAgo', { ago: agoText(agoMs) })}`
+  if (b.kind === 'account') return balanceLow(b) ? t('settings.channels.balanceLow') : updated
   if (b.kind === 'key_remaining') {
     const parts: string[] = []
-    if (b.limit !== undefined) parts.push(`上限 ${money(b.limit, b.currency, true)}`)
-    if (b.usedMonth !== undefined) parts.push(`本月已用 ${money(b.usedMonth, b.currency)}`)
-    if (b.usedTotal !== undefined) parts.push(`累计已用 ${money(b.usedTotal, b.currency)}`)
+    if (b.limit !== undefined)
+      parts.push(t('settings.channels.balanceLimit', { amount: money(b.limit, b.currency, true) }))
+    if (b.usedMonth !== undefined)
+      parts.push(
+        t('settings.channels.balanceMonthUsedSeg', { amount: money(b.usedMonth, b.currency) })
+      )
+    if (b.usedTotal !== undefined)
+      parts.push(
+        t('settings.channels.balanceTotalUsedSeg', { amount: money(b.usedTotal, b.currency) })
+      )
     return parts.length ? parts.join(' · ') : updated
   }
-  return '这把 Key 没设额度上限'
+  return t('settings.channels.balanceUnlimited')
 }
 
 // --- The key check on 添加渠道 ------------------------------------------------------
@@ -451,7 +525,7 @@ export interface ProbeLine {
 }
 
 const detectedSummary = (formats: readonly string[]) =>
-  `已识别 ${formats.map(formatLabel).join(' / ')}`
+  t('settings.channels.probeDetected', { formats: formats.map(formatLabel).join(' / ') })
 
 /**
  * The line under a new channel's key: what checking it found. Works for both known
@@ -471,14 +545,22 @@ export const probeLine = (s: {
 }): ProbeLine | null => {
   const { preset, result } = s
   if (!s.hasKey && !s.allowKeyless) return null
-  const label = preset?.name ?? (s.host || '渠道')
+  const displayName = preset
+    ? presetDisplayName(preset)
+    : s.host || t('settings.channels.channelFallback')
   if (s.executionMode === 'machine' && s.machineOffline)
-    return { tone: 'warn', text: '你的电脑不在线，连上后会自动检测。' }
-  if (s.loading) return { tone: 'busy', text: named('正在连接{name}…', label) }
+    return { tone: 'warn', text: t('settings.channels.probeMachineOffline') }
+  if (s.loading)
+    return {
+      tone: 'busy',
+      text: tNamed('settings.channels.probeConnecting', displayName),
+    }
   if (s.failed || !result)
     return {
       tone: 'warn',
-      text: s.hasKey ? '未能检测这个 Key。' : '未能连接此渠道。',
+      text: s.hasKey
+        ? t('settings.channels.probeFailed')
+        : t('settings.channels.probeConnectFailed'),
       action: 'retry',
     }
   const toMachine: ProbeAction | undefined =
@@ -489,81 +571,102 @@ export const probeLine = (s: {
       return {
         tone: 'warn',
         text: preset
-          ? named('{name}拒绝了这个 Key，检查是否复制完整，或去控制台重新创建。', preset.name)
-          : named('{name}拒绝了这个 Key，请检查是否复制完整。', label),
+          ? tNamed('settings.channels.probeRejected', displayName)
+          : tNamed('settings.channels.probeRejectedCustom', displayName),
       }
     case 'quota':
-      return { tone: 'warn', text: 'Key 有效，但余额不足。' }
+      return { tone: 'warn', text: t('settings.channels.probeQuotaLow') }
     case 'network': {
       const from =
         s.executionMode === 'machine'
-          ? '你的电脑'
+          ? t('settings.channels.probeFromMachine')
           : s.executionMode === 'client'
-            ? '浏览器'
-            : '服务器'
+            ? t('settings.channels.probeFromClient')
+            : t('settings.channels.probeFromServer')
       return {
         tone: 'warn',
-        text: `${from}连不上 ${s.host}。`,
+        text: t('settings.channels.probeCannotReach', { from, host: s.host }),
         action: s.executionMode === 'machine' ? 'retry' : (toMachine ?? 'retry'),
       }
     }
     case 'region':
       return {
         tone: 'warn',
-        text: named('{name}不接受来自服务器所在地区的请求。', label),
+        text: tNamed('settings.channels.probeRegionBlocked', displayName),
         action: toMachine,
       }
-    case 'http':
+    case 'http': {
       if (detected) break
+      const base = tNamed('settings.channels.probeHttpError', displayName)
       return {
         tone: 'warn',
-        text: `${named('{name}返回了错误', label)}${result.error.status ? `（HTTP ${result.error.status}）` : ''}。`,
+        text: result.error.status
+          ? t('settings.channels.probeHttpErrorWithStatus', { base, status: result.error.status })
+          : t('settings.channels.probeHttpErrorNoStatus', { base }),
         action: 'retry',
       }
+    }
   }
   if (result.auth === 'ok') {
     if (result.balance)
       return balanceLow(result.balance)
-        ? { tone: 'warn', text: 'Key 有效，但余额不足。' }
+        ? { tone: 'warn', text: t('settings.channels.probeQuotaLow') }
         : {
             tone: 'ok',
             text: detected
-              ? `Key 可用 · ${balanceSegment(result.balance)} · ${detectedSummary(detected)}`
-              : `Key 可用 · ${balanceSegment(result.balance)}`,
+              ? `${t('settings.channels.probeOkBalance', { balance: balanceSegment(result.balance) })} · ${detectedSummary(detected)}`
+              : t('settings.channels.probeOkBalance', {
+                  balance: balanceSegment(result.balance),
+                }),
           }
     if (detected) {
       return {
         tone: 'ok',
         text: result.models.length
-          ? `Key 可用 · ${detectedSummary(detected)} · ${result.models.length} 个模型`
-          : `Key 可用 · ${detectedSummary(detected)}`,
+          ? t('settings.channels.probeOkDetectedModels', {
+              detected: detectedSummary(detected),
+              count: result.models.length,
+            })
+          : t('settings.channels.probeOkDetected', { detected: detectedSummary(detected) }),
       }
     }
-    return { tone: 'ok', text: `Key 可用 · 渠道有 ${result.models.length} 个模型` }
+    return {
+      tone: 'ok',
+      text: t('settings.channels.probeOkModels', { count: result.models.length }),
+    }
   }
   if (detected) {
     if (result.models.length) {
       return {
         tone: 'ok',
-        text: `${detectedSummary(detected)} · 渠道有 ${result.models.length} 个模型`,
+        text: t('settings.channels.probeDetectedModels', {
+          detected: detectedSummary(detected),
+          count: result.models.length,
+        }),
       }
     }
     return {
       tone: 'ok',
       text: s.hasKey
-        ? `${detectedSummary(detected)}，Key 会在第一次对话时验证。`
+        ? t('settings.channels.probeDetectedUnverified', { detected: detectedSummary(detected) })
         : detectedSummary(detected),
     }
   }
   if (preset?.modelList === 'none')
     return {
       tone: 'ok',
-      text: named('{name}不提供可读的模型列表，Key 会在第一次对话时验证。', preset.name),
+      text: tNamed('settings.channels.probeNoList', displayName),
     }
   if (!s.hasKey) {
-    return { tone: 'ok', text: `已连接 · 渠道有 ${result.models.length} 个模型` }
+    return {
+      tone: 'ok',
+      text: t('settings.channels.probeConnectedModels', { count: result.models.length }),
+    }
   }
-  return { tone: 'ok', text: `渠道有 ${result.models.length} 个模型，Key 会在第一次对话时验证。` }
+  return {
+    tone: 'ok',
+    text: t('settings.channels.probeModelsUnverified', { count: result.models.length }),
+  }
 }
 
 export {

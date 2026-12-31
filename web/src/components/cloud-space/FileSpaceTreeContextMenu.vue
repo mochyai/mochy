@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { Copy, Download, Eye, Folder, FolderOpen, Pencil, Quote, Trash2 } from '@/shared/icons'
 import type { CloudFile } from '@/features/cloud-space'
 import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
@@ -26,6 +27,7 @@ const emit = defineEmits<{
   delete: [entry: CloudFile]
 }>()
 
+const { t } = useI18n()
 const menuRef = ref<HTMLElement | null>(null)
 const posLeft = ref(0)
 const posTop = ref(0)
@@ -114,7 +116,7 @@ onBeforeUnmount(() => {
       class="file-tree-context-menu workspace-popover fixed z-[140] min-w-[176px] rounded-xl p-1"
       :style="{ left: `${posLeft}px`, top: `${posTop}px` }"
       role="menu"
-      :aria-label="`${entry.name} 操作菜单`"
+      :aria-label="t('files.entryMenuAria', { name: entry.name })"
       @keydown="onMenuKeydown"
       @contextmenu.prevent
     >
@@ -127,7 +129,7 @@ onBeforeUnmount(() => {
           @click="pick((target) => emit('preview', target))"
         >
           <Eye :size="14" aria-hidden="true" />
-          <span>预览</span>
+          <span>{{ t('env.preview') }}</span>
         </button>
         <button
           v-if="canQuote"
@@ -138,7 +140,7 @@ onBeforeUnmount(() => {
           @click="pick((target) => emit('quote', target))"
         >
           <Quote :size="13" aria-hidden="true" />
-          <span>引用到当前对话</span>
+          <span>{{ t('files.quoteToChat') }}</span>
         </button>
         <button
           type="button"
@@ -148,7 +150,7 @@ onBeforeUnmount(() => {
           @click="pick((target) => emit('download', target))"
         >
           <Download :size="14" aria-hidden="true" />
-          <span>下载</span>
+          <span>{{ t('env.download') }}</span>
         </button>
       </template>
       <template v-else>
@@ -161,7 +163,7 @@ onBeforeUnmount(() => {
           @click="pick((target) => emit('toggleFolder', target))"
         >
           <component :is="expanded ? Folder : FolderOpen" :size="14" aria-hidden="true" />
-          <span>{{ expanded ? '收起子目录' : '展开子目录' }}</span>
+          <span>{{ expanded ? t('files.collapseSubdirAria') : t('files.expandSubdirAria') }}</span>
         </button>
         <button
           type="button"
@@ -171,7 +173,7 @@ onBeforeUnmount(() => {
           @click="pick((target) => emit('openManager', target))"
         >
           <FolderOpen :size="14" aria-hidden="true" />
-          <span>{{ inChat ? '在文件管理中打开' : '打开目录' }}</span>
+          <span>{{ inChat ? t('files.openInManager') : t('env.openDir') }}</span>
         </button>
       </template>
 
@@ -183,7 +185,7 @@ onBeforeUnmount(() => {
         @click="pick((target) => emit('copyPath', target))"
       >
         <Copy :size="14" aria-hidden="true" />
-        <span>复制路径</span>
+        <span>{{ t('env.copyPath') }}</span>
       </button>
 
       <div class="my-1 h-px bg-line" role="separator" />
@@ -196,7 +198,7 @@ onBeforeUnmount(() => {
         @click="pick((target) => emit('rename', target))"
       >
         <Pencil :size="14" aria-hidden="true" />
-        <span>重命名</span>
+        <span>{{ t('env.rename') }}</span>
       </button>
       <button
         type="button"
@@ -206,7 +208,7 @@ onBeforeUnmount(() => {
         @click="pick((target) => emit('move', target))"
       >
         <FolderOpen :size="14" aria-hidden="true" />
-        <span>移动到…</span>
+        <span>{{ t('files.moveTo') }}</span>
       </button>
 
       <div class="my-1 h-px bg-line" role="separator" />
@@ -219,7 +221,7 @@ onBeforeUnmount(() => {
         @click="pick((target) => emit('delete', target))"
       >
         <Trash2 :size="14" aria-hidden="true" />
-        <span>删除</span>
+        <span>{{ t('files.delete') }}</span>
       </button>
     </div>
   </Teleport>

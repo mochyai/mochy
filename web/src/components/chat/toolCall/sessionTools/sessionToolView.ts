@@ -1,8 +1,9 @@
+import { t } from '@/shared/i18n'
 import { isPlainObject } from '../toolCallFormat'
 
 export interface SessionToolView {
   kind: 'session'
-  displayName: '列出会话' | '读取会话' | '发送消息'
+  displayName: string
   tool: 'ListSessions' | 'ReadSession' | 'SendMessage'
   context: string
   outcome: string
@@ -30,9 +31,11 @@ export function buildSessionToolView(
     return {
       kind: 'session',
       tool,
-      displayName: '列出会话',
+      displayName: t('tools.name.sessionList'),
       context: '',
-      outcome: Array.isArray(result.sessions) ? `${entries.length} 个会话` : '',
+      outcome: Array.isArray(result.sessions)
+        ? t('tools.session.sessionCount', { count: entries.length })
+        : '',
       rows: entries.map((e) => ({
         label: '',
         pinned: e.pinned === true,
@@ -49,30 +52,36 @@ export function buildSessionToolView(
         items.findLast((item) => item.type === 'assistant_message' && text(item.text)) ??
         items.findLast((item) => item.type === 'user_message' && text(item.text))
       return {
-        label: message ? (message.type === 'assistant_message' ? '助手' : '用户') : '会话记录',
+        label: message
+          ? message.type === 'assistant_message'
+            ? t('tools.session.assistant')
+            : t('tools.session.user')
+          : t('tools.session.record'),
         role: message ? (message.type === 'assistant_message' ? 'assistant' : 'user') : undefined,
-        value: text(message?.text) || `${items.length} 条记录`,
+        value: text(message?.text) || t('tools.session.recordCount', { count: items.length }),
       }
     })
     return {
       kind: 'session',
       tool,
-      displayName: '读取会话',
+      displayName: t('tools.name.sessionRead'),
       context: text(session.title) || text(args.session_id),
-      outcome: Array.isArray(result.turns) ? `${turns.length} 轮` : '',
+      outcome: Array.isArray(result.turns)
+        ? t('tools.session.turnCount', { count: turns.length })
+        : '',
       rows,
     }
   }
   const rows: SessionToolView['rows'] = [
-    { label: '摘要', field: 'summary' as const, value: text(args.summary) },
-    { label: '正文', field: 'message' as const, value: text(args.message) },
+    { label: t('tools.session.summary'), field: 'summary' as const, value: text(args.summary) },
+    { label: t('tools.session.body'), field: 'message' as const, value: text(args.message) },
   ].filter((row) => row.value.trim())
   return {
     kind: 'session',
     tool,
-    displayName: '发送消息',
+    displayName: t('tools.name.sessionSend'),
     context: text(args.to) ? `@${text(args.to)}` : '',
-    outcome: result.success === true ? '已排队' : '',
+    outcome: result.success === true ? t('tools.session.queued') : '',
     rows,
   }
 }

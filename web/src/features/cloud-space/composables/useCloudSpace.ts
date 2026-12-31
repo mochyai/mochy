@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { useCloudSpaceStore } from '../stores/cloudSpaceStore'
 import {
   fetchCloudFiles,
@@ -16,6 +17,7 @@ import {
   type DeleteWithImpactOptions,
 } from '../api/cloudSpaceApi'
 import { downloadCloudFile } from '../lib/download'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { ApiClientError, normalizeApiError } from '@/shared/api/errors'
 import { uploadToPresignedUrl } from '@/shared/api/fileUploadApi'
 import { canUseProxy } from '@/shared/composables/useFileUpload'
@@ -80,7 +82,7 @@ export function useCloudSpace() {
       if (!store.isFilesGenerationCurrent(gen)) return
       store.setFiles([])
       store.setTotal(0)
-      store.setLoadError(normalizeApiError(error, '目录加载失败').message)
+      store.setLoadError(localizeApiErrorMessage(error, t('files.errLoadDir')))
     } finally {
       if (store.isFilesGenerationCurrent(gen)) {
         store.setLoading(false)

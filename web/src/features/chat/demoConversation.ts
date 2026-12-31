@@ -1,101 +1,21 @@
+import { t } from '@/shared/i18n'
+import { getDemoMarkdown } from './demoContent'
 import { DEMO_CONVERSATION_ID } from '@/shared/utils/conversationId'
 import type { Conversation, Message, ToolCallState } from './types'
 
-// Mock 对话内容 - 用于展示思考、Markdown 和 tool call 渲染能力
-const MARKDOWN_DEMO_CONTENT = `# 前端展示能力综合演示
-
-这个默认会话把思考过程、Markdown 渲染和当前已有的 tool call 展示放在同一个 session 里，方便一次性检查聊天页的主要展示能力。
-
----
-
-## 1. 基础文本格式
-
-这是普通文本。**这是粗体**，*这是斜体*，***这是粗斜体***。
-
-~~这是删除线文本~~，这是\`行内代码\`。
-
-> 这是一段引用文字。
-> 引用可以有多行。
-
----
-
-## 2. 列表
-
-### 无序列表
-- 苹果
-- 香蕉
-  - 小香蕉
-  - 大香蕉
-- 橙子
-
-### 有序列表
-1. 第一步：准备材料
-2. 第二步：开始制作
-3. 第三步：完成
-
----
-
-## 3. 代码块
-
-\`\`\`javascript
-function quickSort(arr) {
-  if (arr.length <= 1) return arr;
-  const pivot = arr[Math.floor(arr.length / 2)];
-  const left = arr.filter(x => x < pivot);
-  const middle = arr.filter(x => x === pivot);
-  const right = arr.filter(x => x > pivot);
-  return [...quickSort(left), ...middle, ...quickSort(right)];
-}
-\`\`\`
-
----
-
-## 4. 表格
-
-| 功能 | 状态 | 优先级 |
-|:-----|:----:|-------:|
-| 代码高亮 | ✅ 完成 | 高 |
-| Mermaid 图表 | ✅ 完成 | 高 |
-
----
-
-## 5. Mermaid 图表
-
-\`\`\`mermaid
-flowchart TD
-    A[开始] --> B{用户登录?}
-    B -->|是| C[显示主页]
-    B -->|否| D[显示登录页]
-    C --> E[结束]
-\`\`\`
-
-**演示完毕！**`
-
-const REASONING_DEMO_THINKING = `用户想检查前端默认展示会话，我先把可见能力拆开确认。
-
-**需求拆解：**
-- 默认展示会话从两个合并成一个
-- 这个会话必须同时覆盖思考区和 Markdown 正文
-- 当前已有的友好 tool call 类型都要能直接看到
-
-**数据约束：**
-- assistant 消息可以同时携带 content、reasoning_content 和 tool_calls
-- 演示会话不需要后端 session id
-- tool call 只要提供已完成的 args/result，就能走现有渲染路径`
-
-const DEMO_TOOL_CALLS: ToolCallState[] = [
+const createDemoToolCalls = (): ToolCallState[] => [
   {
     id: 'demo-tool-todo',
     name: 'update_plan',
     args: {
       todos: [
-        { content: '确认默认展示会话入口', status: 'completed' },
-        { content: '合并思考和 Markdown 演示', status: 'completed' },
-        { content: '补齐所有 tool call 样例', status: 'in_progress' },
+        { content: t('session.demo.todo1'), status: 'completed' },
+        { content: t('session.demo.todo2'), status: 'completed' },
+        { content: t('session.demo.todo3'), status: 'in_progress' },
       ],
     },
     status: 'done',
-    result: '计划已更新',
+    result: t('session.demo.planUpdated'),
   },
   {
     id: 'demo-tool-exec',
@@ -265,67 +185,77 @@ const DEMO_TOOL_CALLS: ToolCallState[] = [
   },
 ]
 
-// 本地演示数据
-export const LOCAL_DEMO_CONVERSATIONS: Conversation[] = [
+export const createLocalDemoConversations = (): Conversation[] => [
   {
     id: DEMO_CONVERSATION_ID,
-    title: '前端展示综合演示',
+    title: t('session.demo.title'),
     updatedAt: Date.now() - 500,
     unreadCount: 0,
     avatars: [{ type: 'model', id: 'Claude-3.5-Sonnet' }],
   },
 ]
 
-export const LOCAL_DEMO_MESSAGES: Record<string, Message[]> = {
-  [DEMO_CONVERSATION_ID]: [
-    {
-      id: 'demo-user-1',
-      conversationId: DEMO_CONVERSATION_ID,
-      role: 'user',
-      content: '请展示思考过程、Markdown 渲染和所有已有 tool call 的前端效果',
-      timestamp: Date.now() - 30000,
-      status: 'sent',
-    },
-    ...DEMO_TOOL_CALLS.map<Message>((toolCall, index) => ({
-      id: `demo-tool-message-${toolCall.id}`,
-      conversationId: DEMO_CONVERSATION_ID,
-      role: 'assistant',
-      content: '',
-      ...(index === 0
-        ? {
-            reasoning_content: REASONING_DEMO_THINKING,
-            reasoningStatus: 'done' as const,
-          }
-        : {}),
-      timestamp: Date.now() - (29000 - index),
-      status: 'sent',
-      model: 'Claude-3.5-Sonnet',
-      tool_calls: [{ ...toolCall }],
-    })),
-    {
-      id: 'demo-assistant-1',
-      conversationId: DEMO_CONVERSATION_ID,
-      role: 'assistant',
-      content: MARKDOWN_DEMO_CONTENT,
-      timestamp: Date.now() - 28000,
-      status: 'sent',
-      model: 'Claude-3.5-Sonnet',
-    },
-  ],
+export const createLocalDemoMessages = (): Record<string, Message[]> => {
+  const now = Date.now()
+  const toolCalls = createDemoToolCalls()
+  return {
+    [DEMO_CONVERSATION_ID]: [
+      {
+        id: 'demo-user-1',
+        conversationId: DEMO_CONVERSATION_ID,
+        role: 'user',
+        content: t('session.demo.userPrompt'),
+        timestamp: now - 30000,
+        status: 'sent',
+      },
+      ...toolCalls.map<Message>((toolCall, index) => ({
+        id: `demo-tool-message-${toolCall.id}`,
+        conversationId: DEMO_CONVERSATION_ID,
+        role: 'assistant',
+        content: '',
+        ...(index === 0
+          ? {
+              reasoning_content: t('session.demo.reasoning'),
+              reasoningStatus: 'done' as const,
+            }
+          : {}),
+        timestamp: now - (29000 - index),
+        status: 'sent',
+        model: 'Claude-3.5-Sonnet',
+        tool_calls: [{ ...toolCall }],
+      })),
+      {
+        id: 'demo-assistant-1',
+        conversationId: DEMO_CONVERSATION_ID,
+        role: 'assistant',
+        content: getDemoMarkdown(),
+        timestamp: now - 28000,
+        status: 'sent',
+        model: 'Claude-3.5-Sonnet',
+      },
+    ],
+  }
 }
 
-export const createLocalDemoConversations = (): Conversation[] =>
-  LOCAL_DEMO_CONVERSATIONS.map((conversation) => ({ ...conversation }))
-
-export const createLocalDemoMessages = (): Record<string, Message[]> =>
-  Object.fromEntries(
-    Object.entries(LOCAL_DEMO_MESSAGES).map(([conversationId, messageList]) => [
-      conversationId,
-      messageList.map((message) => ({
-        ...message,
-        images: message.images ? [...message.images] : undefined,
-        attachments: message.attachments?.map((attachment) => ({ ...attachment })),
-        tool_calls: message.tool_calls?.map((toolCall) => ({ ...toolCall })),
-      })),
-    ])
-  )
+/**
+ * Refreshes the built-in local demo conversation's title and message copy in place
+ * after a live locale switch so neither sidebar nor open demo thread stays frozen.
+ */
+export const syncLocalDemoLocale = (
+  conversations: Conversation[],
+  messagesMap: Record<string, Message[]>
+): void => {
+  const demo = conversations.find((c) => c.id === DEMO_CONVERSATION_ID)
+  if (demo) demo.title = t('session.demo.title')
+  const list = messagesMap[DEMO_CONVERSATION_ID]
+  if (!list?.length) return
+  const fresh = createLocalDemoMessages()[DEMO_CONVERSATION_ID] ?? []
+  const byId = new Map(fresh.map((m) => [m.id, m]))
+  for (const msg of list) {
+    const next = byId.get(msg.id)
+    if (!next) continue
+    msg.content = next.content
+    if (next.reasoning_content !== undefined) msg.reasoning_content = next.reasoning_content
+    if (next.tool_calls && msg.tool_calls) msg.tool_calls = next.tool_calls
+  }
+}

@@ -1,4 +1,5 @@
 import { computed, nextTick, ref, type Ref } from 'vue'
+import { t, type PlainMessageKey } from '@/shared/i18n'
 import type {
   ConversationImageExportError,
   ConversationImageExportResult,
@@ -10,17 +11,17 @@ const loadExport = () => import('./exportConversationImage')
 type ShareExportState = 'idle' | 'rendering' | 'copied' | 'downloaded' | 'error'
 export type ShareSaveState = ShareExportState | 'shared'
 
-const exportErrorMessage = (error: ConversationImageExportError): string => {
+const exportErrorKey = (error: ConversationImageExportError): PlainMessageKey => {
   switch (error) {
     case 'empty-selection':
-      return '请至少选择一条消息'
+      return 'chat.share.emptySelection'
     case 'clipboard-unsupported':
-      return '当前浏览器不支持复制 JPG 图片，请使用下载'
+      return 'chat.share.clipboardUnsupported'
     case 'clipboard-write-failed':
-      return '复制失败，请使用下载'
+      return 'chat.share.clipboardFailed'
     case 'render-failed':
     default:
-      return '生成 JPG 失败，请稍后重试'
+      return 'chat.share.renderFailed'
   }
 }
 
@@ -33,23 +34,34 @@ export function useShareImageExport(opts: {
   selectedCount: () => number
 }) {
   const state = ref<ShareSaveState>('idle')
-  const errorMessage = ref('')
+  const errorKey = ref<PlainMessageKey | null>(null)
+  const rawError = ref('')
+  const errorMessage = computed(() => (errorKey.value ? t(errorKey.value) : rawError.value))
   const exporting = ref(false)
   const canExport = computed(() => opts.selectedCount() > 0 && state.value !== 'rendering')
 
   const reset = () => {
     state.value = 'idle'
-    errorMessage.value = ''
+    errorKey.value = null
+    rawError.value = ''
+  }
+
+  const failKey = (key: PlainMessageKey) => {
+    state.value = 'error'
+    errorKey.value = key
+    rawError.value = ''
   }
 
   const fail = (message: string) => {
     state.value = 'error'
-    errorMessage.value = message
+    errorKey.value = null
+    rawError.value = message
   }
 
   const render = async (): Promise<Blob | null> => {
     state.value = 'rendering'
-    errorMessage.value = ''
+    errorKey.value = null
+    rawError.value = ''
     exporting.value = true
     await nextTick()
 
@@ -74,7 +86,7 @@ export function useShareImageExport(opts: {
     exporting.value = false
 
     if (!result.ok || !result.blob) {
-      fail(exportErrorMessage(result.ok ? 'render-failed' : result.error))
+      failKey(exportErrorKey(result.ok ? 'render-failed' : result.error))
       return null
     }
     return result.blob
@@ -99,7 +111,7 @@ export function useShareImageExport(opts: {
 
     const { copyConversationImage } = await loadExport()
     const result = await copyConversationImage(blob)
-    if (!result.ok) return fail(exportErrorMessage(result.error))
+    if (!result.ok) return failKey(exportErrorKey(result.error))
     state.value = 'copied'
   }
 

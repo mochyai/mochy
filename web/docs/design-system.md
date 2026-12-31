@@ -257,7 +257,7 @@ Jakarta 的字体文件不直接用 `@fontsource-variable/plus-jakarta-sans`，�
 | 输入框 | `surface-input`（`utilities/custom-utilities.css`） | 静止是无框的 `fill-1`；表单输入框聚焦升一档到 `fill-2` 并配 0.5px 无彩色中性发丝边 `line-strong`，独立搜索框（`type="search"` 或 `role="searchbox"`）聚焦只升到 `fill-2`、不加描边。强制色下聚焦改画 2px Highlight 外描边，和全站的焦点环同位 |
 | 列表行、分组、表单 | `.ms-row` `.ms-group` `.ms-field` 等（`src/components/settings/ui/settings.css`） | 只在设置页：这个文件跟着设置页懒加载，`features/` 也不能引用它。行默认两行高 52px（粗指针 56），单行用 `.ms-row-single` 44px（粗指针 48），添加行（`.ms-action`）和它共用这一条高度规则；组标题 12/16、字重 400，组间 28px，组标题到首行 4px；行与行之间没有线。破坏性操作不做成行，用 `.ms-btn ms-btn-lg ms-btn-danger`，按内容宽，后果说明写在它下面。添加行（`.ms-action-add`）的字用 `accent-ink`。输入框出错（`aria-invalid`）是 1px `danger` 内边；强制色下每个输入框都有 1px 系统色边，出错的改画 2px CanvasText 内描边（不用 Mark：它不随用户的对比主题走，浅色画布上几乎看不见），聚焦时让给焦点环 |
 | 页头 | `src/components/settings/ui/PageHeader.vue` | |
-| 单选分段 | `src/components/chat/PillToggle.vue` | 滑块是不透明的 `--raised-solid` 加 `elev-0`，圆角 6 = 轨道 8 − 内缩 2 |
+| 单选分段 | `src/shared/ui/PillToggle.vue` | 滑块是不透明的 `--raised-solid` 加 `elev-0`，圆角 6 = 轨道 8 − 内缩 2 |
 | 凹槽玻璃滑块 | `.glass-thumb`（`utilities/workspace-material.css`） | 沉在 `--track` + `--elev-well` 凹槽里的磨砂玻璃滑块（纯材质：`--thumb` / 悬停 `--thumb-hover` + 135° 单层顺光切边 `--thumb-rim` + `--elev-thumb`，定位与过渡由调用方自定），见第 5 节 |
 | 浮层、弹窗 | `.workspace-popover`（第 5 节）、`BaseDialog.vue`、`ConfirmDialog.vue` | 破坏性操作分两步：入口是淡红 `-danger`，它打开的 `ConfirmDialog` 里，确认是实心 `-danger-solid`，取消是 `-quiet`；不破坏数据的确认用 `-primary`。手机上两个按钮纵向叠放，确认在上 |
 | 气泡、工具卡 | `message-bubble-surface.css`、`tool-call.css`、`toolCall/toolShell/` | 见第 7 节。独立工具气泡的展开内容区统一由 `toolShell/`（`ToolCallPanel`、`ToolCallDivider`、`ToolCallKvRow`）承载，靠 `.tool-bubble` 外壳统一给出 28px 眉头与左/右/下 4px 同心窄边（8px 圆角），各工具视图不再各自手写负边距出血或外层间距；悬停预览与工作区“工具原文”面板里的代码块同样使用 `.tool-code-well`（`--surface-code`） |

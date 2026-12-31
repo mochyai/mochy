@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ArrowUpRight, Loader2, MessageSquare } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import type { FileReference } from '@/features/cloud-space'
+
+const { t } = useI18n()
 
 defineProps<{
   references: readonly FileReference[]
@@ -17,11 +20,11 @@ const emit = defineEmits<{
     v-if="loading || references.length > 0"
     data-testid="file-space-references"
     class="references-bar shrink-0 px-4 py-2"
-    aria-label="跨会话引用"
+    :aria-label="t('files.refsSectionAria')"
   >
     <div class="mb-1 flex items-center gap-1.5 text-meta text-ink-3">
       <MessageSquare :size="12" aria-hidden="true" />
-      <span>被 {{ references.length }} 处会话引用</span>
+      <span>{{ t('files.referencedByCount', { count: references.length }) }}</span>
       <Loader2 v-if="loading" :size="12" class="animate-spin" aria-hidden="true" />
     </div>
     <ul v-if="references.length" class="flex flex-wrap gap-1.5" role="list">
@@ -33,7 +36,7 @@ const emit = defineEmits<{
           :title="ref.title || ref.branch_id"
           @click="emit('openConversation', ref.branch_id)"
         >
-          <span class="truncate">{{ ref.title || '未命名会话' }}</span>
+          <span class="truncate">{{ ref.title || t('files.untitledConversation') }}</span>
           <ArrowUpRight :size="12" class="shrink-0 text-ink-3" aria-hidden="true" />
         </button>
       </li>

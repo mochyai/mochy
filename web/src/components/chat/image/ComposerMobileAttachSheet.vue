@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { Upload } from '@/shared/icons'
 import type { SpacePickedAttachment } from './useComposerAttachments'
 import ComposerSpaceBrowserPanel from './ComposerSpaceBrowserPanel.vue'
 
+const { t } = useI18n()
 const open = defineModel<boolean>('open', { default: false })
 
 defineProps<{
@@ -44,12 +46,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
         class="fixed inset-0 z-[180] flex flex-col justify-end"
         role="dialog"
         aria-modal="true"
-        aria-label="添加附件或引用文件空间"
+        :aria-label="t('spacePicker.sheetAria')"
       >
         <button
           type="button"
           class="mobile-sheet-backdrop absolute inset-0"
-          aria-label="关闭附件面板"
+          :aria-label="t('spacePicker.closeSheetAria')"
           @click="close"
         />
 
@@ -59,7 +61,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
         >
           <div class="flex items-center justify-between border-b border-line px-4 py-3">
             <span class="text-sm font-medium text-ink">
-              {{ allowAnyFile ? '引用与本地文件' : '引用文件空间' }}
+              {{ allowAnyFile ? t('spacePicker.sheetTitleAll') : t('spacePicker.sheetTitleSpace') }}
             </span>
             <button
               type="button"
@@ -67,7 +69,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
               class="rounded-full bg-fill-1 px-3 py-1 text-xs font-medium text-ink hover:bg-fill-2"
               @click="close"
             >
-              完成
+              {{ t('spacePicker.done') }}
             </button>
           </div>
 
@@ -84,10 +86,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown))
                 <Upload :size="16" />
               </span>
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-xs font-medium text-ink">上传本地文件</span>
-                <span class="block truncate text-meta text-ink-3"
-                  >文档、表格、PDF、代码、压缩包等</span
-                >
+                <span class="block truncate text-xs font-medium text-ink">{{
+                  t('spacePicker.uploadLocalFile')
+                }}</span>
+                <span class="block truncate text-meta text-ink-3">{{
+                  t('spacePicker.localFileTypesHint')
+                }}</span>
               </span>
             </button>
           </div>

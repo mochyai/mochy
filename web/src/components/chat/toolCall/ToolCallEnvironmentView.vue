@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
 import { Folder, Laptop, Server } from '@/shared/icons'
 import ToolCallPanel from './toolShell/ToolCallPanel.vue'
 import type { FriendlyEnvironmentInfo } from './environmentTools/environmentToolView'
@@ -17,7 +18,7 @@ defineProps<{
         aria-hidden="true"
       />
       <span class="shrink-0 text-ink-soft">
-        {{ info.isMachine ? '我的电脑' : '容器' }}
+        {{ info.isMachine ? t('tools.env.myComputer') : t('tools.env.container') }}
       </span>
       <span v-if="info.platform" class="min-w-0 truncate font-mono" :title="info.platform">
         {{ info.platform }}

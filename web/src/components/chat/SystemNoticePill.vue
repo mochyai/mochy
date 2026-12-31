@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useId } from 'vue'
+import { t } from '@/shared/i18n'
 import { Code2 } from '@/shared/icons'
 import { useRetainedRef } from './retainedState'
 
@@ -20,11 +21,14 @@ const rawId = useId()
       class="system-notice-pill"
       :aria-expanded="open"
       :aria-controls="rawId"
-      :title="open ? '收起原文' : '查看原文'"
+      :title="open ? t('chatUi.notice.collapseRaw') : t('chatUi.notice.viewRaw')"
       @click="open = !open"
     >
       <span class="system-notice-label">{{ label }}</span>
-      <span class="sr-only">，{{ open ? '收起原文' : '查看原文' }}</span>
+      <span class="sr-only"
+        >{{ t('chatUi.notice.srPrefix')
+        }}{{ open ? t('chatUi.notice.collapseRaw') : t('chatUi.notice.viewRaw') }}</span
+      >
       <Code2 class="system-notice-icon" aria-hidden="true" />
     </button>
     <div class="system-notice-fold" :class="{ open }">

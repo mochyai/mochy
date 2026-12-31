@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from '@/shared/i18n'
 import { Check, ChevronLeft, ChevronRight, Loader2, Search, X } from '@/shared/icons'
 import { useChatStore } from '@/features/chat/stores/chatStore'
 import { cloudEntryKey, type CloudFile } from '@/features/cloud-space'
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   pick: [item: SpacePickedAttachment]
 }>()
 
+const { t } = useI18n()
 const chatStore = useChatStore()
 const searchInputRef = ref<HTMLInputElement | null>(null)
 const listBoxRef = ref<HTMLElement>()
@@ -259,7 +261,7 @@ defineExpose({
     <template v-if="isSheet()">
       <div class="px-4 pt-3 pb-2">
         <div class="mb-2 flex items-center justify-between">
-          <span class="text-xs font-medium text-ink-2">文件空间</span>
+          <span class="text-xs font-medium text-ink-2">{{ t('files.title') }}</span>
           <div
             v-if="!isSearching && breadcrumbs.length"
             class="flex items-center gap-1 overflow-x-auto text-meta text-ink-3 scrollbar-hide"
@@ -269,7 +271,7 @@ defineExpose({
               class="shrink-0 rounded px-1 py-0.5 hover:bg-fill-1 hover:text-ink"
               @click="navigateFolder('', 'left')"
             >
-              根目录
+              {{ t('spacePicker.rootDir') }}
             </button>
             <template v-for="crumb in breadcrumbs" :key="crumb.path">
               <ChevronRight :size="11" class="shrink-0" />
@@ -293,15 +295,15 @@ defineExpose({
             type="text"
             role="searchbox"
             data-testid="mobile-sheet-space-search"
-            placeholder="搜索文件空间…"
-            aria-label="搜索文件空间"
+            :placeholder="t('spacePicker.searchPlaceholder')"
+            :aria-label="t('files.searchSpaceAria')"
             class="surface-input h-9 w-full rounded-lg pl-9 pr-8 text-xs text-ink placeholder:text-ink-3"
           />
           <button
             v-if="searchQuery"
             type="button"
             class="absolute right-2 grid h-5 w-5 place-items-center rounded text-ink-3 hover:bg-fill-2 hover:text-ink"
-            aria-label="清除搜索"
+            :aria-label="t('spacePicker.clearSearchAria')"
             @click="clearSearch"
           >
             <X :size="12" />
@@ -315,7 +317,7 @@ defineExpose({
           class="flex items-center justify-center gap-2 py-8 text-xs text-ink-3"
         >
           <Loader2 :size="14" class="animate-spin" />
-          <span>加载中…</span>
+          <span>{{ t('common.loading') }}</span>
         </div>
 
         <div v-else-if="errorMessage" class="px-2 py-6 text-center text-xs text-danger-ink">
@@ -325,7 +327,7 @@ defineExpose({
             class="mt-2 rounded-md bg-fill-1 px-2.5 py-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
             @click="reload"
           >
-            重试
+            {{ t('files.retry') }}
           </button>
         </div>
 
@@ -397,7 +399,7 @@ defineExpose({
                 class="inline-flex shrink-0 items-center gap-0.5 text-meta font-medium text-accent-ink"
               >
                 <Check :size="13" />
-                已添加
+                {{ t('spacePicker.added') }}
               </span>
             </button>
           </div>
@@ -406,7 +408,7 @@ defineExpose({
             v-if="!imageEntries.length && !folderEntries.length && !fileEntries.length && !hasMore"
             class="py-8 text-center text-xs text-ink-3"
           >
-            {{ isSearching ? '未找到匹配文件' : '当前目录为空' }}
+            {{ isSearching ? t('spacePicker.noMatchingFiles') : t('env.emptyDir') }}
           </p>
 
           <button
@@ -418,7 +420,7 @@ defineExpose({
             @click="loadMore"
           >
             <Loader2 v-if="isLoadingMore" :size="14" class="animate-spin" />
-            <span>{{ isLoadingMore ? '加载中…' : '加载更多' }}</span>
+            <span>{{ isLoadingMore ? t('common.loading') : t('env.loadMore') }}</span>
           </button>
         </template>
       </div>
@@ -437,15 +439,15 @@ defineExpose({
             type="text"
             role="searchbox"
             data-testid="composer-space-search"
-            placeholder="搜索文件空间…"
-            aria-label="搜索文件空间"
+            :placeholder="t('spacePicker.searchPlaceholder')"
+            :aria-label="t('files.searchSpaceAria')"
             class="min-w-0 flex-1 border-0 bg-transparent text-xs text-ink placeholder:text-ink-3 outline-none"
           />
           <button
             v-if="searchQuery"
             type="button"
             class="grid h-4 w-4 shrink-0 place-items-center rounded-sm text-ink-3 transition-colors hover:bg-fill-2 hover:text-ink cursor-pointer"
-            aria-label="清除搜索"
+            :aria-label="t('spacePicker.clearSearchAria')"
             @click="clearSearch"
           >
             <X :size="11" />
@@ -456,12 +458,12 @@ defineExpose({
       <!-- Breadcrumb bar stays stationary at fixed height while the list slides underneath -->
       <div class="menu-section shrink-0">
         <template v-if="isSearching">
-          <span class="px-1">搜索结果</span>
+          <span class="px-1">{{ t('files.searchResultsAria') }}</span>
           <span
             v-if="!isLoading && !errorMessage && committedIsSearching"
             class="px-1 text-label-sm font-normal tabular-nums text-ink-3 shrink-0"
           >
-            {{ totalCount }} 项
+            {{ t('spacePicker.resultCount', { count: totalCount }) }}
           </span>
         </template>
         <div v-else ref="breadcrumbRowRef" class="breadcrumb-row">
@@ -470,8 +472,8 @@ defineExpose({
               type="button"
               data-testid="composer-space-back"
               class="breadcrumb-back"
-              title="返回上一级"
-              aria-label="返回上一级"
+              :title="t('spacePicker.goUp')"
+              :aria-label="t('spacePicker.goUp')"
               :tabindex="allCrumbs.length ? 0 : -1"
               :aria-hidden="!allCrumbs.length || undefined"
               :disabled="!allCrumbs.length"
@@ -480,7 +482,11 @@ defineExpose({
               <ChevronLeft :size="14" />
             </button>
           </span>
-          <nav ref="breadcrumbNavRef" class="breadcrumb-nav" aria-label="当前路径">
+          <nav
+            ref="breadcrumbNavRef"
+            class="breadcrumb-nav"
+            :aria-label="t('spacePicker.currentPathAria')"
+          >
             <span
               v-if="!allCrumbs.length"
               data-testid="composer-space-current"
@@ -494,8 +500,8 @@ defineExpose({
                   type="button"
                   data-testid="composer-space-breadcrumb-root"
                   class="breadcrumb-btn shrink-0"
-                  title="返回 space:/ 根目录"
-                  aria-label="返回根目录"
+                  :title="t('spacePicker.backToSpaceRootTitle')"
+                  :aria-label="t('spacePicker.backToRootAria')"
                   @click="navigateFolder('', 'left')"
                 >
                   …
@@ -511,7 +517,7 @@ defineExpose({
                   :data-testid="
                     crumb.isRoot ? 'composer-space-breadcrumb-root' : 'composer-space-breadcrumb'
                   "
-                  :title="crumb.isRoot ? '返回 space:/ 根目录' : crumb.path"
+                  :title="crumb.isRoot ? t('spacePicker.backToSpaceRootTitle') : crumb.path"
                   @click="navigateFolder(crumb.path, 'left')"
                 >
                   {{ crumb.name }}
@@ -540,7 +546,9 @@ defineExpose({
                 class="space-list-scroll overflow-y-auto p-1 space-y-0.5 scrollbar-hide"
                 role="listbox"
                 :aria-label="
-                  committedIsSearching ? '搜索结果' : breadcrumbs.at(-1)?.name || 'space:/'
+                  committedIsSearching
+                    ? t('files.searchResultsAria')
+                    : breadcrumbs.at(-1)?.name || 'space:/'
                 "
                 @scroll="handleListScroll"
               >
@@ -549,7 +557,7 @@ defineExpose({
                   class="flex items-center justify-center gap-2 py-8 text-xs text-ink-3"
                 >
                   <Loader2 :size="14" class="animate-spin" />
-                  <span>加载中…</span>
+                  <span>{{ t('common.loading') }}</span>
                 </div>
 
                 <div v-else-if="errorMessage" class="px-3 py-6 text-center text-xs text-danger-ink">
@@ -559,7 +567,7 @@ defineExpose({
                     class="mt-2 rounded-md bg-fill-1 px-2.5 py-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
                     @click="reload"
                   >
-                    重试
+                    {{ t('files.retry') }}
                   </button>
                 </div>
 
@@ -653,7 +661,9 @@ defineExpose({
                     v-if="!folderEntries.length && !selectableEntries.length && !hasMore"
                     class="py-8 text-center text-xs text-ink-3"
                   >
-                    {{ committedIsSearching ? '未找到匹配文件' : '当前目录为空' }}
+                    {{
+                      committedIsSearching ? t('spacePicker.noMatchingFiles') : t('env.emptyDir')
+                    }}
                   </p>
 
                   <button
@@ -665,7 +675,7 @@ defineExpose({
                     @click="loadMore"
                   >
                     <Loader2 v-if="isLoadingMore" :size="14" class="animate-spin" />
-                    <span>{{ isLoadingMore ? '加载中…' : '加载更多' }}</span>
+                    <span>{{ isLoadingMore ? t('common.loading') : t('env.loadMore') }}</span>
                   </button>
                 </template>
               </div>

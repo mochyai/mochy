@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from '@/shared/i18n'
 import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import { ChevronLeft, Loader2, Plus, Server } from '@/shared/icons'
@@ -53,6 +54,7 @@ const emit = defineEmits<{
   openConversation: [branchId: string]
 }>()
 
+const { t } = useI18n()
 const router = useRouter()
 const capabilities = useCapabilitiesStore()
 const containerStore = useContainerInspectorStore()
@@ -119,12 +121,15 @@ const target = computed<ResolvedTarget>(() => {
 
 const workTabs = computed<PillOption[]>(() => {
   const tabs: PillOption[] = [
-    { value: 'files', label: '文件' },
-    { value: 'terminal', label: '终端' },
+    { value: 'files', label: t('env.tabFiles') },
+    { value: 'terminal', label: t('env.tabTerminal') },
   ]
   if (showPreviews.value) {
     const count = activePreviewCount.value
-    tabs.push({ value: 'previews', label: count ? `预览入口 (${count})` : '预览入口' })
+    tabs.push({
+      value: 'previews',
+      label: count ? t('env.tabPreviewsCount', { count }) : t('env.tabPreviews'),
+    })
   }
   return tabs
 })
@@ -261,7 +266,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
   if (action === 'rename') {
     renameTarget.value = {
       id: environmentTargetId(env),
-      name: environmentDisplayName(env),
+      name: env.name?.trim() || '',
       kind: 'workspace',
     }
   } else if (action === 'spec') {
@@ -299,7 +304,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
         <button
           type="button"
           class="grid h-11 w-11 place-items-center rounded-full text-ink-2 hover:bg-fill-1 hover:text-ink"
-          aria-label="返回环境列表"
+          :aria-label="t('env.backToListAria')"
           @click="emit('back')"
         >
           <ChevronLeft :size="20" aria-hidden="true" />
@@ -313,7 +318,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
         </div>
         <SandboxAccessNotice v-if="machineStore.sandboxLocked" class="justify-center" />
         <template v-else>
-          <h2 class="text-lg font-medium text-ink">还没有工作区</h2>
+          <h2 class="text-lg font-medium text-ink">{{ t('env.emptyWorkspaceTitle') }}</h2>
           <button
             v-if="sandboxesEnabled"
             type="button"
@@ -329,7 +334,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
               aria-hidden="true"
             />
             <Plus v-else :size="16" aria-hidden="true" />
-            <span>创建工作区</span>
+            <span>{{ t('env.createWorkspace') }}</span>
           </button>
           <p v-if="containerStore.globalError" class="text-xs text-danger-ink" role="alert">
             {{ containerStore.globalError }}
@@ -361,7 +366,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
     />
 
     <p v-if="isComputer && !activeEnv" class="m-auto text-sm text-ink-2" role="status">
-      {{ containerStore.globalError || '正在获取设备状态…' }}
+      {{ containerStore.globalError || t('env.loadingDeviceStatus') }}
     </p>
     <template v-if="activeEnv && status">
       <WorkspaceHeaderBar
@@ -397,7 +402,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
       <div class="shrink-0 px-4 md:px-7 pb-2.5">
         <PillToggle
           class="w-fit max-w-full"
-          aria-label="环境视图"
+          :aria-label="t('env.viewTabsAria')"
           :model-value="activeTab"
           :options="workTabs"
           @update:model-value="activeTab = $event as WorkTab"
@@ -406,7 +411,7 @@ const openEnvMenuAction = (action: 'rename' | 'spec' | 'startup' | 'create' | 'd
 
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <p v-if="isComputer && !isRunning" class="m-auto px-4 text-sm text-ink-2" role="status">
-          电脑已离线，连接后可使用文件和终端。
+          {{ t('env.computerOfflineHint') }}
         </p>
         <EnvironmentFilesTab
           v-else-if="activeTab === 'files'"

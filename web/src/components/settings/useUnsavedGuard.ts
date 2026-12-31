@@ -1,5 +1,6 @@
 import { onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { t } from '@/shared/i18n'
 import { confirmAction } from './ui/confirm'
 import { pageOfRoute } from './useSettingsNav'
 
@@ -16,7 +17,11 @@ export function useUnsavedGuard(dirty: () => boolean) {
   const own = pageOfRoute(route)
   const remove = router.beforeEach((to, from) => {
     if (pageOfRoute(from) !== own || pageOfRoute(to) === own || !dirty()) return true
-    return confirmAction({ title: '放弃未保存的修改？', confirm: '放弃', danger: true })
+    return confirmAction({
+      title: t('settings.ui.discardTitle'),
+      confirm: t('settings.ui.discard'),
+      danger: true,
+    })
   })
   onBeforeUnmount(remove)
 }

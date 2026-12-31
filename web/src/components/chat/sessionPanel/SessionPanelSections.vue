@@ -2,6 +2,8 @@
 import SandboxAccessNotice from '@/components/environments/SandboxAccessNotice.vue'
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
+import { t } from '@/shared/i18n'
+import { formatWorldDisplayName } from '@/shared/utils/worldName'
 import {
   AlertCircle,
   Check,
@@ -158,10 +160,10 @@ const mountedRows = computed<MountedEnvRow[]>(() => {
       id,
       name: view?.name ?? id,
       subtitle: isHost
-        ? '本机'
+        ? t('session.panel.thisComputer')
         : machineRecord
-          ? `${machineRecord.online ? '在线' : '离线'} · ${machineRecord.os}/${machineRecord.arch}`
-          : '个人电脑',
+          ? `${machineRecord.online ? t('session.panel.online') : t('session.panel.offline')} · ${machineRecord.os}/${machineRecord.arch}`
+          : t('session.panel.personalComputer'),
       online: view?.online ?? true,
       focused: focusMachineId.value === id,
       removable: true,
@@ -172,16 +174,21 @@ const mountedRows = computed<MountedEnvRow[]>(() => {
     const known = containerStore.containers.find(
       (env) => environmentTargetId(env) === world.world_id
     )
+    const rawName = world.name || (known ? environmentDisplayName(known) : '')
     const displayName =
-      world.name ||
-      (known ? environmentDisplayName(known) : '') ||
-      (world.lifecycle === 'ephemeral_sandbox' ? '独立沙箱' : '工作区')
+      (rawName ? formatWorldDisplayName(rawName) : '') ||
+      (world.lifecycle === 'ephemeral_sandbox'
+        ? t('session.panel.isolatedSandbox')
+        : t('session.panel.workspace'))
     rows.push({
       key: `world:${world.world_id}`,
       kind: 'world',
       id: world.world_id,
       name: displayName,
-      subtitle: world.lifecycle === 'ephemeral_sandbox' ? '临时环境' : '虚拟环境',
+      subtitle:
+        world.lifecycle === 'ephemeral_sandbox'
+          ? t('session.panel.ephemeralEnv')
+          : t('session.panel.virtualEnv'),
       focused: !focusMachineId.value && focusWorldId.value === world.world_id,
       removable: true,
     })
@@ -192,8 +199,10 @@ const mountedRows = computed<MountedEnvRow[]>(() => {
       key: 'base_sandbox',
       kind: 'base_sandbox',
       id: '',
-      name: envLocked.value ? '独立沙箱' : '工作区',
-      subtitle: envLocked.value ? '临时环境' : '云端虚拟环境',
+      name: envLocked.value ? t('session.panel.isolatedSandbox') : t('session.panel.workspace'),
+      subtitle: envLocked.value
+        ? t('session.panel.ephemeralEnv')
+        : t('session.panel.cloudVirtualEnv'),
       focused: !focusMachineId.value && !focusWorldId.value,
       removable: false,
     })
@@ -210,8 +219,8 @@ const addableRows = computed<AddableEnvRow[]>(() => {
       key: `add:${machines.hostId}`,
       kind: 'machine',
       id: machines.hostId,
-      name: machines.machineView(machines.hostId)?.name ?? '本机',
-      subtitle: '运行 Mochy 的这台电脑',
+      name: machines.machineView(machines.hostId)?.name ?? t('session.panel.thisComputer'),
+      subtitle: t('session.panel.hostComputerDesc'),
       online: true,
     })
   }
@@ -222,7 +231,7 @@ const addableRows = computed<AddableEnvRow[]>(() => {
       kind: 'machine',
       id: m.id,
       name: m.name || m.hostname,
-      subtitle: `${m.online ? '在线' : '离线'} · ${m.os}/${m.arch}`,
+      subtitle: `${m.online ? t('session.panel.online') : t('session.panel.offline')} · ${m.os}/${m.arch}`,
       online: m.online,
     })
   }
@@ -234,8 +243,10 @@ const addableRows = computed<AddableEnvRow[]>(() => {
         key: `add:world:${worldId}`,
         kind: 'world',
         id: worldId,
-        name: environmentDisplayName(env),
-        subtitle: env.is_default ? '默认虚拟环境' : '虚拟环境',
+        name: formatWorldDisplayName(environmentDisplayName(env)),
+        subtitle: env.is_default
+          ? t('session.panel.defaultVirtualEnv')
+          : t('session.panel.virtualEnv'),
         online: true,
       })
     }
@@ -319,7 +330,9 @@ const imageModelOptions = computed(() =>
   }))
 )
 const defaultImageModelName = computed(() =>
-  defaultImageModel.value ? modelNameOf(world.value, defaultImageModel.value) : '自动'
+  defaultImageModel.value
+    ? modelNameOf(world.value, defaultImageModel.value)
+    : t('session.image.auto')
 )
 const savingImageModel = ref(false)
 const imageModelError = ref('')
@@ -330,7 +343,7 @@ async function chooseGlobalImageModel(id: string) {
   try {
     await preferenceStore.setDefaultImageModel(id)
   } catch {
-    imageModelError.value = '保存默认画图模型失败，请重试'
+    imageModelError.value = t('session.panel.saveImageModelFailed')
   } finally {
     savingImageModel.value = false
   }
@@ -352,25 +365,25 @@ const toolIcon = (id: string) =>
   <div
     v-if="section === 'machine'"
     class="section-list"
-    aria-label="环境与电脑"
+    :aria-label="t('session.panel.pageMachine')"
     :aria-busy="busy || undefined"
   >
     <SandboxAccessNotice v-if="machines.sandboxLocked" />
     <div v-if="envLocked" class="lock-note" data-testid="env-lock-note" data-state="locked">
       <Lock :size="14" class="lock-note-icon" aria-hidden="true" />
-      <span
-        >已锁定环境：Agent 仅可在已挂载环境间切换<template v-if="machines.sandbox"
-          >或新建临时沙箱</template
-        >，不可申请外部环境，文件空间只读；你仍可在此手动挂载或移除。</span
-      >
+      <span>{{
+        machines.sandbox
+          ? t('session.panel.lockedEnvDescSandbox')
+          : t('session.panel.lockedEnvDescBase')
+      }}</span>
     </div>
 
     <div class="env-subhead">
-      <span class="env-subhead-title">本会话已挂载</span>
+      <span class="env-subhead-title">{{ t('session.panel.mountedSubhead') }}</span>
       <span class="env-subhead-count">{{ mountedRows.length }}</span>
     </div>
 
-    <p v-if="!mountedRows.length" class="note">暂未挂载环境，可从下方添加。</p>
+    <p v-if="!mountedRows.length" class="note">{{ t('session.panel.noMountedEnvs') }}</p>
 
     <div
       v-for="row in mountedRows"
@@ -396,7 +409,9 @@ const toolIcon = (id: string) =>
         <Server v-else :size="14" class="row-icon" aria-hidden="true" />
         <span class="row-main">
           <strong>{{ row.name }}</strong>
-          <small>{{ row.focused ? `当前焦点 · ${row.subtitle}` : row.subtitle }}</small>
+          <small>{{
+            row.focused ? t('session.panel.currentFocus', { subtitle: row.subtitle }) : row.subtitle
+          }}</small>
         </span>
       </button>
       <button
@@ -404,8 +419,8 @@ const toolIcon = (id: string) =>
         type="button"
         class="env-remove-btn"
         :disabled="busy"
-        :aria-label="`移除 ${row.name}`"
-        title="移出本会话"
+        :aria-label="t('session.image.removeAria', { name: row.name })"
+        :title="t('session.panel.removeFromSession')"
         @click="handleRemoveRow(row)"
       >
         <X :size="14" aria-hidden="true" />
@@ -415,7 +430,7 @@ const toolIcon = (id: string) =>
     <template v-if="addableRows.length">
       <div class="env-group-sep" aria-hidden="true" />
       <div class="env-subhead">
-        <span class="env-subhead-title">可添加到本会话</span>
+        <span class="env-subhead-title">{{ t('session.panel.availableSubhead') }}</span>
       </div>
       <div
         v-for="row in addableRows"
@@ -433,11 +448,11 @@ const toolIcon = (id: string) =>
           type="button"
           class="row-action is-add"
           :disabled="busy"
-          :aria-label="`挂载 ${row.name}`"
+          :aria-label="t('session.panel.mountAria', { name: row.name })"
           @click="handleMountAddable(row)"
         >
           <Plus :size="12" aria-hidden="true" />
-          <span>挂载</span>
+          <span>{{ t('session.panel.mount') }}</span>
         </button>
       </div>
     </template>
@@ -445,9 +460,7 @@ const toolIcon = (id: string) =>
     <p v-if="mountError" role="alert" class="note is-error">{{ mountError }}</p>
     <p class="note">
       {{
-        isNew
-          ? '可预先挂载多个环境并点选当前焦点，发送首条消息时对本会话生效。'
-          : '在已挂载环境间点击即可切换焦点；移出后 Agent 立即失去访问权。'
+        isNew ? t('session.panel.newSessionMultiMountNote') : t('session.panel.existingSessionNote')
       }}
     </p>
   </div>
@@ -466,7 +479,7 @@ const toolIcon = (id: string) =>
               class="cap-info-btn"
               :data-cap-info="tool.id"
               :aria-expanded="openInfoId === tool.id"
-              :aria-label="`查看 ${tool.name} 说明`"
+              :aria-label="t('session.panel.toolInfoAria', { name: tool.name })"
               :title="tool.description"
               @click.stop="toggleToolInfo(tool.id)"
             >
@@ -478,10 +491,12 @@ const toolIcon = (id: string) =>
             type="button"
             class="cap-sub-link"
             data-testid="session-image-model-trigger"
-            aria-label="选择默认画图模型"
+            :aria-label="t('session.panel.selectDefaultImageModelAria')"
             @click.stop="emit('open-image-model')"
           >
-            <span class="truncate">全局默认 · {{ defaultImageModelName }}</span>
+            <span class="truncate">{{
+              t('session.panel.globalDefaultValue', { name: defaultImageModelName })
+            }}</span>
             <ChevronRight :size="12" class="shrink-0" aria-hidden="true" />
           </button>
         </span>
@@ -505,10 +520,10 @@ const toolIcon = (id: string) =>
     v-else-if="section === 'imageModel'"
     class="section-list"
     role="menu"
-    aria-label="默认画图模型"
+    :aria-label="t('session.panel.pageImageModel')"
     :aria-busy="savingImageModel || undefined"
   >
-    <p class="note">全局默认，所有 Agent 共用；留空则自动选用首个可用模型。</p>
+    <p class="note">{{ t('session.panel.imageModelNote') }}</p>
     <p v-if="imageModelError" role="alert" class="note is-error">{{ imageModelError }}</p>
     <button
       type="button"
@@ -523,8 +538,8 @@ const toolIcon = (id: string) =>
         <Image :size="13" />
       </span>
       <span class="row-main">
-        <strong>自动</strong>
-        <small>自动选用首个可用的画图模型</small>
+        <strong>{{ t('session.image.auto') }}</strong>
+        <small>{{ t('session.panel.autoImageModelDesc') }}</small>
       </span>
       <Check v-if="!defaultImageModel" :size="14" class="row-check" />
     </button>
@@ -550,13 +565,13 @@ const toolIcon = (id: string) =>
       <Check v-if="defaultImageModel === m.id" :size="14" class="row-check" />
     </button>
     <p v-if="!imageModelOptions.length" class="note">
-      还没有可用的画图模型，请先在模型设置中启用。
+      {{ t('session.panel.noImageModels') }}
     </p>
   </div>
 
   <!-- Skills -->
   <div v-else-if="section === 'skills'" class="section-list">
-    <p v-if="!skills.length" class="note">还没有可用的技能。</p>
+    <p v-if="!skills.length" class="note">{{ t('session.panel.noSkills') }}</p>
     <button
       v-for="skill in skills"
       :key="skill.name"
@@ -576,29 +591,29 @@ const toolIcon = (id: string) =>
 
   <!-- Running: the background tasks and sub-agents this branch started -->
   <div v-else-if="section === 'running'" class="section-list">
-    <p v-if="!running.length" class="note">没有运行中的后台任务或子 Agent。</p>
+    <p v-if="!running.length" class="note">{{ t('session.panel.noRunningTasks') }}</p>
     <div v-for="item in running" :key="item.key" class="row is-static" :data-resource="item.key">
       <span class="kind-icon" :class="`kind-${item.kind}`"
         ><component :is="kindIcon[item.kind]" :size="14"
       /></span>
       <span class="row-main"
         ><strong>{{ item.title }}</strong
-        ><small>{{ item.stopping ? '正在停止…' : item.detail }}</small></span
+        ><small>{{ item.stopping ? t('session.panel.stopping') : item.detail }}</small></span
       >
       <button
         v-if="item.sessionId"
         type="button"
         class="row-action"
-        :aria-label="`打开 ${item.title}`"
+        :aria-label="t('session.panel.openAria', { title: item.title })"
         @click="emit('open', item)"
       >
-        打开
+        {{ t('session.panel.open') }}
       </button>
       <button
         v-if="item.taskId || item.sessionId"
         type="button"
         class="row-action is-stop"
-        :aria-label="`停止 ${item.title}`"
+        :aria-label="t('session.panel.stopAria', { title: item.title })"
         :disabled="item.stopping"
         @click="emit('stop', item)"
       >
@@ -612,7 +627,7 @@ const toolIcon = (id: string) =>
       :aria-expanded="showEnded"
       @click="showEnded = !showEnded"
     >
-      已结束 {{ ended.length }}
+      {{ t('session.panel.endedCount', { count: ended.length }) }}
       <ChevronDown :size="12" :class="{ 'rotate-180': showEnded }" />
     </button>
     <Collapse :open="showEnded" lazy>
@@ -632,10 +647,10 @@ const toolIcon = (id: string) =>
             v-if="item.sessionId"
             type="button"
             class="row-action"
-            :aria-label="`打开 ${item.title}`"
+            :aria-label="t('session.panel.openAria', { title: item.title })"
             @click="emit('open', item)"
           >
-            打开
+            {{ t('session.panel.open') }}
           </button>
         </div>
       </div>
@@ -644,7 +659,7 @@ const toolIcon = (id: string) =>
 
   <!-- Monitor: the conversation's timed checks, its sub-agents' included -->
   <div v-else-if="section === 'monitor'" class="section-list">
-    <p v-if="!monitors.active.length" class="note">没有运行中的监控。</p>
+    <p v-if="!monitors.active.length" class="note">{{ t('session.panel.noMonitors') }}</p>
     <div v-for="row in monitors.active" :key="row.id" class="row is-static" :data-monitor="row.id">
       <span class="kind-icon kind-monitor"><Eye :size="14" /></span>
       <span class="row-main"
@@ -656,7 +671,7 @@ const toolIcon = (id: string) =>
       <button
         type="button"
         class="row-action is-stop"
-        :aria-label="`取消 ${row.title}`"
+        :aria-label="t('session.panel.cancelAria', { title: row.title })"
         :disabled="row.stopping"
         @click="emit('cancel-monitor', row)"
       >
@@ -670,7 +685,7 @@ const toolIcon = (id: string) =>
       :aria-expanded="showEnded"
       @click="showEnded = !showEnded"
     >
-      已结束 {{ monitors.ended.length }}
+      {{ t('session.panel.endedCount', { count: monitors.ended.length }) }}
       <ChevronDown :size="12" :class="{ 'rotate-180': showEnded }" />
     </button>
     <Collapse :open="showEnded" lazy>
@@ -713,7 +728,7 @@ const toolIcon = (id: string) =>
       :compacting="compacting"
       @compact="emit('compact')"
     />
-    <p v-else class="note">还没有用量数据。</p>
+    <p v-else class="note">{{ t('session.panel.noUsage') }}</p>
   </div>
 </template>
 

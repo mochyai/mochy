@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '@/shared/i18n'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 
 defineProps<{
@@ -9,13 +10,15 @@ const emit = defineEmits<{
   cancel: []
   confirm: []
 }>()
+
+const { t } = useI18n()
 </script>
 
 <template>
   <BaseDialog :is-open="open" max-width="md:max-w-sm" role="alertdialog" @close="emit('cancel')">
     <div class="space-y-4 px-5 pt-4 pb-5" data-testid="preview-discard-dialog">
-      <h3 class="text-base font-medium text-ink">放弃未保存的修改？</h3>
-      <p class="text-sm leading-6 text-ink-2">当前文件有未保存的编辑内容，切换或关闭后将丢失。</p>
+      <h3 class="text-base font-medium text-ink">{{ t('preview.discardTitle') }}</h3>
+      <p class="text-sm leading-6 text-ink-2">{{ t('preview.discardBody') }}</p>
       <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
         <button
           type="button"
@@ -23,7 +26,7 @@ const emit = defineEmits<{
           class="ms-btn ms-btn-quiet"
           @click="emit('cancel')"
         >
-          继续编辑
+          {{ t('preview.continueEditing') }}
         </button>
         <button
           type="button"
@@ -31,7 +34,7 @@ const emit = defineEmits<{
           class="ms-btn ms-btn-danger-solid"
           @click="emit('confirm')"
         >
-          放弃修改
+          {{ t('preview.discardChanges') }}
         </button>
       </div>
     </div>

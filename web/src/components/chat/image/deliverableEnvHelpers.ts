@@ -1,6 +1,8 @@
 import { computed, ref, watch } from 'vue'
 import { isAuthEnabled } from '@/shared/api/base'
+import { localizeApiErrorCode } from '@/shared/api/errorMessage'
 import { normalizeApiError } from '@/shared/api/errors'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { isEphemeralConversationId } from '@/shared/utils/conversationId'
 import { useAuthStore } from '@/features/auth'
@@ -111,10 +113,10 @@ export function useActiveFocusEnv(
 }
 
 export function envStatusLabel(status: FocusEnvStatus | undefined): string {
-  if (status === 'loading') return '正在检查环境状态…'
-  if (status === 'offline') return '所在设备已离线'
-  if (status === 'sleeping') return '所在环境已休眠'
-  return '所在环境不可用'
+  if (status === 'loading') return t('deliverable.envChecking')
+  if (status === 'offline') return t('deliverable.envOffline')
+  if (status === 'sleeping') return t('deliverable.envSleeping')
+  return t('deliverable.envUnavailable')
 }
 
 export function isUnauthenticatedView(authStore: ReturnType<typeof useAuthStore>): boolean {
@@ -166,7 +168,9 @@ export function resolveActiveFocusEnv(
     } else {
       status = 'offline'
     }
-    const name = env ? environmentDisplayName(env) : branchEnv.focusName || view?.name || '个人电脑'
+    const name = env
+      ? environmentDisplayName(env)
+      : branchEnv.focusName || view?.name || t('session.panel.personalComputer')
     return {
       envId: env ? environmentTargetId(env) : machineId,
       name,
@@ -205,7 +209,7 @@ export function resolveActiveFocusEnv(
     if (!targetId) return null
     return {
       envId: targetId,
-      name: branchEnv.focusName || '工作区',
+      name: branchEnv.focusName || t('env.workspaceDefaultName'),
       workDir: '/workspace',
       isMachine: false,
       status: containersLoaded ? 'sleeping' : unloadedStatus,
@@ -232,7 +236,7 @@ export function resolveActiveFocusEnv(
         : unloadedStatus
     return {
       envId: env ? environmentTargetId(env) : machineStore.hostId,
-      name: env ? environmentDisplayName(env) : '本机',
+      name: env ? environmentDisplayName(env) : t('devices.thisDevice'),
       workDir: env ? envWorkDir(env) : '/',
       isMachine: true,
       status,
@@ -245,31 +249,22 @@ export function resolveActiveFocusEnv(
 /** Differentiates environment file HTTP errors into explicit user-facing messages. */
 export function formatEnvFileError(error: unknown, fallback: string): string {
   const normalized = normalizeApiError(error, fallback)
+  if (normalized.kind === 'network' || normalized.kind === 'timeout') {
+    return t('apiError.network')
+  }
   const causeCode =
     normalized.cause && typeof normalized.cause === 'object'
       ? (normalized.cause as { error?: unknown }).error
       : undefined
   const code = (typeof causeCode === 'string' && causeCode) || normalized.code || ''
-  if (normalized.status === 404 || code === 'file_not_found' || code === 'container_not_found') {
-    return '文件不存在'
+  if (code) {
+    const localized = localizeApiErrorCode(code, normalized.message)
+    if (localized) return localized
   }
-  if (normalized.status === 409) {
-    if (code === 'file_changed') return '文件在读取期间已变化，请重试'
-    if (code === 'machine_offline') return '所在设备已离线'
-    return '所在环境已休眠'
-  }
-  if (normalized.status === 413 || code === 'preview_too_large' || code === 'file_too_large') {
-    return '文件超过预览限制'
-  }
-  if (
-    normalized.status === 415 ||
-    code === 'unsupported_preview_type' ||
-    code === 'unsupported_file_node'
-  ) {
-    return '不支持预览'
-  }
-  if (normalized.status === 501 || code === 'file_browser_unavailable') {
-    return '当前环境不支持文件浏览'
-  }
+  if (normalized.status === 404) return t('apiError.file_not_found')
+  if (normalized.status === 409) return t('deliverable.envSleeping')
+  if (normalized.status === 413) return t('apiError.preview_too_large')
+  if (normalized.status === 415) return t('apiError.unsupported_preview_type')
+  if (normalized.status === 501) return t('apiError.file_browser_unavailable')
   return normalized.message || fallback
 }

@@ -2,6 +2,7 @@
 // Who answers the next turn: one pill names it, sliding it switches Agent/Chat, and its
 // menu shows the containment: Agent presets, then the model the current preset uses.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { MessageSquare, ChevronUp, Loader2, RotateCcw } from '@/shared/icons'
 import type { ModelCapabilityLike } from '@/shared/models/imageCapabilities'
 import AgentSymbol from '@/shared/ui/AgentSymbol.vue'
@@ -69,11 +70,15 @@ const label = computed(() => {
     : chosen.value.name
 })
 // Nothing chosen yet invites a choice; a model that is gone, or none to pick, reads "--".
-const emptyLabel = computed(() => (props.models.length && !model.value ? '选择模型' : '--'))
+const emptyLabel = computed(() =>
+  props.models.length && !model.value ? t('chatUi.responder.selectModel') : '--'
+)
 const spokenLabel = computed(() => {
   if (label.value) return label.value
-  if (!props.models.length) return '无可用模型'
-  return model.value ? '所选模型不可用' : '未选择模型'
+  if (!props.models.length) return t('chatUi.responder.noModels')
+  return model.value
+    ? t('chatUi.responder.modelUnavailable')
+    : t('chatUi.responder.noModelSelected')
 })
 let pointerStart: number | null = null
 let pointerX = 0
@@ -271,8 +276,12 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="track-icon track-agent"
-          aria-label="切换为 Agent"
-          :title="agentAutoSwitch ? '切换为 Agent（将自动切回兼容模型）' : '切换为 Agent'"
+          :aria-label="t('chatUi.responder.switchToAgent')"
+          :title="
+            agentAutoSwitch
+              ? t('chatUi.responder.switchToAgentAuto')
+              : t('chatUi.responder.switchToAgent')
+          "
           :tabindex="mode === 'chat' ? 0 : -1"
           @click="changeMode('agent')"
         >
@@ -281,8 +290,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="track-icon track-chat"
-          aria-label="切换为 Chat"
-          title="切换为 Chat"
+          :aria-label="t('chatUi.responder.switchToChat')"
+          :title="t('chatUi.responder.switchToChat')"
           :tabindex="mode === 'agent' ? 0 : -1"
           @click="changeMode('chat')"
         >
@@ -301,11 +310,16 @@ onBeforeUnmount(() => {
             class="responder-thumb"
             :aria-expanded="open"
             aria-haspopup="listbox"
-            :aria-label="`${mode === 'agent' ? 'Agent' : 'Chat'}：${spokenLabel}，选择回答者`"
+            :aria-label="
+              t('chatUi.responder.selectResponderAria', {
+                mode: mode === 'agent' ? 'Agent' : 'Chat',
+                label: spokenLabel,
+              })
+            "
             :title="
               mode === 'agent'
-                ? '选择 Agent 或模型；左右滑动切换 Chat'
-                : '选择模型；向左滑动切回 Agent'
+                ? t('chatUi.responder.agentSwipeTitle')
+                : t('chatUi.responder.chatSwipeTitle')
             "
             @click="clickThumb"
             @pointerdown="startDrag"
@@ -337,7 +351,7 @@ onBeforeUnmount(() => {
             <span
               v-if="mode === 'agent' && modified"
               class="modified-dot"
-              aria-label="有未保存修改"
+              :aria-label="t('chatUi.responder.unsavedDotAria')"
             ></span>
             <ChevronUp :size="14" class="chevron shrink-0" :class="{ 'rotate-180': !open }" />
           </button>
@@ -377,7 +391,7 @@ onBeforeUnmount(() => {
           v-if="state === 'loading'"
           class="responder-veil"
           role="status"
-          aria-label="正在加载配置"
+          :aria-label="t('chatUi.responder.loadingConfigAria')"
         >
           <Loader2 :size="14" class="motion-safe:animate-spin" />
         </span>
@@ -385,8 +399,8 @@ onBeforeUnmount(() => {
           v-else-if="state === 'failed'"
           type="button"
           class="responder-veil is-failed"
-          aria-label="重试加载配置"
-          title="配置加载失败，点击重试"
+          :aria-label="t('chatUi.responder.retryConfigAria')"
+          :title="t('chatUi.responder.retryConfigTitle')"
           @click="emit('retry')"
         >
           <RotateCcw :size="14" />

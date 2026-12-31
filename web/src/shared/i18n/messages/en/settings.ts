@@ -1,0 +1,162 @@
+import type { ExactLocaleShape } from '../../types'
+import { zhSettings } from '../zh-CN/settings'
+
+const raw = {
+  'settings.title': 'Settings',
+  'settings.section.account': 'Account',
+  'settings.section.features': 'Features',
+  'settings.section.display': 'Display',
+  'settings.section.channels': 'Channels',
+  'settings.section.models': 'Models',
+  'settings.section.agents': 'Agents',
+  'settings.section.search': 'Web Search',
+  'settings.section.devices': 'My Devices',
+  'settings.section.usage': 'Usage',
+  'settings.channelsExhausted': 'Out of credits',
+  'settings.notLoggedIn': 'Not signed in',
+  'settings.clickToLogin': 'Click to sign in',
+  'settings.login': 'Sign in',
+  'settings.logout': 'Sign out',
+  'settings.localUser': 'Local user',
+  'settings.multiUserAuthDisabled': 'Multi-user authentication is disabled',
+  'settings.forceRefresh': 'Force refresh to latest version',
+  'settings.changeAvatar': 'Change avatar',
+  'settings.uploadingAvatar': 'Uploading avatar…',
+  'settings.avatarFormatError': 'Only PNG, JPEG, GIF, and WebP formats are supported',
+  'settings.avatarSizeError': 'File size must not exceed 5 MB',
+  'settings.avatarUploadFailed': 'Upload failed. Please try again.',
+  'settings.display.groupAppearance': 'Appearance',
+  'settings.display.groupReading': 'Reading',
+  'settings.display.groupTools': 'Tool Calls',
+  'settings.display.theme': 'Theme',
+  'settings.display.language': 'Language',
+  'settings.display.languageSystem': 'System',
+  'settings.display.languageZhCN': '简体中文',
+  'settings.display.languageEn': 'English',
+  'settings.display.accentColor': 'Accent color',
+  'settings.display.secondaryLongContent': 'Secondary long content',
+  'settings.display.secondaryLongContentDesc':
+    'How auxiliary sections like reasoning expand by default',
+  'settings.display.alwaysExpand': 'Expand',
+  'settings.display.autoCollapse': 'Auto-collapse',
+  'settings.display.reasoningHeader': 'Reasoning header',
+  'settings.display.compact': 'Compact',
+  'settings.display.withHeader': 'Titled',
+  'settings.display.timestamp': 'Message timestamps',
+  'settings.display.lightStyle': 'Light surface',
+  'settings.display.lightClear': 'Clear',
+  'settings.display.lightClassic': 'Classic',
+  'settings.display.shadow': 'Surface shadows',
+  'settings.display.mobileStyle': 'Mobile layout',
+  'settings.display.immersive': 'Immersive',
+  'settings.display.card': 'Card',
+  'settings.display.conversationList': 'Conversation list',
+  'settings.display.conversationListDesc': 'Compact mode shows a single line per session',
+  'settings.display.standard': 'Standard',
+  'settings.display.dense': 'Compact',
+  'settings.display.subagentConversations': 'Sub-agent sessions',
+  'settings.display.subagentConversationsDesc':
+    'Whether sessions spawned by agents appear in the list',
+  'settings.display.show': 'Show',
+  'settings.display.hide': 'Hide',
+  'settings.display.runningStyle': 'Active run indicator',
+  'settings.display.runningStyleDesc':
+    'Indicate active runs with an avatar halo or a standard spinner',
+  'settings.display.halo': 'Halo',
+  'settings.display.spinner': 'Spinner',
+  'settings.display.conversationPeek': 'Peeking active chat',
+  'settings.display.conversationPeekDesc':
+    'On mobile, keep the active chat peeking on the right edge of the list for one-tap return',
+  'settings.display.fileInspectorStyle': 'File preview surface',
+  'settings.display.fileInspectorInset': 'Inset card',
+  'settings.display.fileInspectorTapered': 'Tapered seam',
+  'settings.display.toolCallStyle': 'Tool call style',
+  'settings.display.classic': 'Classic',
+  'settings.display.mergeToolCalls': 'Merge tool calls',
+  'settings.display.mergeToolCallsDesc': 'Group consecutive tool calls into a single summary',
+  'settings.display.autoExpandStreamingTools': 'Auto-expand active tools',
+  'settings.display.autoExpandStreamingToolsDesc':
+    'Expand trailing active tool calls while running and collapse them once completed',
+
+  // Features & Routing subpage
+  'settings.features.pageTitle': 'Features',
+  'settings.features.routingPageTitle': 'Channel Switching & Routing',
+  'settings.features.groupAi': 'Intelligence & Capabilities',
+  'settings.features.agentMemory': 'Agent Memory',
+  'settings.features.agentMemoryDesc': 'Remember your preferences and key context across chats.',
+  'settings.features.titleSummary': 'Auto Title Summary',
+  'settings.features.titleSummaryDesc':
+    'Generate a title after the first turn and update it as the topic evolves.',
+  'settings.features.groupRouting': 'Channels & Routing',
+  'settings.features.routingEntryTitle': 'Channel Switching & Routing',
+  'settings.features.routingEntryDesc':
+    'Failover mode, cache stickiness, and first-token timeout defaults',
+  'settings.features.manualSwitch': 'Manual',
+  'settings.features.autoSwitch': 'Automatic',
+  'settings.features.groupDevice': 'This Device',
+  'settings.features.systemNotifications': 'System notifications',
+  'settings.features.systemNotificationsDesc':
+    'Notify when a task finishes, asks a question, or needs approval (muted while viewing that chat). Applies to this device while the page stays open.',
+  'settings.features.externalLinks': 'External links',
+  'settings.features.externalLinksDesc':
+    'Whether links to other sites open in a new tab or replace this page. Applies to this device only.',
+  'settings.features.externalLinksDesktopVeil':
+    'In this app window, external links always open in your default browser.',
+  'settings.features.newTab': 'New tab',
+  'settings.features.currentTab': 'Current tab',
+  'settings.features.saveFailed': 'Failed to save setting. Please try again.',
+  'settings.features.notifPermissionFailed':
+    'Failed to request notification permission. Please try again.',
+  'settings.features.notifUnsupportedDesktop':
+    'System notifications are not supported on this computer',
+  'settings.features.notifUnsupportedBrowser':
+    'Notifications are not supported in this browser; on iPhone, add Mochy to your Home Screen first',
+  'settings.features.notifDeniedDesktop':
+    'Notifications are blocked by the OS. Allow Mochy in System Settings → Notifications',
+  'settings.features.notifDeniedBrowser':
+    'Notifications are blocked by your browser. Allow them in site settings',
+  'settings.features.failoverGroup': 'Failover',
+  'settings.features.channelSwitch': 'Channel switching',
+  'settings.features.channelSwitchDesc':
+    'Retry on the current channel first, then switch to the next channel once retries are exhausted.',
+  'settings.features.auto': 'Auto',
+  'settings.features.manual': 'Manual',
+
+  // Web search & fetch settings
+  'settings.search.loading': 'Loading',
+  'settings.search.methodTitle': 'Search method',
+  'settings.search.methodAuto': 'Auto',
+  'settings.search.methodAutoHint':
+    'Use the deployment search provider, or fall back to built-in model search',
+  'settings.search.methodModel': 'Model search',
+  'settings.search.methodModelHint': 'Search using a specific model’s built-in web search',
+  'settings.search.methodProvider': 'Search provider',
+  'settings.search.methodProviderHint': 'Use a hosted search provider with your own API key',
+  'settings.search.modelTitle': 'Search model',
+  'settings.search.currentChatModel': 'Current chat model',
+  'settings.search.modelDeleted': 'Selected model was deleted. Please choose another.',
+  'settings.search.providerTitle': 'Search provider',
+  'settings.search.fetchMethodTitle': 'Fetch method',
+  'settings.search.fetchAutoHint':
+    'Use the deployment fetch provider, or fetch pages directly from the server',
+  'settings.search.fetchDirect': 'Direct fetch',
+  'settings.search.fetchDirectHint': 'Always fetch web pages directly from the server',
+  'settings.search.fetchProvider': 'Fetch provider',
+  'settings.search.fetchProviderHint': 'Use a hosted fetch provider with your own API key',
+  'settings.search.deploymentDefault': 'Deployment default: {provider}',
+  'settings.search.deploymentSearchNone':
+    'No default provider configured; Auto will use the current chat model’s built-in search',
+  'settings.search.deploymentFetchNone':
+    'No fetch provider configured; Auto will fetch directly from the server',
+  'settings.search.keySaved': 'Saved',
+  'settings.search.keyReplacePlaceholder': 'Enter a new key to replace',
+  'settings.search.keyPastePlaceholder': 'Paste API key',
+  'settings.search.save': 'Save',
+  'settings.search.clear': 'Clear',
+  'settings.search.keyMissing': 'No API key saved for {provider}',
+  'settings.search.chooseProviderFirst': 'Select a provider first',
+  'settings.search.saveFailed': 'Failed to save',
+  'settings.search.loadFailed': 'Failed to load search settings',
+} as const
+
+export const enSettings: ExactLocaleShape<typeof zhSettings, typeof raw> = raw

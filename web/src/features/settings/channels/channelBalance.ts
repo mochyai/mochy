@@ -6,6 +6,7 @@ import {
   type OfficialChannel,
 } from '@/features/provider/types'
 import { tokensLabel } from '@/features/settings/models/modelRules'
+import { t } from '@/shared/i18n'
 
 const SYMBOLS: Record<string, string> = { CNY: '¥', USD: '$' }
 const isSpendKind = (k: ChannelBalance['kind']) => k === 'month_used' || k === 'total_used'
@@ -33,10 +34,10 @@ export const balanceLow = (b: ChannelBalance) =>
 /** A balance in a few words: 余额 ¥79.37, Key 剩余 $7.60, 本月已用 $2.40, 累计已用 $12.40. */
 export const balanceSegment = (b: ChannelBalance) => {
   const amount = money(b.amount, b.currency)
-  if (b.kind === 'account') return `余额 ${amount}`
-  if (b.kind === 'key_remaining') return `Key 剩余 ${amount}`
-  if (b.kind === 'total_used') return `累计已用 ${amount}`
-  return `本月已用 ${amount}`
+  if (b.kind === 'account') return t('settings.channels.balanceAccountSeg', { amount })
+  if (b.kind === 'key_remaining') return t('settings.channels.balanceKeyRemSeg', { amount })
+  if (b.kind === 'total_used') return t('settings.channels.balanceTotalUsedSeg', { amount })
+  return t('settings.channels.balanceMonthUsedSeg', { amount })
 }
 
 /** The server's own channel's balance as any channel's: an account in its display currency (default CNY), spent when used up. */
@@ -65,7 +66,11 @@ export const rowBalance = (b: ChannelBalance): RowBalance | undefined => {
   if (isSpendKind(b.kind)) return undefined
   const text = money(b.amount, b.currency)
   const low = balanceLow(b)
-  return { text, low, label: low ? `余额不足 ${text}` : balanceSegment(b) }
+  return {
+    text,
+    low,
+    label: low ? t('settings.channels.balanceLowLabel', { amount: text }) : balanceSegment(b),
+  }
 }
 
 /**
@@ -74,20 +79,22 @@ export const rowBalance = (b: ChannelBalance): RowBalance | undefined => {
  */
 export const balanceTitle = (adapter: string | undefined, b: ChannelBalance | null) => {
   if (b) {
-    if (b.kind === 'month_used') return '本月已用'
-    if (b.kind === 'total_used') return '累计已用'
-    if (b.kind === 'key_remaining') return 'Key 剩余额度'
-    return '账户余额'
+    if (b.kind === 'month_used') return t('settings.channels.balanceTitleMonth')
+    if (b.kind === 'total_used') return t('settings.channels.balanceTitleTotal')
+    if (b.kind === 'key_remaining') return t('settings.channels.balanceTitleKey')
+    return t('settings.channels.balanceTitleAccount')
   }
-  return adapter && KEY_SCOPED_ADAPTERS.has(adapter) ? 'Key 剩余额度' : '账户余额'
+  return adapter && KEY_SCOPED_ADAPTERS.has(adapter)
+    ? t('settings.channels.balanceTitleKey')
+    : t('settings.channels.balanceTitleAccount')
 }
 
 /** How long ago a read was, in a few words. */
 export const agoText = (ms: number) => {
   const minutes = Math.floor(ms / 60000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  return `${Math.floor(minutes / 60)} 小时前`
+  if (minutes < 1) return t('settings.channels.agoJustNow')
+  if (minutes < 60) return t('settings.channels.agoMinutes', { count: minutes })
+  return t('settings.channels.agoHours', { count: Math.floor(minutes / 60) })
 }
 
 const price = (n: number, currency = 'USD') => `${currencySymbol(currency)}${+n.toPrecision(3)}`
@@ -95,11 +102,18 @@ const price = (n: number, currency = 'USD') => `${currencySymbol(currency)}${+n.
 /** What a listed model says of itself, in one line: its window and its price; '' for nothing. */
 export const modelMeta = (m: ChannelModel) => {
   const parts: string[] = []
-  if (m.contextWindow) parts.push(`${tokensLabel(m.contextWindow)} 上下文`)
-  if (m.free || (m.priceIn === 0 && m.priceOut === 0)) parts.push('免费')
+  if (m.contextWindow)
+    parts.push(t('settings.channels.modelMetaContext', { window: tokensLabel(m.contextWindow) }))
+  if (m.free || (m.priceIn === 0 && m.priceOut === 0))
+    parts.push(t('settings.channels.modelMetaFree'))
   else if (m.priceIn !== undefined && m.priceOut !== undefined) {
     const currency = m.priceCurrency || 'USD'
-    parts.push(`${price(m.priceIn, currency)} / ${price(m.priceOut, currency)} 每百万 tokens`)
+    parts.push(
+      t('settings.channels.modelMetaPrice', {
+        inPrice: price(m.priceIn, currency),
+        outPrice: price(m.priceOut, currency),
+      })
+    )
   }
   return parts.join(' · ')
 }

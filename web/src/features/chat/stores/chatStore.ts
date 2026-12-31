@@ -9,6 +9,7 @@ import {
   type Ref,
 } from 'vue'
 import { defineStore } from 'pinia'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import type {
   Conversation,
@@ -334,7 +335,7 @@ export const useChatStore = defineStore('chat', () => {
     id ? runs.get(id)?.timing : undefined
   const finishLocalRun = (conversationId: string) => {
     for (const message of messages.value[conversationId] ?? []) {
-      message.retryHint = undefined
+      message.retryInfo = undefined
       if (message.role === 'assistant') message.streamConnected = false
       for (const tool of message.tool_calls ?? []) {
         tool.awaitingResult = false
@@ -452,7 +453,7 @@ export const useChatStore = defineStore('chat', () => {
         ...Object.keys(composerRestores.value),
         ...Object.keys(inboxComposerDrafts.value),
       ])) {
-        inboxErrors.value[id] = '本机暂存空间不足，刷新前请确认排队状态'
+        inboxErrors.value[id] = t('chat.error.storageFullInbox')
       }
     }
   }

@@ -2,18 +2,18 @@
   <!-- The model memory is extracted and consolidated with. The caller gives the row's
        layout; this fills it. With memory off the row stays in place, veiled. -->
   <div class="min-w-0">
-    <span id="memory-model-label" class="text-sm" :class="veiled ? 'text-ink-3' : 'text-ink'"
-      >记忆模型</span
-    >
+    <span id="memory-model-label" class="text-sm" :class="veiled ? 'text-ink-3' : 'text-ink'">{{
+      t('settings.memoryModel.title')
+    }}</span>
     <!-- Both lines share one cell and the hidden one keeps its room: on a phone the
          description wraps, and turning memory on or off must move nothing below. -->
     <p class="mt-1 grid max-w-md text-xs">
       <span class="col-start-1 row-start-1 text-ink-2" :style="veiled ? hidden : undefined">{{
         description
       }}</span>
-      <span class="col-start-1 row-start-1 text-ink-3" :style="veiled ? undefined : hidden"
-        >开启记忆后可选</span
-      >
+      <span class="col-start-1 row-start-1 text-ink-3" :style="veiled ? undefined : hidden">{{
+        t('settings.memoryModel.needMemory')
+      }}</span>
     </p>
     <p v-if="problem" class="mt-1 flex items-center gap-1 text-xs ms-warn">
       <AlertCircle :size="12" class="shrink-0" aria-hidden="true" />
@@ -21,7 +21,7 @@
     </p>
     <p v-if="retryClock" class="mt-1 flex items-center gap-1 text-xs ms-warn">
       <AlertCircle :size="12" class="shrink-0" aria-hidden="true" />
-      <span>记忆整理暂停中，将于 {{ retryClock }} 自动重试</span>
+      <span>{{ t('settings.memoryModel.retryAt', { time: retryClock }) }}</span>
     </p>
   </div>
   <button
@@ -51,6 +51,7 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { AlertCircle, ChevronRight } from '@/shared/icons'
+import { locale, t } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { modelNameOf } from '@/features/settings/agents/agentRules'
 import { useModelWorld } from '@/features/settings/models/useModelWorld'
@@ -80,21 +81,29 @@ const defaultName = computed(() =>
   memoryDefaultModel.value ? modelNameOf(world.value, memoryDefaultModel.value) : ''
 )
 const shown = computed(() =>
-  memoryModel.value ? modelNameOf(world.value, memoryModel.value) : '默认'
+  memoryModel.value
+    ? modelNameOf(world.value, memoryModel.value)
+    : t('settings.memoryModel.default')
 )
 const description = computed(() =>
   defaultName.value
-    ? `不选时用默认模型（${defaultName.value}）。`
-    : '不选时跟随各对话最后使用的模型。'
+    ? t('settings.memoryModel.descWithDefault', { name: defaultName.value })
+    : t('settings.memoryModel.descFollowChat')
 )
 const emptyLabel = computed(() =>
-  defaultName.value ? `默认（${defaultName.value}）` : '默认（跟随对话模型）'
+  defaultName.value
+    ? t('settings.memoryModel.emptyWithDefault', { name: defaultName.value })
+    : t('settings.memoryModel.emptyFollowChat')
 )
 const retryClock = computed(() => {
   if (veiled.value || !memoryRetryAt.value) return ''
   const at = new Date(memoryRetryAt.value)
   if (Number.isNaN(at.getTime())) return ''
-  return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return at.toLocaleTimeString(locale.value, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
 })
 
 const picking = ref(false)

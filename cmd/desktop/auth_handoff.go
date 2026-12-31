@@ -30,30 +30,48 @@ const (
 )
 
 const authStatusCardHead = `<!doctype html>
-<html lang="zh-CN">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mochy</title>
 <style>
   :root{color-scheme:light dark;--bg:#ededf1;--canvas:var(--bg);--card:#fff;--fg:#111827;--muted:#6b7280;--border:#e5e7eb}
   @media(prefers-color-scheme:dark){:root{--bg:#0d0d0e;--canvas:var(--bg);--card:#171a21;--fg:#f3f4f6;--muted:#9ca3af;--border:#2a2f3a}}
-  body{margin:0;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:calc(24px + var(--desktop-top-strip, 0px)) 24px 24px}
+  body{margin:0;min-height:100vh;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;padding:calc(24px + var(--desktop-top-strip, 0px)) 24px 24px}
   .card{max-width:360px;width:100%;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;text-align:center}
   h1{margin:0 0 8px;font-size:18px}p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
 </style>
 </head>`
 
-const authCallbackDoneHTML = authStatusCardHead + `
+var authCallbackDoneTmpl = template.Must(template.New("auth-callback-done").Parse(authStatusCardHead + `
 <body>
-  <main class="card"><h1>已登录 Mochy</h1><p>已登录 Mochy，正在返回桌面客户端，可关闭此标签页。</p></main>
+  <main class="card"><h1>{{.Title}}</h1><p>{{.Body}}</p></main>
   <script>try{window.close();}catch(_){}</script>
 </body>
-</html>`
+</html>`))
+
+func authCallbackHTML(loc desktopLocale) string {
+	cp := copyForLocale(loc)
+	var b strings.Builder
+	if err := authCallbackDoneTmpl.Execute(&b, struct {
+		Lang  string
+		Title string
+		Body  string
+	}{
+		Lang:  cp.Lang,
+		Title: cp.AuthDoneTitle,
+		Body:  cp.AuthDoneBody,
+	}); err != nil {
+		slog.Warn("desktop: render auth callback page", "err", err)
+	}
+	return b.String()
+}
 
 // authHandoffManager coordinates at most one active system-browser OIDC login
 // attempt over an ephemeral 127.0.0.1 loopback listener with PKCE S256.
 type authHandoffManager struct {
 	http            *http.Client
 	listen          func() (net.Listener, error)
+	currentLocale   func() desktopLocale
 	openBrowser     func(context.Context, string) error
 	callbackTimeout time.Duration
 	onComplete      func(webURL, handoff, verifier string)
@@ -66,13 +84,22 @@ type authHandoffManager struct {
 	lastFallbackURL string
 }
 
+func (m *authHandoffManager) locale() desktopLocale {
+	if m.currentLocale != nil {
+		return m.currentLocale()
+	}
+	return localeEn
+}
+
 func newAuthHandoffManager(
+	currentLocale func() desktopLocale,
 	openBrowser func(context.Context, string) error,
 	onComplete func(webURL, handoff, verifier string),
 ) *authHandoffManager {
 	return &authHandoffManager{
 		http:            &http.Client{Timeout: authStartTimeout},
 		listen:          func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
+		currentLocale:   currentLocale,
 		openBrowser:     openBrowser,
 		callbackTimeout: authCallbackTimeout,
 		onComplete:      onComplete,
@@ -248,7 +275,7 @@ func (m *authHandoffManager) start(parent context.Context, webURL, returnTo, fal
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.WriteHeader(http.StatusOK)
-		if _, werr := io.WriteString(w, authCallbackDoneHTML); werr != nil {
+		if _, werr := io.WriteString(w, authCallbackHTML(m.locale())); werr != nil {
 			slog.Warn("desktop: write auth callback page", "err", werr)
 		}
 		once.Do(func() { handoffCh <- handoff })
@@ -349,30 +376,39 @@ func (m *authHandoffManager) requestAuthorizeURL(parent context.Context, webURL 
 var authCompleteFormTmpl = template.Must(template.New("auth-complete-form").Parse(authStatusCardHead + `
 <body>
   <main class="card">
-    <h1>正在完成登录…</h1>
-    <p>正在安全建立桌面会话，请稍候。</p>
+    <h1>{{.Heading}}</h1>
+    <p>{{.Body}}</p>
     <form id="auth-complete-form" method="POST" action="{{.ActionURL}}">
       <input type="hidden" name="handoff" value="{{.Handoff}}">
       <input type="hidden" name="verifier" value="{{.Verifier}}">
-      <noscript><button type="submit">继续</button></noscript>
+      <noscript><button type="submit">{{.ContinueLabel}}</button></noscript>
     </form>
   </main>
   <script>document.getElementById('auth-complete-form').submit();</script>
 </body>
 </html>`))
 
-// renderAuthCompleteForm renders a minimal one-time auto-submitting POST form
-// that sends handoff and verifier strictly in the request body.
-func renderAuthCompleteForm(actionURL, handoff, verifier string) (string, error) {
+// renderAuthCompleteFormForLocale renders a minimal one-time auto-submitting
+// POST form that sends handoff and verifier strictly in the request body.
+func renderAuthCompleteFormForLocale(loc desktopLocale, actionURL, handoff, verifier string) (string, error) {
+	cp := copyForLocale(loc)
 	var b strings.Builder
 	err := authCompleteFormTmpl.Execute(&b, struct {
-		ActionURL string
-		Handoff   string
-		Verifier  string
+		Lang          string
+		Heading       string
+		Body          string
+		ContinueLabel string
+		ActionURL     string
+		Handoff       string
+		Verifier      string
 	}{
-		ActionURL: actionURL,
-		Handoff:   handoff,
-		Verifier:  verifier,
+		Lang:          cp.Lang,
+		Heading:       cp.AuthCompleting,
+		Body:          cp.AuthCompletingBody,
+		ContinueLabel: cp.Continue,
+		ActionURL:     actionURL,
+		Handoff:       handoff,
+		Verifier:      verifier,
 	})
 	if err != nil {
 		return "", fmt.Errorf("render auth complete form: %w", err)

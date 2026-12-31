@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronDown, MessageQuestion } from '@/shared/icons'
 import ToolCallFlipCount from './ToolCallFlipCount.vue'
 
@@ -31,12 +32,12 @@ const state = computed(() =>
 )
 const label = computed(() =>
   props.waiting
-    ? '等待你回应，回到底部'
+    ? t('chatUi.bottom.waiting')
     : props.completed
-      ? '已完成，回到底部'
+      ? t('chatUi.bottom.completed')
       : props.count > 0
-        ? `${props.count} 个新气泡，回到底部`
-        : '回到底部'
+        ? t('chatUi.bottom.newBubbles', { count: props.count })
+        : t('chatUi.bottom.idle')
 )
 </script>
 

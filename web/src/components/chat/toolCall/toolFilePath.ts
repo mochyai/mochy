@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { parseResourceUri } from '@/shared/uri/resourceUri'
 
 const WORKSPACE = '/workspace/'
@@ -13,9 +14,9 @@ export const displayFilePath = (path: string): string => {
 }
 
 /** Short scope badge for resource URIs shown in file tool headers; empty for native paths. */
-export const resourcePathBadge = (path: string): '文件空间' | '会话附件' | '' => {
+export const resourcePathBadge = (path: string): string => {
   const parsed = parseResourceUri(path)
-  if (parsed.kind === 'space') return '文件空间'
-  if (parsed.kind === 'attachment') return '会话附件'
+  if (parsed.kind === 'space') return t('session.panel.fileSpace')
+  if (parsed.kind === 'attachment') return t('session.panel.sessionAttachment')
   return ''
 }

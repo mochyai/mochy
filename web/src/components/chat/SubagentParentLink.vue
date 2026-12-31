@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
+import { t } from '@/shared/i18n'
 import { ArrowLeft } from '@/shared/icons'
 import type { Conversation } from '@/features/chat'
 import { useChatStore } from '@/features/chat/stores/chatStore'
@@ -14,9 +15,11 @@ const router = useRouter()
 
 const parentId = computed(() => props.conversation?.origin?.parent_session_id ?? '')
 const label = computed(
-  () => (props.conversation && subagentStarter(props.conversation, conversations.value)) || '父会话'
+  () =>
+    (props.conversation && subagentStarter(props.conversation, conversations.value)) ||
+    t('chatUi.parent.fallback')
 )
-const hint = computed(() => `返回父会话：${label.value}`)
+const hint = computed(() => t('chatUi.parent.backHint', { title: label.value }))
 </script>
 
 <template>

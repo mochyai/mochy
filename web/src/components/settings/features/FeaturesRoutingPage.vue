@@ -2,20 +2,22 @@
   <div class="ms-body">
     <section class="ms-group" aria-labelledby="features-channel-switch-group">
       <div class="ms-group-head">
-        <h3 id="features-channel-switch-group" class="ms-group-title">失败切换</h3>
+        <h3 id="features-channel-switch-group" class="ms-group-title">
+          {{ t('settings.features.failoverGroup') }}
+        </h3>
       </div>
       <div class="ms-rows">
         <div class="ms-row justify-between gap-4">
           <div class="min-w-0">
-            <span class="text-sm text-ink">渠道切换</span>
+            <span class="text-sm text-ink">{{ t('settings.features.channelSwitch') }}</span>
             <p class="mt-1 max-w-md text-xs text-ink-2">
-              请求失败先在当前渠道重试，重试用完后换下一个渠道。
+              {{ t('settings.features.channelSwitchDesc') }}
             </p>
           </div>
           <PillToggle
             ref="channelSwitchRef"
             class="settings-toggle"
-            aria-label="渠道切换"
+            :aria-label="t('settings.features.channelSwitch')"
             :model-value="manualChannelSwitch"
             :options="channelSwitchOptions"
             @update:model-value="setManualChannelSwitch($event as boolean)"
@@ -35,25 +37,27 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useI18n } from '@/shared/i18n'
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import PillToggle, { type PillOption } from '@/shared/ui/PillToggle.vue'
 import RoutingPolicySection from '../RoutingPolicySection.vue'
 
+const { t } = useI18n()
 const preferenceStore = usePreferenceStore()
 const { manualChannelSwitch } = storeToRefs(preferenceStore)
 
-const channelSwitchOptions: PillOption[] = [
-  { value: false, label: '自动' },
-  { value: true, label: '手动' },
-]
+const channelSwitchOptions = computed<PillOption[]>(() => [
+  { value: false, label: t('settings.features.auto') },
+  { value: true, label: t('settings.features.manual') },
+])
 
 const featureError = ref('')
 const setManualChannelSwitch = (value: boolean) => {
   featureError.value = ''
   void preferenceStore.setManualChannelSwitch(value).catch(() => {
-    featureError.value = '设置保存失败，请重试'
+    featureError.value = t('settings.features.saveFailed')
   })
 }
 

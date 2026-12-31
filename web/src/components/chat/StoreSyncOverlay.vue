@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '@/shared/i18n'
 import { Loader2 } from '@/shared/icons'
 import { useModelCatalogStore, useProviderStore } from '@/features/provider'
 
@@ -6,6 +7,7 @@ import { useModelCatalogStore, useProviderStore } from '@/features/provider'
 // `top` is that surface's header height, keeping the header usable while syncing.
 defineProps<{ top: string }>()
 
+const { t } = useI18n()
 const catalogStore = useModelCatalogStore()
 const providerStore = useProviderStore()
 </script>
@@ -20,6 +22,6 @@ const providerStore = useProviderStore()
     :style="{ top }"
   >
     <Loader2 class="w-5 h-5 animate-spin text-ink-3" aria-hidden="true" />
-    <span class="sr-only">正在同步配置</span>
+    <span class="sr-only">{{ t('layout.syncingConfig') }}</span>
   </div>
 </template>

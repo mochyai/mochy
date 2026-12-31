@@ -10,7 +10,7 @@ import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 
 export interface DeploymentSettingsSection {
   section: string
-  label: string
+  label: string | (() => string)
   icon: Component
   /** Optional short status note rendered with warning emphasis next to the row label. */
   note?: () => string
@@ -21,7 +21,7 @@ export interface DeploymentSettingsSection {
 export interface DeploymentStandalonePage {
   /** Path segment nested under `/chat/` (e.g. 'console' -> '/chat/console/:sub*'). */
   path: string
-  label: string
+  label: string | (() => string)
   icon: Component
   /** Optional calm trailing figure shown beside the external arrow in Settings. */
   meta?: () => string
@@ -31,6 +31,11 @@ export interface DeploymentStandalonePage {
   hidden?: () => boolean
   /** Route-level component (use `() => import(...)` for Vue Router lazy loading & error recovery). */
   component: Component | (() => Promise<Component | { default: Component }>)
+}
+
+/** Resolves a static or reactive extension label. */
+export function resolveExtensionLabel(label: string | (() => string)): string {
+  return typeof label === 'function' ? label() : label
 }
 
 export interface DeploymentUI {

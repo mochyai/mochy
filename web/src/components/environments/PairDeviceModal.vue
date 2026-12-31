@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Copy, Loader2, X } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { getRuntimeApiOrigin } from '@/shared/api/base'
 import BaseDialog from '@/shared/ui/BaseDialog.vue'
 import { fetchDownloadURL } from '@/features/machines/api/machineApi'
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 const PAIR_POLL_MS = 3000
 const PAIR_POLL_MAX = 60
 
+const { t } = useI18n()
 const store = useMachineStore()
 
 type Step = 'code' | 'preview' | 'waiting'
@@ -55,12 +57,12 @@ const loadDownloadURL = async () => {
   try {
     const normalized = normalizePairingUrl(await fetchDownloadURL())
     if (!normalized) {
-      downloadError.value = '读取安装命令失败，请重试'
+      downloadError.value = t('devices.loadCommandFailedRetry')
       return
     }
     downloadURL.value = normalized
   } catch {
-    downloadError.value = '读取安装命令失败，请重试'
+    downloadError.value = t('devices.loadCommandFailedRetry')
   }
 }
 
@@ -166,11 +168,11 @@ onBeforeUnmount(() => {
   <BaseDialog :is-open="isOpen" max-width="md:max-w-md" @close="handleClose">
     <div class="px-5 pt-4 pb-5 space-y-4" data-testid="pair-device-modal">
       <div class="flex items-center justify-between gap-2">
-        <h3 class="text-base font-medium text-ink">添加设备</h3>
+        <h3 class="text-base font-medium text-ink">{{ t('devices.addDevice') }}</h3>
         <button
           type="button"
           class="grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink transition-colors duration-150"
-          aria-label="关闭添加设备"
+          :aria-label="t('devices.closeAddAria')"
           @click="handleClose"
         >
           <X :size="16" />
@@ -180,17 +182,21 @@ onBeforeUnmount(() => {
       <!-- Step 1: Install command + manual fallback pairing code input -->
       <template v-if="step === 'code'">
         <div class="space-y-2 text-xs text-ink-2">
-          <p>在要添加的电脑上打开{{ windowsInstall ? ' PowerShell' : '终端' }}运行：</p>
+          <p>
+            {{ t('devices.runInTerminalPrefix')
+            }}{{ windowsInstall ? t('devices.shellPowerShell') : t('devices.shellTerminal')
+            }}{{ t('devices.runInTerminalModalSuffix') }}
+          </p>
           <p
             v-if="downloadError || (downloadURL && !installCommand)"
             class="text-danger-ink"
             role="alert"
           >
-            {{ downloadError || '读取安装命令失败，请重试' }}
+            {{ downloadError || t('devices.loadCommandFailedRetry') }}
           </p>
           <div v-else-if="!downloadURL" class="flex items-center gap-2 py-2" role="status">
             <Loader2 :size="14" class="animate-spin" />
-            <span>读取安装命令…</span>
+            <span>{{ t('devices.loadingCommand') }}</span>
           </div>
           <div v-else class="flex items-center gap-1 rounded-lg bg-fill-1 pl-3 pr-1">
             <pre
@@ -200,8 +206,8 @@ onBeforeUnmount(() => {
               type="button"
               class="grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-2 hover:text-ink transition-colors duration-150"
               :class="commandCopied ? 'text-ok-ink' : ''"
-              :aria-label="commandCopied ? '已复制' : '复制命令'"
-              :title="commandCopied ? '已复制' : '复制命令'"
+              :aria-label="commandCopied ? t('devices.copied') : t('devices.copyCommand')"
+              :title="commandCopied ? t('devices.copied') : t('devices.copyCommand')"
               data-testid="copy-install-command"
               @click="copyCommand"
             >
@@ -211,8 +217,8 @@ onBeforeUnmount(() => {
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span
-              >运行后自动打开浏览器确认页，已安装则直接运行
-              <code class="font-mono text-ink">mochy</code>。</span
+              >{{ t('devices.modalInstallHintPrefix') }}<code class="font-mono text-ink">mochy</code
+              >{{ t('devices.modalInstallHintSuffix') }}</span
             >
             <button
               type="button"
@@ -227,7 +233,7 @@ onBeforeUnmount(() => {
 
         <form class="space-y-2 pt-1" @submit.prevent="submitCode">
           <label for="env-pair-code" class="block text-xs text-ink-2">
-            浏览器没有打开？在下方输入终端显示的配对码：
+            {{ t('devices.fallbackCodePrompt') }}
           </label>
           <div class="flex items-center gap-2">
             <input
@@ -248,7 +254,7 @@ onBeforeUnmount(() => {
               :disabled="!code.trim() || store.pairBusy"
             >
               <Loader2 v-if="store.pairBusy" :size="14" class="animate-spin" />
-              <span>下一步</span>
+              <span>{{ t('devices.nextStep') }}</span>
             </button>
           </div>
         </form>
@@ -256,34 +262,36 @@ onBeforeUnmount(() => {
 
       <!-- Step 2: Verify real server preview fields & optionally name device -->
       <template v-else-if="step === 'preview' && store.pairPreview">
-        <p class="text-xs text-ink-2">核对与终端一致后确认添加。</p>
+        <p class="text-xs text-ink-2">{{ t('devices.verifyPromptShort') }}</p>
         <p v-if="store.pairViaLink" class="text-xs text-ink" data-testid="pair-link-warning">
-          仅在你刚刚于该电脑运行了 mochy 时确认。确认后，挂载该设备的会话可在此电脑执行命令。
+          {{ t('devices.linkWarningModal') }}
         </p>
         <p
           v-if="store.firstPairBecomesDefault"
           class="text-xs text-ink"
           data-testid="pair-no-sandbox"
         >
-          当前服务端无沙箱，Agent 将默认在这台电脑上执行命令。
+          {{ t('devices.noSandboxNoticeModal') }}
         </p>
 
         <dl
           class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg bg-fill-1 p-3 text-xs"
         >
-          <dt class="text-ink-2">主机名</dt>
+          <dt class="text-ink-2">{{ t('devices.hostname') }}</dt>
           <dd class="truncate font-mono text-ink">{{ store.pairPreview.hostname }}</dd>
-          <dt class="text-ink-2">系统架构</dt>
+          <dt class="text-ink-2">{{ t('devices.systemArch') }}</dt>
           <dd class="text-ink">
             {{ platformLabel(store.pairPreview.os, store.pairPreview.arch) }}
           </dd>
-          <dt class="text-ink-2">设备指纹</dt>
+          <dt class="text-ink-2">{{ t('devices.deviceFingerprint') }}</dt>
           <dd class="break-all font-mono text-ink">{{ store.pairPreview.fingerprint }}</dd>
         </dl>
 
         <form class="space-y-3" @submit.prevent="submitConfirm">
           <div class="space-y-1.5">
-            <label for="env-pair-name" class="block text-xs text-ink-2">设备名称（可选）</label>
+            <label for="env-pair-name" class="block text-xs text-ink-2">{{
+              t('devices.deviceNameOptional')
+            }}</label>
             <input
               id="env-pair-name"
               v-model="pairName"
@@ -294,10 +302,12 @@ onBeforeUnmount(() => {
             />
           </div>
           <div class="flex flex-col-reverse gap-2 md:flex-row md:justify-end">
-            <button type="button" class="ms-btn ms-btn-quiet" @click="backToCode">上一步</button>
+            <button type="button" class="ms-btn ms-btn-quiet" @click="backToCode">
+              {{ t('devices.prevStep') }}
+            </button>
             <button type="submit" class="ms-btn ms-btn-primary" :disabled="store.pairBusy">
               <Loader2 v-if="store.pairBusy" :size="14" class="animate-spin" />
-              <span>确认添加</span>
+              <span>{{ t('devices.confirmAdd') }}</span>
             </button>
           </div>
         </form>
@@ -308,12 +318,12 @@ onBeforeUnmount(() => {
         <Loader2 :size="18" class="mt-0.5 shrink-0 animate-spin text-accent-ink" />
         <div class="space-y-1">
           <template v-if="store.pairViaLink">
-            <p class="text-sm font-medium text-ink">正在连接…</p>
-            <p class="text-xs text-ink-2">连接后设备会自动出现在列表中。</p>
+            <p class="text-sm font-medium text-ink">{{ t('devices.connecting') }}</p>
+            <p class="text-xs text-ink-2">{{ t('devices.connectingHintModal') }}</p>
           </template>
           <template v-else>
-            <p class="text-sm font-medium text-ink">请在电脑终端输入 y 确认配对</p>
-            <p class="text-xs text-ink-2">确认后设备会自动出现在列表中。</p>
+            <p class="text-sm font-medium text-ink">{{ t('devices.confirmInTerminalModal') }}</p>
+            <p class="text-xs text-ink-2">{{ t('devices.confirmInTerminalModalHint') }}</p>
           </template>
         </div>
       </div>

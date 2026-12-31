@@ -7,7 +7,7 @@
         v-if="showBack"
         type="button"
         class="header-chip grid place-items-center w-11 h-11 rounded-full text-ink-2 hover:text-ink hover:bg-fill-1 transition-colors duration-150 shrink-0"
-        :aria-label="backLabel ? `返回${backLabel}` : '返回'"
+        :aria-label="backLabel ? t('common.backTo', { target: backLabel }) : t('common.back')"
         @click="$emit('back')"
       >
         <ChevronLeft class="w-5 h-5" />
@@ -23,8 +23,11 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/shared/i18n'
 import { ChevronLeft } from '@/shared/icons'
 
 defineProps<{ title: string; showBack: boolean; backLabel?: string; safeTop?: boolean }>()
 defineEmits<{ (e: 'back'): void }>()
+
+const { t } = useI18n()
 </script>

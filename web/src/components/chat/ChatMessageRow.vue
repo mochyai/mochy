@@ -9,6 +9,7 @@
 // EnterGroup gives each item transition hooks, and Vue always updates a component that
 // carries them, so the item must be an element for the row inside it to be skipped.
 import { useTemplateRef, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { ChevronDown, ChevronUp } from '@/shared/icons'
 import type { ComposerLimits, ImageAttachment, Message, MessageBranchInfo } from '@/features/chat'
 import ChatInput from './ChatInput.vue'
@@ -103,7 +104,7 @@ const FOLDED_STYLE = { display: 'none' } as const
       :to="{ name: 'conversation', params: { id: message.fromSessionId } }"
       class="block text-right text-xs text-primary"
       @click.stop
-      >来自会话 {{ message.fromSessionId }}</RouterLink
+      >{{ t('chatUi.row.fromSession', { id: message.fromSessionId }) }}</RouterLink
     >
     <button
       v-if="headsSuperseded"
@@ -115,7 +116,7 @@ const FOLDED_STYLE = { display: 'none' } as const
     >
       <ChevronDown v-if="folded" class="w-3 h-3" />
       <ChevronUp v-else class="w-3 h-3" />
-      <span>{{ folded ? '已中断的输出' : '收起' }}</span>
+      <span>{{ folded ? t('chatUi.row.interruptedOutput') : t('chatUi.row.collapse') }}</span>
     </button>
     <div v-if="editing && !sharing" class="flex w-full justify-end">
       <ChatInput

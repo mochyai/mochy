@@ -1,6 +1,7 @@
 // Channel-side helpers for ModelDetailPage: reading a channel's remote model list for
 // new-model channel bindings, and probing bound channels for context_window / max_output.
 import { computed, reactive, ref, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   bindingKey,
   fetchProviderModels,
@@ -78,11 +79,29 @@ export function useModelChannelTools(options: {
   })
 
   const probingLimits = ref(false)
-  const probeStatus = ref('')
+  const probeOutcome = ref<
+    { kind: 'filled'; name: string; window: string } | { kind: 'empty' } | null
+  >(null)
+  const probeStatus = computed({
+    get: () => {
+      const outcome = probeOutcome.value
+      if (!outcome) return ''
+      if (outcome.kind === 'filled') {
+        return t('settings.models.probeSuccess', {
+          name: outcome.name,
+          window: outcome.window,
+        })
+      }
+      return t('settings.models.probeNotReturned')
+    },
+    set: (value: string) => {
+      if (!value) probeOutcome.value = null
+    },
+  })
   const probeFromChannels = async () => {
     if (probingLimits.value || !probeableChannels.value.length) return
     probingLimits.value = true
-    probeStatus.value = ''
+    probeOutcome.value = null
     try {
       for (const { provider, apiId } of probeableChannels.value) {
         try {
@@ -98,14 +117,18 @@ export function useModelChannelTools(options: {
               tokensInputValue(match.contextWindow),
               match.maxOutput || undefined
             )
-            probeStatus.value = `已从「${provider.name}」填入 ${tokensLabel(match.contextWindow)}，点击保存生效。`
+            probeOutcome.value = {
+              kind: 'filled',
+              name: provider.name,
+              window: tokensLabel(match.contextWindow),
+            }
             return
           }
         } catch {
           // Try the next bound channel.
         }
       }
-      probeStatus.value = '已绑定渠道未返回上下文窗口信息，可手动填写。'
+      probeOutcome.value = { kind: 'empty' }
     } finally {
       probingLimits.value = false
     }

@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { monitorEndLabels, type Monitor } from '@/features/chat/composables/monitors'
 import { monitorCadence, monitorSchedule } from '@/features/chat/utils/monitorSchedule'
 
@@ -28,8 +29,14 @@ export function monitorRows(
   const ended: MonitorRow[] = []
   for (const m of monitors) {
     // A stream's command is what it follows, not a check; its cadence says it is a stream.
-    const command = m.stream ? '' : m.has_command ? '带检查命令' : '无检查命令'
-    const facts = [command, `已触发 ${m.fires} 次`].filter(Boolean).join(' · ')
+    const command = m.stream
+      ? ''
+      : m.has_command
+        ? t('session.panel.monitorWithCmd')
+        : t('session.panel.monitorNoCmd')
+    const facts = [command, t('session.panel.monitorFires', { count: m.fires })]
+      .filter(Boolean)
+      .join(' · ')
     const row = {
       id: m.id,
       // The server requires a description; an id still names a row without one.
@@ -42,7 +49,11 @@ export function monitorRows(
       active.push({
         ...row,
         schedule: monitorSchedule(m, now),
-        detail: stopping ? '正在取消…' : cancelFailed ? '取消失败，请重试' : facts,
+        detail: stopping
+          ? t('session.panel.cancelling')
+          : cancelFailed
+            ? t('session.panel.cancelFailed')
+            : facts,
         cancelFailed,
         active: true,
         stopping,

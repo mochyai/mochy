@@ -613,7 +613,16 @@ func TestBuildWindowOptionsPerOS(t *testing.T) {
 			if !strings.Contains(opts.JS, "window.navigation") || !strings.Contains(opts.JS, "__mochyAllowLoginNav") || strings.Contains(opts.JS, "setTimeout") {
 				t.Fatalf("windows opts.JS must be timer-free doc-start nav guard: %q", opts.JS)
 			}
-			if opts.URL != "" || !strings.Contains(opts.HTML, "#0d0d0e") || opts.JS != windowsNavGuardJS {
+			if !strings.Contains(opts.JS, "__mochyDesktopLocale") || !strings.Contains(opts.JS, "https://mochy.example.com") {
+				t.Fatalf("windows opts.JS must seed __mochyDesktopLocale for app origin before first paint: %q", opts.JS)
+			}
+			if !strings.Contains(opts.JS, "sessionStorage.getItem('mochy:desktop-locale')") {
+				t.Fatalf("windows opts.JS must prefer sessionStorage locale across reloads: %q", opts.JS)
+			}
+			if !strings.Contains(windowFrameScriptFn, "sessionStorage.setItem('mochy:desktop-locale'") {
+				t.Fatalf("window_chrome.js must mirror desktop locale into sessionStorage")
+			}
+			if opts.URL != "" || !strings.Contains(opts.HTML, "#0d0d0e") || !strings.HasSuffix(opts.JS, windowsNavGuardJS) {
 				t.Fatalf("windows URL bootstrap opts = (URL=%q HTML=%q JS=%v)", opts.URL, opts.HTML, opts.JS != "")
 			}
 		}

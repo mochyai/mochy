@@ -1,33 +1,36 @@
 import { useModelCatalogStore } from '@/features/provider'
+import { t } from '@/shared/i18n'
 import type { PageResolver } from '../pages'
 import ModelsPage from './ModelsPage.vue'
 import ModelDetailPage from './ModelDetailPage.vue'
 
-/** 模型's pages: the list; 添加模型 (new); a model (its id). */
+/** Model pages: list, add model (new), or a model by id. */
 export function useModelPages(): PageResolver {
   const catalog = useModelCatalogStore()
   return ([id]) => {
+    const modelsTitle = t('settings.models.pageTitle')
+    const addTitle = t('settings.models.addModel')
     if (!id)
       return {
         key: 'models',
-        title: '模型',
+        title: modelsTitle,
         depth: 1,
         component: ModelsPage,
-        add: { label: '添加模型', to: ['new'] },
+        add: { label: addTitle, to: ['new'] },
       }
     if (id === 'new')
       return {
         key: 'models/new',
-        title: '添加模型',
+        title: addTitle,
         depth: 2,
-        backLabel: '模型',
+        backLabel: modelsTitle,
         component: ModelDetailPage,
       }
     return {
       key: `models/${id}`,
       title: catalog.getModelById(id)?.name ?? id,
       depth: 2,
-      backLabel: '模型',
+      backLabel: modelsTitle,
       component: ModelDetailPage,
       props: { id },
     }

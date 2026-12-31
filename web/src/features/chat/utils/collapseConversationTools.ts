@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import type { ConversationMapNode } from './conversationMapLayout'
 
 const hasToolImages = (node: ConversationMapNode) =>
@@ -57,7 +58,10 @@ export function collapseConversationTools(nodes: ConversationMapNode[]): Convers
       orderTimestamp: order(node),
       ...(isToolOnly(end)
         ? {
-            summary: `${tools.length} 次工具调用 · ${[...new Set(tools.map((tool) => tool.name))].join(' · ')}`,
+            summary: t('chat.map.toolCallSummary', {
+              count: tools.length,
+              names: [...new Set(tools.map((tool) => tool.name))].join(' · '),
+            }),
             message: { ...end.message, tool_calls: tools },
           }
         : {}),

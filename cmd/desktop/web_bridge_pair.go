@@ -350,7 +350,7 @@ func (w *windows) onNavigationFinished(win application.Window) {
 func (w *windows) handleRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
 	w.ensureWindowRuntimeReady(win)
 	if act, ok := parseFrameAction(message, w.windowFrameToken(win), originInfo); ok {
-		w.handleFrameAction(win, act)
+		w.handleFrameAction(win, act, originInfo)
 		return
 	}
 	w.mu.Lock()

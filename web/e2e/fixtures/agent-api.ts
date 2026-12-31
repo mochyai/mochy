@@ -620,8 +620,7 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
       })
     if (path === '/environments/terminal-container/files')
       return route.fulfill({ json: { entries: [], current_path: '/' } })
-    if (path === '/environments/terminal-container/previews')
-      return route.fulfill({ json: { previews: [] } })
+    if (path === '/environments/terminal-container/previews') return route.fulfill({ json: [] })
     if (path === '/environments')
       return route.fulfill({
         json: [
@@ -652,4 +651,20 @@ export async function installAgentApi(page: Page, models?: { id: string }[]) {
   // histories is what the history reads serve. A spec that admits runs itself appends
   // its turns there, as the server stores them, because the client re-reads at run end.
   return Object.assign(state, { histories })
+}
+
+export async function installSettingsApi(page: Page) {
+  const api = await installAgentApi(page)
+  await page.route(/\/api\/(channels|models)\/presets/, (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/routing-policy', (route) =>
+    route.fulfill({
+      json: {
+        sticky_ttl_sec: 300,
+        slow_ttft_sec: 60,
+        slow_ttft_auto: false,
+        first_frame_timeout_sec: 300,
+      },
+    })
+  )
+  return api
 }

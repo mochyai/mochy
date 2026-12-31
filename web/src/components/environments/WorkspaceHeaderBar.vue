@@ -13,6 +13,7 @@ import {
   SquareTerminal,
   Trash2,
 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { focusFirstMenuItem, handleMenuKeydown } from '@/shared/lib/menuKeyboard'
 
 defineProps<{
@@ -37,6 +38,7 @@ const emit = defineEmits<{
   menuAction: [action: 'rename' | 'spec' | 'startup' | 'create' | 'delete']
 }>()
 
+const { t } = useI18n()
 const menuOpen = ref(false)
 const menuTriggerId = useId()
 const menuTriggerRef = ref<HTMLButtonElement | null>(null)
@@ -76,7 +78,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
         v-if="mobile"
         type="button"
         class="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-fill-1 hover:text-ink"
-        aria-label="返回环境列表"
+        :aria-label="t('env.backToListAria')"
         @click="emit('back')"
       >
         <ChevronLeft :size="20" aria-hidden="true" />
@@ -84,8 +86,8 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="truncate text-lg font-medium text-ink">{{ name }}</h2>
-          <span v-if="showDefaultChip" class="ms-chip">默认</span>
-          <span v-if="isEphemeral" class="ms-chip">临时环境</span>
+          <span v-if="showDefaultChip" class="ms-chip">{{ t('env.defaultChip') }}</span>
+          <span v-if="isEphemeral" class="ms-chip">{{ t('env.sectionEphemeral') }}</span>
           <span class="inline-flex min-w-0 items-center gap-1.5 text-xs text-ink-2">
             <span class="ms-lamp" :class="lampClass" aria-hidden="true" />
             <span class="truncate" :title="statusText">{{ statusText }}</span>
@@ -95,17 +97,17 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
       </div>
     </div>
 
-    <!-- Ephemeral sandbox actions: 回到所属对话 + 立刻销毁 -->
+    <!-- Ephemeral sandbox actions: Back to chat + Destroy now -->
     <div v-if="isEphemeral" class="flex shrink-0 items-center gap-2">
       <button
         v-if="sourceBranchId"
-        aria-label="回到所属对话"
+        :aria-label="t('env.backToConversation')"
         type="button"
         class="ms-btn ms-btn-quiet"
         @click="emit('openConversation', sourceBranchId)"
       >
         <MessageSquare :size="14" aria-hidden="true" />
-        <span class="hidden sm:inline">回到所属对话</span>
+        <span class="hidden sm:inline">{{ t('env.backToConversation') }}</span>
       </button>
       <button
         type="button"
@@ -114,7 +116,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
         @click="triggerAction('delete')"
       >
         <Trash2 :size="14" aria-hidden="true" />
-        <span class="sr-only sm:not-sr-only">立刻销毁</span>
+        <span class="sr-only sm:not-sr-only">{{ t('env.destroyNow') }}</span>
       </button>
     </div>
 
@@ -129,14 +131,14 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
         <Loader2 v-if="busy" :size="15" class="animate-spin" aria-hidden="true" />
         <Moon v-else-if="isRunning" :size="15" aria-hidden="true" />
         <Play v-else :size="15" aria-hidden="true" />
-        <span>{{ isRunning ? '休眠' : '唤醒' }}</span>
+        <span>{{ isRunning ? t('env.sleep') : t('env.wake') }}</span>
       </button>
       <button
         :id="menuTriggerId"
         ref="menuTriggerRef"
         type="button"
         class="grid h-11 w-11 md:h-8 md:w-8 shrink-0 place-items-center rounded-md bg-fill-1 text-ink-2 hover:bg-fill-2 hover:text-ink"
-        aria-label="环境更多设置"
+        :aria-label="t('env.moreSettingsAria')"
         aria-haspopup="menu"
         data-testid="workspace-overflow-menu-btn"
         :aria-expanded="menuOpen"
@@ -160,7 +162,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
           @click="triggerAction('rename')"
         >
           <Pencil :size="14" aria-hidden="true" />
-          <span>重命名</span>
+          <span>{{ t('env.rename') }}</span>
         </button>
         <button
           v-if="showSpecItem"
@@ -171,7 +173,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
           @click="triggerAction('spec')"
         >
           <SlidersHorizontal :size="14" aria-hidden="true" />
-          <span>配置与规格…</span>
+          <span>{{ t('env.menuSpec') }}</span>
         </button>
         <button
           type="button"
@@ -180,7 +182,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
           @click="triggerAction('startup')"
         >
           <SquareTerminal :size="14" aria-hidden="true" />
-          <span>启动脚本设置…</span>
+          <span>{{ t('env.menuStartup') }}</span>
         </button>
         <button
           type="button"
@@ -190,7 +192,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
           @click="triggerAction('create')"
         >
           <Plus :size="14" aria-hidden="true" />
-          <span>新建另一个工作区…</span>
+          <span>{{ t('env.menuCreateAnother') }}</span>
         </button>
         <div class="my-1 h-px bg-line" />
         <button
@@ -200,7 +202,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeMenu))
           @click="triggerAction('delete')"
         >
           <Trash2 :size="14" aria-hidden="true" />
-          <span>销毁环境…</span>
+          <span>{{ t('env.menuDestroy') }}</span>
         </button>
       </div>
     </div>

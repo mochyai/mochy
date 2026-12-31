@@ -1,5 +1,6 @@
 // Where the chat's settings entry leads: the page of what the user is looking at.
 import type { SettingsSection } from '@/shared/composables/useDestinationNav'
+import { t } from '@/shared/i18n'
 
 /**
  * The entry: its text, the shorter one where a name does not fit (the session panel's
@@ -27,18 +28,23 @@ export function settingsEntry(input: {
   const { mode, agent, model, models } = input
   if (mode === 'agent' && agent)
     return {
-      label: `编辑「${agent.name}」`,
-      short: '管理 Agent',
+      label: t('settings.entry.editAgent', { name: agent.name }),
+      short: t('settings.entry.manageAgents'),
       section: 'agents',
       sub: [agent.id],
     }
   const chosen = models.find((m) => m.id === model)
   if (chosen)
     return {
-      label: `「${chosen.name}」的设置`,
-      short: '管理模型',
+      label: t('settings.entry.modelSettingsOf', { name: chosen.name }),
+      short: t('settings.entry.manageModels'),
       section: 'models',
       sub: [chosen.id],
     }
-  return { label: '模型设置', short: '管理模型', section: 'models', sub: [] }
+  return {
+    label: t('settings.entry.modelSettings'),
+    short: t('settings.entry.manageModels'),
+    section: 'models',
+    sub: [],
+  }
 }

@@ -1,4 +1,5 @@
 import { computed, readonly, ref, watch, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import type { SanitizeOptions } from '@/shared/lib/markdownSanitizer'
 import type { MessageImageItem } from '@/shared/models/imageCapabilities'
 import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
@@ -200,7 +201,8 @@ export function useMarkdownAttachments(options: { markdown: Ref<string>; message
       const spacePath = fallbackSpacePath || parsed.path
       const cached = getSpaceCacheEntry(spacePath)
       const file = cached?.status === 'resolved' ? cached.file : undefined
-      const actualName = file?.name || parsed.name || trimmedLabel || '文件'
+      const actualName =
+        file?.name || parsed.name || trimmedLabel || t('session.image.fileFallback')
       const mimeType = file?.content_type || inferAttachmentMime({ type: '', name: actualName })
       const missing = Boolean(
         cached?.status === 'missing' || (capabilities.loaded && !capabilities.cloudSpace)
@@ -222,7 +224,7 @@ export function useMarkdownAttachments(options: { markdown: Ref<string>; message
     if (parsed?.kind === 'env') {
       const env = focusEnv.value
       const absPath = resolveEnvAbsolutePath(parsed.path, env?.workDir)
-      const actualName = parsed.name || trimmedLabel || '文件'
+      const actualName = parsed.name || trimmedLabel || t('session.image.fileFallback')
       const mimeType = inferAttachmentMime({ type: '', name: actualName })
       return {
         kind: 'file',
@@ -239,7 +241,7 @@ export function useMarkdownAttachments(options: { markdown: Ref<string>; message
 
     const meta = resolvedMeta(ref)
     const entry = preview(ref)
-    const actualName = meta?.name || trimmedLabel || '文件'
+    const actualName = meta?.name || trimmedLabel || t('session.image.fileFallback')
     const mimeType = meta?.mime || inferAttachmentMime({ type: '', name: actualName })
     const deleted = Boolean(meta?.deleted || entry?.deleted)
     return {
@@ -350,14 +352,14 @@ export function useMarkdownAttachments(options: { markdown: Ref<string>; message
     allowDeliverableLinks: true,
     resolveDeliverableLink(ref, label) {
       const item = deliverableOf(ref, label)
-      const name = item?.name || label || '文件'
+      const name = item?.name || label || t('session.image.fileFallback')
       const icon = filePreviewIconKind(name, item?.mimeType)
       const cleanLabel = label.trim()
       const hint = item?.spacePath || item?.envPath || item?.name || ''
       const unavailableReason = item?.missing
-        ? '文件不存在'
+        ? t('deliverable.fileMissing')
         : item?.deleted
-          ? '附件已删除'
+          ? t('session.image.deletedText')
           : item?.envPath && item.envStatus !== 'online'
             ? envStatusLabel(item.envStatus)
             : undefined

@@ -10,6 +10,7 @@ import {
   watch,
   watchEffect,
 } from 'vue'
+import { t } from '@/shared/i18n'
 import { AlertCircle, FileQuestion, Image, Quote, RefreshCw } from '@/shared/icons'
 import {
   aspectRatioValue,
@@ -283,11 +284,11 @@ const partialFailureNotice = computed(() => {
   const meta = props.imageGen
   if (!meta) return ''
   if (meta.oversized_count) {
-    return `本轮有 ${meta.oversized_count} 张历史图片因大小限制未发送给模型`
+    return t('session.image.oversizedSkipped', { count: meta.oversized_count })
   }
   const requested = meta.requested_count ?? props.generatingParams?.n
   if (!props.isStreaming && requested && requested > 1 && generated.value < requested) {
-    return `实际生成 ${generated.value} / ${requested} 张`
+    return t('session.image.generatedPartial', { generated: generated.value, requested })
   }
   return ''
 })
@@ -334,7 +335,9 @@ function onImageLoad(item: MessageImageItem, event: Event) {
 
 const showsOrder = computed(() => props.numbered && props.items.length >= 2)
 const deletedLabelOf = (item: MessageImageItem): string =>
-  parseDeliverableUri(item.ref)?.kind === 'space' ? '[文件不存在]' : '[附件已删除]'
+  parseDeliverableUri(item.ref)?.kind === 'space'
+    ? t('deliverable.missingBadge')
+    : t('session.image.deletedBadge')
 const spaceImageQuoteOf = (item: MessageImageItem) => {
   if (!item.ref || item.deleted || !item.fileId) return null
   const parsed = parseDeliverableUri(item.ref)
@@ -424,10 +427,14 @@ function openLightbox(index: number) {
           :style="{ zIndex: items.length + 1 }"
           :inert="!foldable || undefined"
           :aria-expanded="!folded"
-          :aria-label="`${folded ? '展开' : '叠起'} ${items.length} 张图片`"
+          :aria-label="
+            folded
+              ? t('session.image.expandImagesAria', { count: items.length })
+              : t('session.image.collapseImagesAria', { count: items.length })
+          "
           @click.stop="toggleFold"
         >
-          {{ folded ? '展开' : '叠起' }}
+          {{ folded ? t('session.image.expand') : t('session.image.collapse') }}
         </button>
         <div
           v-for="(item, index) in shownItems"
@@ -469,7 +476,7 @@ function openLightbox(index: number) {
 
           <div v-else-if="unavailable(item)" class="chat-image-expired" role="status">
             <Image :size="20" class="text-ink-3" />
-            <span class="text-xs text-ink-2">图片加载失败</span>
+            <span class="text-xs text-ink-2">{{ t('session.image.loadFailed') }}</span>
             <button
               type="button"
               data-testid="chat-image-refresh"
@@ -479,7 +486,9 @@ function openLightbox(index: number) {
               @click.stop="retry(item)"
             >
               <RefreshCw :size="12" :class="refreshing(item) ? 'motion-safe:animate-spin' : ''" />
-              <span>{{ refreshing(item) ? '刷新中…' : '刷新' }}</span>
+              <span>{{
+                refreshing(item) ? t('session.image.refreshing') : t('session.image.refresh')
+              }}</span>
             </button>
           </div>
 
@@ -488,13 +497,22 @@ function openLightbox(index: number) {
               type="button"
               data-message-press
               class="chat-image-trigger"
-              :aria-label="`查看 ${item.alt || label || `第 ${index + 1} 张图片`}`"
+              :aria-label="
+                t('session.image.viewAria', {
+                  label: item.alt || label || t('session.image.nthImage', { index: index + 1 }),
+                })
+              "
               @click.stop="openLightbox(index)"
             >
               <img
                 :key="revision(item)"
                 :src="item.src"
-                :alt="item.alt || (label ? `${label} 预览` : `图片 ${index + 1}`)"
+                :alt="
+                  item.alt ||
+                  (label
+                    ? t('session.image.previewAlt', { label })
+                    : t('session.image.imageAlt', { index: index + 1 }))
+                "
                 loading="lazy"
                 decoding="async"
                 class="chat-image-img"
@@ -518,18 +536,24 @@ function openLightbox(index: number) {
               data-testid="chat-image-quote"
               data-share-ui="true"
               class="chat-image-quote media-theme-dark"
-              :aria-label="`引用 ${item.alt || label || `第 ${index + 1} 张图片`}`"
+              :aria-label="
+                t('session.image.quoteAria', {
+                  label: item.alt || label || t('session.image.nthImage', { index: index + 1 }),
+                })
+              "
               @click.stop="quoteImage(item)"
             >
               <Quote :size="14" aria-hidden="true" />
-              <span>引用</span>
+              <span>{{ t('session.image.quote') }}</span>
             </button>
             <span
               v-if="shapeOf(item.src)"
               data-testid="chat-image-crop-mark"
               class="chat-image-badge chat-image-mark media-theme-dark text-meta"
             >
-              {{ shapeOf(item.src) === 'tall' ? '长图' : '全景' }}
+              {{
+                shapeOf(item.src) === 'tall' ? t('session.image.tall') : t('session.image.panorama')
+              }}
             </span>
           </template>
           <span
@@ -538,7 +562,7 @@ function openLightbox(index: number) {
             class="chat-image-badge chat-image-count media-theme-dark text-meta"
             aria-hidden="true"
           >
-            {{ items.length }} 张
+            {{ t('session.image.countLabel', { count: items.length }) }}
           </span>
         </div>
 
@@ -550,7 +574,7 @@ function openLightbox(index: number) {
           :class="{ 'is-lead': slot === 1 && shownItems.length === 0 }"
           :style="{ '--shown-ratio': String(skeletonRatio) }"
           role="status"
-          aria-label="正在生成图片"
+          :aria-label="t('session.image.generatingAria')"
         >
           <svg
             class="chat-image-skeleton-size"

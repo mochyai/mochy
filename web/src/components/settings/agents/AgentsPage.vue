@@ -1,10 +1,13 @@
 <template>
   <div class="ms-body">
     <p class="ms-lead">
-      已保存的 Agent 按此顺序显示在聊天的选择菜单中；也可在聊天中调整配置后「保存为 Agent」。
+      {{ t('settings.agents.lead') }}
     </p>
     <p v-if="loadFailed" role="alert" class="ms-error mx-2 -mt-2 mb-4">
-      未能加载 Agent。<button type="button" class="ms-link" @click="load">重试</button>
+      {{ t('settings.agents.loadFailed')
+      }}<button type="button" class="ms-link" @click="load">
+        {{ t('settings.agents.retry') }}
+      </button>
     </p>
 
     <div v-if="searchable" class="relative mb-3 px-2">
@@ -16,8 +19,8 @@
         v-model="query"
         class="ms-input surface-input !pl-9"
         type="search"
-        placeholder="搜索 Agent"
-        aria-label="搜索 Agent"
+        :placeholder="t('settings.agents.searchPlaceholder')"
+        :aria-label="t('settings.agents.searchPlaceholder')"
       />
     </div>
 
@@ -37,7 +40,7 @@
           type="button"
           class="ms-handle"
           data-reorder-handle
-          :aria-label="`调整 ${agent.name} 的顺序，当前第 ${index + 1} 位`"
+          :aria-label="t('settings.agents.reorderAria', { name: agent.name, position: index + 1 })"
           @pointerdown="reorder.onPointerDown($event, index)"
           @keydown="reorder.onHandleKey($event, index)"
         >
@@ -63,11 +66,11 @@
       </div>
     </MotionList>
     <p v-if="agents.length && !shown.length" class="px-3 py-8 text-center text-xs text-ink-3">
-      没有匹配的 Agent
+      {{ t('settings.agents.noMatching') }}
     </p>
     <div v-if="!agents.length && !isLoading" class="ms-rows">
       <button type="button" class="ms-row ms-action ms-action-add" @click="nav.open(['new'])">
-        <Plus :size="16" />添加 Agent
+        <Plus :size="16" />{{ t('settings.agents.addAgent') }}
       </button>
     </div>
   </div>
@@ -76,6 +79,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ChevronRight, GripVertical, Plus, Search } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import MotionList from '@/shared/ui/MotionList.vue'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 import { useAgentManagement, useAgentStore, type Agent } from '@/features/agent'
@@ -86,6 +90,7 @@ import RowWarn from '../ui/RowWarn.vue'
 import { useSettingsNav } from '../useSettingsNav'
 import { useFreshModelWorld } from '../models/useFreshModelWorld'
 
+const { t } = useI18n()
 const nav = useSettingsNav()
 const store = useAgentStore()
 const { agents, isLoading, loadAgents } = useAgentManagement()

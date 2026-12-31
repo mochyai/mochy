@@ -1,8 +1,16 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
+export interface ScriptedToolCall {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+}
+
 export interface UpstreamScript {
-  chunks: string[]
+  chunks?: string[]
+  httpError?: { status: number; message: string; type?: string }
+  toolCalls?: ScriptedToolCall[]
   /** 0-based index of the chunk after which streaming pauses until released or aborted. */
   holdAfterChunk?: number
   beforeFinish?: Promise<void>
@@ -237,7 +245,7 @@ export class FakeUpstream {
       stream: Boolean(parsed.stream),
       tools: (parsed.tools ?? []).map((tool) => tool.function.name),
       messages,
-      status: next ? 200 : 500,
+      status: next?.script.httpError?.status ?? (next ? 200 : 500),
       chunksSent: [],
       aborted: false,
     }
@@ -250,6 +258,15 @@ export class FakeUpstream {
           error: { message: `fakeUpstream: no scripted reply queued for request #${record.index}` },
         })
       )
+      return
+    }
+
+    if (next.script.httpError) {
+      const { status, message, type } = next.script.httpError
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message, type: type ?? 'server_error' } }))
+      next.markReached()
+      next.markClosed({ aborted: false })
       return
     }
 
@@ -277,13 +294,49 @@ export class FakeUpstream {
 
       writeSseChunk(res, this.modelId, { role: 'assistant', content: '' }, null)
 
-      for (let i = 0; i < next.script.chunks.length; i += 1) {
+      if (next.script.toolCalls && next.script.toolCalls.length > 0) {
+        next.script.toolCalls.forEach((tc, idx) => {
+          writeSseChunk(
+            res,
+            this.modelId,
+            {
+              tool_calls: [
+                {
+                  index: idx,
+                  id: tc.id,
+                  type: 'function',
+                  function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+                },
+              ],
+            },
+            null
+          )
+        })
+        writeSseChunk(res, this.modelId, {}, 'tool_calls')
+        const toolUsagePayload = JSON.stringify({
+          id: 'live-fake-upstream',
+          object: 'chat.completion.chunk',
+          created: 0,
+          model: this.modelId,
+          choices: [],
+          usage: { prompt_tokens: 18, completion_tokens: 12, total_tokens: 30 },
+        })
+        res.write(`data: ${toolUsagePayload}\n\n`)
+        res.write('data: [DONE]\n\n')
+        res.end()
+        next.markReached()
+        next.markClosed({ aborted: false })
+        return
+      }
+
+      const chunks = next.script.chunks ?? []
+      for (let i = 0; i < chunks.length; i += 1) {
         if (aborted || res.destroyed) {
           record.aborted = true
           next.markClosed({ aborted: true })
           return
         }
-        const chunk = next.script.chunks[i] ?? ''
+        const chunk = chunks[i] ?? ''
         record.chunksSent.push(chunk)
         writeSseChunk(res, this.modelId, { content: chunk }, null)
 

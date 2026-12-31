@@ -4,6 +4,7 @@
 // decides, and back to the level the thumb rests on. Inline, the card stands in the page by
 // itself (an Agent's settings), with no button and no popover.
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { Lightbulb, LightbulbAuto, LightbulbOff, RotateCcw } from '@/shared/icons'
 import ThinkingSparks from './ThinkingSparks.vue'
 import {
@@ -58,10 +59,14 @@ const atTop = computed(
 // The level by the word that is sent.
 const title = computed(() => (isAuto.value ? AUTO : shown.value))
 const spoken = computed(() =>
-  offered.value.length ? `思考强度：${title.value}` : '思考强度：当前模型不可调'
+  offered.value.length
+    ? t('chatUi.thinking.titleWithLevel', { level: title.value })
+    : t('chatUi.thinking.titleFixed')
 )
 const bulbLabel = computed(() =>
-  isAuto.value ? `自动思考，点击切换为 ${shown.value}` : `${shown.value}，点击切换为自动思考`
+  isAuto.value
+    ? t('chatUi.thinking.toggleFromAuto', { level: shown.value })
+    : t('chatUi.thinking.toggleToAuto', { level: shown.value })
 )
 
 // A click toggles the slider; from the keyboard it opens with the track focused, for its arrows.
@@ -232,7 +237,7 @@ onBeforeUnmount(() => {
         :class="inline ? 'thinking-inline' : 'thinking-popover workspace-popover'"
         data-testid="thinking-section"
         role="group"
-        aria-label="思考强度"
+        :aria-label="t('chatUi.thinking.aria')"
       >
         <div class="thinking-head">
           <button
@@ -259,12 +264,14 @@ onBeforeUnmount(() => {
               aria-live="polite"
               >{{ title }}</strong
             >
-            <span v-if="ultraNote" class="thinking-sub" data-testid="thinking-ultra-note"
-              >使用额度消耗更快</span
-            >
-            <span v-else-if="isAuto" class="thinking-sub truncate" data-testid="thinking-model"
-              >由{{ modelName ? ` ${modelName} ` : '模型' }}自行决定</span
-            >
+            <span v-if="ultraNote" class="thinking-sub" data-testid="thinking-ultra-note">{{
+              t('chatUi.thinking.quotaHint')
+            }}</span>
+            <span v-else-if="isAuto" class="thinking-sub truncate" data-testid="thinking-model">{{
+              modelName
+                ? t('chatUi.thinking.autoByModel', { model: modelName })
+                : t('chatUi.thinking.autoByGenericModel')
+            }}</span>
             <span v-else class="thinking-sub truncate" data-testid="thinking-model">{{
               modelName || '--'
             }}</span>
@@ -273,8 +280,8 @@ onBeforeUnmount(() => {
             type="button"
             class="thinking-reset"
             data-testid="thinking-reset"
-            :aria-label="`恢复默认档位（${resetTo}）`"
-            :title="`恢复默认档位（${resetTo}）`"
+            :aria-label="t('chatUi.thinking.resetDefault', { level: resetTo })"
+            :title="t('chatUi.thinking.resetDefault', { level: resetTo })"
             :disabled="atDefault || !offered.length"
             @click="resetThinking"
           >
@@ -290,12 +297,14 @@ onBeforeUnmount(() => {
           role="slider"
           data-testid="thinking-slider"
           :tabindex="offered.length ? 0 : -1"
-          :aria-label="offered.length ? '思考强度' : '思考强度，当前模型不可调'"
+          :aria-label="offered.length ? t('chatUi.thinking.aria') : t('chatUi.thinking.ariaFixed')"
           :aria-disabled="!offered.length"
           :aria-valuemin="0"
           :aria-valuemax="lastNotch"
           :aria-valuenow="notch(shown)"
-          :aria-valuetext="isAuto ? `${AUTO}（停在 ${shown}）` : shown"
+          :aria-valuetext="
+            isAuto ? t('chatUi.thinking.autoValueText', { auto: AUTO, level: shown }) : shown
+          "
           :data-pointer="pointerFocus || undefined"
           :style="{ '--thinking-at': place(shown) }"
           @pointerdown="startSlide"
@@ -319,7 +328,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="thinking-thumb" aria-hidden="true"></span>
         </div>
-        <p v-if="!offered.length" class="thinking-note">当前模型不支持调整思考</p>
+        <p v-if="!offered.length" class="thinking-note">{{ t('chatUi.thinking.unsupported') }}</p>
       </div>
     </Transition>
   </div>

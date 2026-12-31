@@ -137,7 +137,7 @@ describe('file preview store', () => {
     await store.open(textFile(1))
 
     expect(store.errorCode).toBe('unsupported_text_encoding')
-    expect(store.errorMessage).toBe('This text encoding is not supported.')
+    expect(store.errorMessage).toBe('不支持该文本编码，无法在线预览。')
     expect(store.text).toBe('')
     expect(store.loadedBytes).toBe(0)
   })
@@ -221,7 +221,7 @@ describe('file preview store', () => {
 
     expect(fetchPreviewBlob).not.toHaveBeenCalled()
     expect(store.errorCode).toBe('preview_too_large')
-    expect(store.errorMessage).toBe('This file is too large to preview.')
+    expect(store.errorMessage).toBe('文件过大，无法在线预览。')
   })
 
   it('does not expose a PDF URL when PDF preview loading fails', async () => {
@@ -243,7 +243,7 @@ describe('file preview store', () => {
 
     expect(store.contentUrl).toBe('')
     expect(store.errorCode).toBe('forbidden')
-    expect(store.errorMessage).toBe('access denied')
+    expect(store.errorMessage).toBe('没有权限执行此操作')
   })
 
   it("has the server keep a downloaded file in its host's downloads folder", async () => {

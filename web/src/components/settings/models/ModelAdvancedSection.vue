@@ -2,32 +2,41 @@
   <!-- Advanced disclosure: collapsed summary chips fading smoothly on expand, Base-12 indented
        body containing context window (when not promoted), thinking ladder, and developer
        supplement instructions. -->
-  <section class="adv-section" aria-label="高级设置">
+  <section class="adv-section" :aria-label="t('settings.models.advancedAria')">
     <div class="flex items-center gap-2">
       <button type="button" class="adv-bar" :aria-expanded="open" @click="open = !open">
         <ChevronRight :size="16" class="adv-chevron" aria-hidden="true" />
-        <span class="adv-title">高级</span>
+        <span class="adv-title">{{ t('settings.models.advancedTitle') }}</span>
         <span class="adv-chips" :aria-hidden="open || undefined">
           <span
             v-if="!pureImage && !windowPromoted"
             :class="[windowDiffers ? 'ms-badge' : 'ms-chip', 'tabular-nums']"
           >
-            窗口 {{ windowTokens ? tokensLabel(windowTokens) : '未知' }}
+            {{
+              t('settings.models.windowChip', {
+                window: windowTokens
+                  ? tokensLabel(windowTokens)
+                  : t('settings.models.windowUnknown'),
+              })
+            }}
           </span>
           <span :class="ladderCustomized ? 'ms-badge' : 'ms-chip'">{{ ladderChipText }}</span>
           <span v-if="!pureImage" :class="instructionsCustomized ? 'ms-badge' : 'ms-chip'">
-            {{ instructionsCustomized ? '已设补充指令' : '无补充指令' }}
+            {{
+              instructionsCustomized
+                ? t('settings.models.instructionsSet')
+                : t('settings.models.instructionsNone')
+            }}
           </span>
         </span>
       </button>
       <button
+        v-if="open && resettableCount > 0"
         type="button"
         class="ms-link adv-reset-btn shrink-0 pr-2"
-        :class="{ 'is-shown': open && resettableCount > 0 }"
-        :inert="!(open && resettableCount > 0) || undefined"
         @click="resetAll"
       >
-        恢复默认
+        {{ t('settings.models.restoreDefault') }}
       </button>
     </div>
 
@@ -53,24 +62,26 @@
 
         <div v-if="!pureImage" class="adv-fields">
           <div class="ms-field ms-field-compact">
-            <label class="ms-label" :for="instructionsField">补充指令</label>
+            <label class="ms-label" :for="instructionsField">{{
+              t('settings.models.instructionsLabel')
+            }}</label>
             <div>
               <textarea
                 :id="instructionsField"
                 v-model="instructions"
                 rows="2"
                 class="ms-input surface-input adv-textarea"
-                placeholder="追加给此模型的指令（选填）"
+                :placeholder="t('settings.models.instructionsPlaceholder')"
               />
               <div class="mt-1.5 flex items-center justify-between gap-2">
-                <span class="ms-hint adv-hint">以 developer 角色追加给该模型</span>
+                <span class="ms-hint adv-hint">{{ t('settings.models.instructionsHint') }}</span>
                 <button
                   v-if="instructions.trim()"
                   type="button"
                   class="ms-link shrink-0"
                   @click="instructions = ''"
                 >
-                  清空
+                  {{ t('settings.models.clear') }}
                 </button>
                 <button
                   v-else-if="officialTemplate"
@@ -78,7 +89,7 @@
                   class="ms-link shrink-0"
                   @click="instructions = officialTemplate"
                 >
-                  填入官方优化模板
+                  {{ t('settings.models.fillOfficialTemplate') }}
                 </button>
               </div>
             </div>
@@ -92,6 +103,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
 import { ChevronRight } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import Collapse from '@/shared/ui/Collapse.vue'
 import { tokensInputValue, tokensLabel } from '@/features/settings/models/modelRules'
 import ContextWindowField from './ContextWindowField.vue'
@@ -119,6 +131,7 @@ const windowText = defineModel<string>('windowText', { required: true })
 const levels = defineModel<string[] | null>('levels', { required: true })
 const instructions = defineModel<string>('instructions', { required: true })
 
+const { t } = useI18n()
 const open = ref(false)
 const instructionsField = useId()
 const ladderField = ref<InstanceType<typeof ThinkingLadderField> | null>(null)
@@ -130,8 +143,10 @@ const effectiveLadder = computed(() => levels.value ?? props.official ?? [])
 const ladderCustomized = computed(() => levels.value !== null)
 const ladderChipText = computed(() => {
   const n = effectiveLadder.value.length
-  if (!n) return '无思考档位'
-  return `思考 ${n} 档${ladderCustomized.value ? ' · 自定义' : ''}`
+  if (!n) return t('settings.models.ladderChipNone')
+  return ladderCustomized.value
+    ? t('settings.models.ladderChipCustom', { count: n })
+    : t('settings.models.ladderChipCount', { count: n })
 })
 const instructionsCustomized = computed(() => !!instructions.value.trim())
 
@@ -168,9 +183,11 @@ defineExpose({
 }
 .adv-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 36px;
   padding: 6px 8px;
   border-radius: 8px;
@@ -225,13 +242,7 @@ defineExpose({
   pointer-events: none;
 }
 .adv-reset-btn {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fade-duration) var(--motion-fade);
-}
-.adv-reset-btn.is-shown {
-  opacity: 1;
-  pointer-events: auto;
+  white-space: nowrap;
 }
 .adv-body {
   padding: 8px 8px 4px 20px;

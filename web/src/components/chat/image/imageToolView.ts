@@ -1,3 +1,4 @@
+import { t } from '@/shared/i18n'
 import { isPlainObject } from '../toolCall/toolCallFormat'
 import {
   normalizeRunStartedImageParams,
@@ -7,7 +8,7 @@ import {
 
 export interface FriendlyImageGenView {
   kind: 'image-gen'
-  displayName: '生成图片'
+  displayName: string
   prompt: string
   modelName: string
   params?: ImageParams
@@ -57,7 +58,7 @@ export function buildImageToolView(
   const revisedPrompt = imageGenMeta?.revised_prompt || readString(resultObj, 'revised_prompt')
   return {
     kind: 'image-gen',
-    displayName: '生成图片',
+    displayName: t('tools.imageGen.name'),
     prompt,
     modelName,
     params,

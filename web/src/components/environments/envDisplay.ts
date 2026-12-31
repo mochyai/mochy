@@ -1,4 +1,6 @@
+import { locale, t } from '@/shared/i18n'
 import {
+  environmentDisplayName,
   environmentTargetId,
   formatHoldReasons,
   isEphemeralSandbox,
@@ -58,11 +60,11 @@ const resolveAutoDestroyAtMs = (env: ContainerDetail): number | null => {
 
 export const environmentSpecs = (env: ContainerDetail): string => {
   const parts: string[] = []
-  if (env.cpu_cores && env.cpu_cores > 0) parts.push(`${env.cpu_cores} 核 CPU`)
+  if (env.cpu_cores && env.cpu_cores > 0) parts.push(t('env.specCpu', { cores: env.cpu_cores }))
   if (env.memory_bytes && env.memory_bytes > 0) {
     const mib = env.memory_bytes / 2 ** 20
     const memory = mib >= 1024 ? `${Number((mib / 1024).toFixed(2))} GiB` : `${Math.round(mib)} MiB`
-    parts.push(`${memory} 内存`)
+    parts.push(t('env.specMemory', { memory }))
   }
   return parts.join(' · ')
 }
@@ -76,41 +78,58 @@ export const environmentStatus = (env: ContainerDetail, nowMs: number): EnvSubli
   if (isStoppedState(env.state)) {
     const at = isEphemeralSandbox(env) ? resolveAutoDestroyAtMs(env) : null
     const retention = env.stopped_retention_sec
-    let text = '已休眠'
-    if (at) text += at > nowMs ? ` · ${formatDurationShort(at - nowMs)} 后清理` : ' · 即将清理'
-    else if (isEphemeralSandbox(env) && !env.never_auto_destroy && retention)
-      text += ` · 休眠满 ${formatDurationShort(retention * 1000)} 后清理`
+    let text = t('env.statusSleeping')
+    if (at) {
+      text =
+        at > nowMs
+          ? t('env.statusCleanIn', { duration: formatDurationShort(at - nowMs) })
+          : t('env.statusCleanSoon')
+    } else if (isEphemeralSandbox(env) && !env.never_auto_destroy && retention) {
+      text = t('env.statusCleanAfterSleep', { duration: formatDurationShort(retention * 1000) })
+    }
     return { lamp: 'ms-lamp-warn', text }
   }
-  if (!isRunningState(env.state))
-    return { lamp: 'ms-lamp-off', text: env.status || env.state || '准备中' }
+  if (!isRunningState(env.state)) {
+    const raw = (env.status || env.state || '').trim()
+    const lowered = raw.toLowerCase()
+    if (!raw) return { lamp: 'ms-lamp-off', text: t('env.statusPreparing') }
+    if (lowered === 'creating' || lowered === 'created')
+      return { lamp: 'ms-lamp-off', text: t('env.statusCreating') }
+    if (lowered === 'restarting') return { lamp: 'ms-lamp-off', text: t('env.statusRestarting') }
+    return { lamp: 'ms-lamp-off', text: raw }
+  }
   const holds = formatHoldReasons(env.active_holds)
   if (holds) return { lamp: 'ms-lamp-run', text: holds }
   const at = resolveIdleSleepAtMs(env)
-  let text = '运行中'
-  if (at) text += at > nowMs ? ` · ${formatDurationShort(at - nowMs)} 后休眠` : ' · 即将休眠'
-  else if (env.idle_timeout_sec && env.idle_timeout_sec > 0)
-    text += ` · 空闲 ${formatDurationShort(env.idle_timeout_sec * 1000)} 后休眠`
+  let text = t('env.statusRunning')
+  if (at) {
+    text =
+      at > nowMs
+        ? t('env.statusSleepIn', { duration: formatDurationShort(at - nowMs) })
+        : t('env.statusSleepSoon')
+  } else if (env.idle_timeout_sec && env.idle_timeout_sec > 0) {
+    text = t('env.statusIdleSleep', { duration: formatDurationShort(env.idle_timeout_sec * 1000) })
+  }
   return { lamp: 'ms-lamp-ok', text }
 }
 
 export const formatLastSeen = (value: string | null | undefined): string => {
-  if (!value) return '未知'
+  if (!value) return t('devices.lastSeenUnknown')
   const time = Date.parse(value)
-  if (Number.isNaN(time)) return '未知'
+  if (Number.isNaN(time)) return t('devices.lastSeenUnknown')
   const minutes = Math.floor((Date.now() - time) / MS_PER_MINUTE)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
+  if (minutes < 1) return t('devices.lastSeenJustNow')
+  if (minutes < 60) return t('devices.lastSeenMinutesAgo', { count: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} 小时前`
+  if (hours < 24) return t('devices.lastSeenHoursAgo', { count: hours })
   const days = Math.floor(hours / 24)
-  if (days < 30) return `${days} 天前`
-  return new Date(time).toLocaleDateString()
+  if (days < 30) return t('devices.lastSeenDaysAgo', { count: days })
+  return new Date(time).toLocaleDateString(locale.value)
 }
 
 export const formatProfileLabel = (profile: string): string => {
-  if (profile === 'default') return '默认规格'
-  if (profile === 'heavy') return '高性能规格'
+  if (profile === 'default') return t('env.profileDefault')
+  if (profile === 'heavy') return t('env.profileHeavy')
   return profile
 }
 
@@ -129,11 +148,18 @@ export const hasMultipleSpecTiers = (
 ): boolean => getAvailableTiers(env, globalTiers).length > 1 || globalProfiles.length > 1
 
 export const nextWorkspacePlaceholder = (workspaces: readonly ContainerDetail[]): string => {
-  const used = new Set(workspaces.map((w) => w.name?.trim()).filter(Boolean))
-  if (!used.has('工作区')) return '工作区'
+  const used = new Set<string>()
+  for (const w of workspaces) {
+    const raw = w.name?.trim()
+    if (raw) used.add(raw)
+    const shown = environmentDisplayName(w).trim()
+    if (shown) used.add(shown)
+  }
+  const base = t('env.workspaceDefaultName')
+  if (!used.has(base)) return base
   let n = 2
-  while (used.has(`工作区 ${n}`)) n += 1
-  return `工作区 ${n}`
+  while (used.has(t('env.workspaceNumberedName', { n }))) n += 1
+  return t('env.workspaceNumberedName', { n })
 }
 
 export const resolveDefaultEnvSelection = (params: {

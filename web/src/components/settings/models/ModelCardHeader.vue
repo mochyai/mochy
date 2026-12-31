@@ -2,7 +2,7 @@
   <!-- Model business card: negative-area surface on panel material, 48px BrandMark avatar,
        persistent Name & Description inputs with interruptible springDriver width motion, and
        ID chip (read-only on registered models, editable-in-tag when creating). -->
-  <section class="model-card" aria-label="模型名片">
+  <section class="model-card" :aria-label="t('settings.models.cardAria')">
     <AgentAvatar :model-id="avatarModelId" size="lg" :mark="false" class="ms-avatar-hero" />
     <div class="card-main min-w-0 flex-1">
       <div ref="row1LeftRef" class="card-row1-left" :class="{ 'is-creating': creating }">
@@ -20,8 +20,8 @@
             type="text"
             size="1"
             class="card-inline-input card-name-input"
-            aria-label="模型名称"
-            placeholder="模型名称"
+            :aria-label="t('settings.models.namePlaceholder')"
+            :placeholder="t('settings.models.namePlaceholder')"
             :readonly="!inPlaceEdit"
             @click="onFieldClick('name')"
             @input="onNameInput"
@@ -34,18 +34,20 @@
           v-if="!creating"
           ref="idElRef"
           class="ms-chip card-id-tag"
-          title="模型 ID 创建后不能修改"
+          :title="t('settings.models.idImmutableTitle')"
           >{{ id }}</span
         >
         <div v-else ref="idElRef" class="ms-chip card-id-tag is-editable">
-          <span class="card-id-mirror" aria-hidden="true">{{ id || '模型 ID（必填）' }}</span>
+          <span class="card-id-mirror" aria-hidden="true">{{
+            id || t('settings.models.idRequiredPlaceholder')
+          }}</span>
           <input
             :value="id"
             type="text"
             size="1"
             class="card-id-input"
-            aria-label="模型 ID"
-            placeholder="模型 ID（必填）"
+            :aria-label="t('settings.models.idLabel')"
+            :placeholder="t('settings.models.idRequiredPlaceholder')"
             autocomplete="off"
             spellcheck="false"
             :readonly="idLocked"
@@ -61,8 +63,8 @@
           :value="displayedDescription"
           type="text"
           class="card-inline-input card-desc-input"
-          aria-label="模型简介"
-          placeholder="用途简介（选填）"
+          :aria-label="t('settings.models.descAria')"
+          :placeholder="t('settings.models.descPlaceholder')"
           :readonly="!inPlaceEdit"
           @click="onFieldClick('desc')"
           @input="onDescInput"
@@ -70,7 +72,7 @@
         />
       </div>
 
-      <!-- Overlaid 1x1 grid so [编辑] <-> [取消 保存] cross-fades with zero width shift. -->
+      <!-- Overlaid 1x1 grid so [Edit] <-> [Cancel Save] cross-fades with zero width shift. -->
       <div v-if="!creating" class="card-actions-wrap">
         <button
           type="button"
@@ -80,7 +82,7 @@
           @click="startEdit('name')"
         >
           <PencilLine :size="14" />
-          编辑
+          {{ t('settings.models.edit') }}
         </button>
         <div
           class="card-action-layer"
@@ -93,7 +95,7 @@
             :disabled="saving"
             @click="cancelEdit"
           >
-            取消
+            {{ t('settings.models.cancel') }}
           </button>
           <button
             type="button"
@@ -101,7 +103,7 @@
             :disabled="saving"
             @click="commitEdit"
           >
-            保存
+            {{ t('settings.models.save') }}
           </button>
         </div>
       </div>
@@ -114,7 +116,7 @@
       </p>
       <div v-if="!creating && problem" class="card-span card-problem ms-warn">
         <AlertCircle :size="12" class="shrink-0" />
-        <span>{{ problem }}，聊天中选择后无法发送</span>
+        <span>{{ t('settings.models.cannotSendSuffix', { problem }) }}</span>
       </div>
     </div>
   </section>
@@ -123,6 +125,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertCircle, PencilLine } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { springDriver, type SpringDriver } from '@/shared/motion/springAnimate'
 import AgentAvatar from '@/shared/ui/AgentAvatar.vue'
 
@@ -147,6 +150,7 @@ const emit = defineEmits<{
   (e: 'clearSaveError'): void
 }>()
 
+const { t } = useI18n()
 const editing = ref(false)
 const editName = ref('')
 const editDesc = ref('')
@@ -167,7 +171,7 @@ const displayedDescription = computed(() => {
   if (props.creating) return props.description
   return editing.value ? editDesc.value : props.description
 })
-const nameMirrorText = computed(() => displayedName.value || '模型名称')
+const nameMirrorText = computed(() => displayedName.value || t('settings.models.namePlaceholder'))
 
 // Interruptible layout spring for the Name slot: carries velocity on rapid mid-flight toggles,
 // releases inline width to min-width once expanded so longer typed names grow naturally, and
@@ -457,6 +461,9 @@ defineExpose({ finishEdit })
   font-size: var(--text-xs);
   line-height: 18px;
   color: var(--ink-2);
+}
+.card-desc-input[readonly] {
+  text-overflow: ellipsis;
 }
 .card-desc-input:not([readonly]) {
   color: var(--ink);

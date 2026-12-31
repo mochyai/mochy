@@ -1,6 +1,7 @@
 import { onScopeDispose, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { normalizeApiError } from '@/shared/api/errors'
+import { t } from '@/shared/i18n'
 import { debounce } from '@/shared/lib/debounce'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import { readJsonCache, writeJsonCache } from '@/shared/lib/storage/jsonCache'
@@ -461,11 +462,11 @@ export const useProviderStore = defineStore('provider', () => {
     } = {}
   ) => {
     const provider = providers.value.find((p) => p.id === providerId)
-    if (!provider) throw new Error('渠道不存在')
+    if (!provider) throw new Error(t('settings.provider.channelNotFound'))
     const old = provider.bindings.find((b) =>
       replaces === undefined ? !b.modelId && bindingKey(b) === apiId : bindingKey(b) === replaces
     )
-    if (replaces !== undefined && !old) throw new Error('绑定不存在')
+    if (replaces !== undefined && !old) throw new Error(t('settings.provider.bindingNotFound'))
     const problem = channelIdProblem(provider, apiId, old)
     if (problem) throw new Error(problem)
     if (modelId) await useModelCatalogStore().adoptModel(modelId, probed)

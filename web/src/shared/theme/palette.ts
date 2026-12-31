@@ -25,7 +25,6 @@ export type AccentPresetId =
 
 export interface AccentPreset {
   id: AccentPresetId
-  name: string
   h: number
   /** Fixed accent lightness; yellow only exists light, so champagne keeps its own. */
   l?: number
@@ -35,15 +34,15 @@ export interface AccentPreset {
 }
 
 export const ACCENT_PRESETS: readonly AccentPreset[] = [
-  { id: 'violet', name: '紫', h: 286 },
-  { id: 'indigo', name: '靛蓝', h: 264 },
-  { id: 'steel', name: '钢蓝', h: 240 },
-  { id: 'pine', name: '松绿', h: 168 },
-  { id: 'champagne', name: '香槟金', h: 66, l: 0.76, c: 0.07 },
-  { id: 'rose', name: '绯红', h: 10 },
-  { id: 'berry', name: '莓红', h: 345 },
-  { id: 'iris', name: '鸢尾', h: 318 },
-  { id: 'graphite', name: '石墨', h: 0, neutral: true },
+  { id: 'violet', h: 286 },
+  { id: 'indigo', h: 264 },
+  { id: 'steel', h: 240 },
+  { id: 'pine', h: 168 },
+  { id: 'champagne', h: 66, l: 0.76, c: 0.07 },
+  { id: 'rose', h: 10 },
+  { id: 'berry', h: 345 },
+  { id: 'iris', h: 318 },
+  { id: 'graphite', h: 0, neutral: true },
 ]
 export const DEFAULT_ACCENT: AccentPresetId = 'violet'
 

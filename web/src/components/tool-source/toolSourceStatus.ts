@@ -5,6 +5,7 @@ import {
   toolUnexecutedLabel,
 } from '@/features/chat/utils/toolCallDisplayStatus'
 import type { ToolCallState } from '@/features/chat/types'
+import { t } from '@/shared/i18n'
 
 export interface ToolSourceStatus {
   kind: 'running' | 'waiting' | 'error' | 'aborted' | 'not-executed' | 'done'
@@ -29,7 +30,7 @@ export function resolveToolSourceStatus(tc: ToolCallState, runActive?: boolean):
   if (indicator === 'error') {
     return {
       kind: 'error',
-      label: '失败',
+      label: t('tools.header.error'),
       lampClass: 'ms-lamp-err',
       textClass: 'text-danger-ink',
     }
@@ -37,7 +38,7 @@ export function resolveToolSourceStatus(tc: ToolCallState, runActive?: boolean):
   if (runActive === false && tc.result === undefined) {
     return {
       kind: 'aborted',
-      label: '已中止',
+      label: t('tools.header.aborted'),
       lampClass: 'ms-lamp-off',
       textClass: 'text-ink-3',
     }
@@ -45,7 +46,7 @@ export function resolveToolSourceStatus(tc: ToolCallState, runActive?: boolean):
   if (indicator === 'waiting') {
     return {
       kind: 'waiting',
-      label: '等待你回应',
+      label: t('tools.header.waiting'),
       lampClass: 'ms-lamp-waiting',
       textClass: 'text-accent-ink',
     }
@@ -53,14 +54,14 @@ export function resolveToolSourceStatus(tc: ToolCallState, runActive?: boolean):
   if (indicator === 'running') {
     return {
       kind: 'running',
-      label: '运行中',
+      label: t('tools.header.running'),
       lampClass: 'ms-lamp-run',
       textClass: 'text-run-ink',
     }
   }
   return {
     kind: 'done',
-    label: '已完成',
+    label: t('tools.header.done'),
     lampClass: 'ms-lamp-ok',
     textClass: 'text-ink-2',
   }

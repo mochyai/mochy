@@ -4,55 +4,63 @@
        left: tap one to edit it, drag it along the groove to move it. Null follows the
        official ladder; any change makes it the user's own. -->
   <section :class="embedded ? 'ladder-embedded' : 'ms-group'" aria-labelledby="ladder-title">
-    <div class="ms-group-head">
+    <div class="ms-group-head flex-wrap gap-y-1">
       <h3 id="ladder-title" class="ms-group-title flex items-center gap-2">
-        思考档位
-        <span v-if="model === null && official" class="ms-chip">默认配置</span>
-        <span v-else-if="model !== null" class="ms-chip">自定义</span>
+        {{ t('settings.models.ladderTitle') }}
+        <span v-if="model === null && official" class="ms-chip">{{
+          t('settings.models.ladderDefaultBadge')
+        }}</span>
+        <span v-else-if="model !== null" class="ms-chip">{{
+          t('settings.models.ladderCustomBadge')
+        }}</span>
       </h3>
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button
           v-if="model !== null && official"
           type="button"
-          class="ms-link"
+          class="ms-link whitespace-nowrap"
           @click="followOfficial"
         >
-          恢复默认
+          {{ t('settings.models.restoreDefault') }}
         </button>
         <button
           v-if="words.length && !words.includes(OFF)"
           type="button"
-          class="ms-link"
+          class="ms-link whitespace-nowrap"
           :disabled="words.length >= MAX_LEVELS"
-          title="在最左侧添加 off 档"
+          :title="t('settings.models.ladderAddOffTitle')"
           @click="addOff"
         >
-          添加 off
+          {{ t('settings.models.ladderAddOff') }}
         </button>
         <button
           v-if="words.length"
           type="button"
-          class="ms-link"
+          class="ms-link whitespace-nowrap"
           :disabled="words.length >= MAX_LEVELS"
-          :title="words.length >= MAX_LEVELS ? `最多 ${MAX_LEVELS} 档` : ''"
+          :title="
+            words.length >= MAX_LEVELS
+              ? t('settings.models.ladderMaxLevels', { max: MAX_LEVELS })
+              : ''
+          "
           @click="addTier"
         >
-          添加一档
+          {{ t('settings.models.ladderAddTier') }}
         </button>
       </div>
     </div>
 
     <div v-if="!words.length" class="px-2">
-      <p class="ms-hint">暂无可选档位，聊天中不显示思考选项。</p>
+      <p class="ms-hint">{{ t('settings.models.ladderEmpty') }}</p>
       <button type="button" class="ms-btn ms-btn-quiet mt-2" @click="startOwn">
-        <Plus :size="14" />自定义档位
+        <Plus :size="14" />{{ t('settings.models.ladderStartCustom') }}
       </button>
     </div>
 
     <div v-else class="ladder-card">
       <!-- The tier being edited; none until one is chosen -->
       <div v-if="!current" class="ladder-head ladder-head-empty">
-        <span class="ladder-sub">选择一档以修改或删除</span>
+        <span class="ladder-sub">{{ t('settings.models.ladderSelectPrompt') }}</span>
       </div>
       <div v-else class="ladder-head">
         <span class="ladder-step tabular-nums" aria-hidden="true">{{
@@ -65,8 +73,8 @@
               type="button"
               class="ladder-icon"
               :aria-disabled="current.index <= floor() || undefined"
-              :aria-label="`第 ${current.index + 1} 档左移`"
-              title="左移（更弱）"
+              :aria-label="t('settings.models.ladderMoveLeftAria', { step: current.index + 1 })"
+              :title="t('settings.models.ladderMoveLeftTitle')"
               @click="moveCurrent(-1)"
             >
               <ChevronLeft :size="14" />
@@ -79,7 +87,7 @@
               autocomplete="off"
               spellcheck="false"
               enterkeyhint="done"
-              :aria-label="`第 ${current.index + 1} 档的取值`"
+              :aria-label="t('settings.models.ladderValueAria', { step: current.index + 1 })"
               :aria-invalid="!!nameProblem || undefined"
               @keydown.enter.prevent="commitName(true)"
               @keydown.esc.prevent="cancelName"
@@ -97,8 +105,8 @@
               ref="renameButton"
               type="button"
               class="ladder-icon"
-              :aria-label="`重命名第 ${current.index + 1} 档`"
-              title="修改此档的取值"
+              :aria-label="t('settings.models.ladderRenameAria', { step: current.index + 1 })"
+              :title="t('settings.models.ladderRenameTitle')"
               @click="startRename"
             >
               <PencilLine :size="13" />
@@ -108,8 +116,8 @@
               type="button"
               class="ladder-icon"
               :aria-disabled="current.index >= words.length - 1 || undefined"
-              :aria-label="`第 ${current.index + 1} 档右移`"
-              title="右移（更强）"
+              :aria-label="t('settings.models.ladderMoveRightAria', { step: current.index + 1 })"
+              :title="t('settings.models.ladderMoveRightTitle')"
               @click="moveCurrent(1)"
             >
               <ChevronRight :size="14" />
@@ -126,8 +134,12 @@
           type="button"
           class="ladder-delete"
           :disabled="words.length <= MIN_LEVELS"
-          :aria-label="`删除第 ${current.index + 1} 档`"
-          :title="words.length <= MIN_LEVELS ? `至少保留 ${MIN_LEVELS} 档` : '删除此档'"
+          :aria-label="t('settings.models.ladderDeleteAria', { step: current.index + 1 })"
+          :title="
+            words.length <= MIN_LEVELS
+              ? t('settings.models.ladderDeleteMinTitle', { min: MIN_LEVELS })
+              : t('settings.models.ladderDeleteTitle')
+          "
           @click="removeTier(current.index)"
         >
           <Trash2 :size="14" />
@@ -141,7 +153,7 @@
           v-for="id in stable"
           :key="id"
           data-testid="ladder-tier"
-          :data-word="wordOf(id) || '未填'"
+          :data-word="wordOf(id) || t('settings.models.ladderUnfilled')"
           class="ladder-tier"
           :class="{
             'is-current': id === currentId,
@@ -160,7 +172,12 @@
             :class="wordOf(id) === OFF && 'is-fixed'"
             :tabindex="id === tabStop ? 0 : -1"
             :aria-pressed="id === currentId"
-            :aria-label="`第 ${at(id) + 1} 档：${wordOf(id) || '未填'}。左右键切换，Alt+左右键移动，Delete 删除，Enter 重命名`"
+            :aria-label="
+              t('settings.models.ladderStudAria', {
+                step: at(id) + 1,
+                word: wordOf(id) || t('settings.models.ladderUnfilled'),
+              })
+            "
             @click="pick(id)"
             @pointerdown="press($event, id)"
             @pointermove="drag"
@@ -169,17 +186,18 @@
             @lostpointercapture="release"
             @keydown="key($event, at(id))"
           />
-          <span class="ladder-mark">{{ wordOf(id) || '未填' }}</span>
+          <span class="ladder-mark">{{ wordOf(id) || t('settings.models.ladderUnfilled') }}</span>
         </div>
       </div>
     </div>
-    <p v-if="words.length" class="ms-group-note">从左到右由弱到强；off 固定在最左侧。</p>
+    <p v-if="words.length" class="ms-group-note">{{ t('settings.models.ladderNote') }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, PencilLine, Plus, Trash2 } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import {
   MAX_LEVELS,
   MIN_LEVELS,
@@ -203,13 +221,14 @@ const props = defineProps<{
   /** Embedded inside an indented disclosure (no outer horizontal margin). */
   embedded?: boolean
 }>()
+const { t } = useI18n()
 /** The user's ladder; null follows the official one. */
 const model = defineModel<string[] | null>({ required: true })
 
 const words = computed<readonly string[]>(() => model.value ?? props.official ?? [])
 
 // Each tier keeps an id while it moves, so its stud glides to the new place. An edit here
-// moves the ids with the words; a ladder from outside (another model, 恢复官方) gets new ones.
+// moves the ids with the words; a ladder from outside (another model, restore default) gets new ones.
 let seq = 0
 const ids = ref<number[]>([])
 let emitted: readonly string[] | null = null
@@ -288,9 +307,9 @@ const subtitle = computed(() => {
   const { index, word } = current.value
   if (nameProblem.value) return nameProblem.value
   if (problemOf(index)) return problemOf(index)
-  if (renaming.value) return 'Enter 确认，Esc 取消'
-  if (word === OFF) return '固定于最左侧 · 按模型家族的方式关闭思考'
-  return `第 ${index + 1 - floor()} 档 · 作为思考强度原样发送`
+  if (renaming.value) return t('settings.models.ladderRenameHint')
+  if (word === OFF) return t('settings.models.ladderOffSub')
+  return t('settings.models.ladderTierSub', { step: index + 1 - floor() })
 })
 
 // --- Add, remove, move ---

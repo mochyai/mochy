@@ -793,7 +793,7 @@ describe('停顿提示：不出现', () => {
 
   it('a provider retry is being announced', async () => {
     const retrying = toolRow('t1', tool('c1'))
-    retrying.retryHint = '重试中（1/3）'
+    retrying.retryInfo = { reason: 'request_failed', attempt: 1, max_retries: 3 }
     ;({ wrapper } = setup([user('u1'), retrying]))
     await waitOutStall()
     expect(pills(wrapper)).toHaveLength(0)
@@ -807,7 +807,7 @@ describe('停顿提示：不出现', () => {
     await advance(STALL_MIN_SHOW_MS + 50)
     expect(pills(wrapper)).toHaveLength(1)
 
-    messages[1]!.retryHint = '等待首字响应较慢'
+    messages[1]!.retryInfo = { reason: 'slow_ttft' }
     messages[1]!.trouble = {
       state: 'retrying',
       channel: 'A',
@@ -825,7 +825,7 @@ describe('停顿提示：不出现', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
 
-    messages[1]!.retryHint = undefined
+    messages[1]!.retryInfo = undefined
     messages[1]!.trouble = {
       state: 'switched',
       from: 'A',

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Loader2, MessageSquare, Moon, Play, RefreshCw } from '@/shared/icons'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
+import { useI18n } from '@/shared/i18n'
 import {
   environmentDisplayName,
   isEphemeralSandbox,
@@ -24,6 +26,7 @@ const emit = defineEmits<{
   openConversation: [branchId: string]
 }>()
 
+const { t } = useI18n()
 const terminalStore = useContainerTerminalStore()
 const initError = ref('')
 const wellEl = ref<HTMLElement | null>(null)
@@ -58,14 +61,14 @@ const lampClass = computed(() => {
 
 const statusMeta = computed(() => {
   const status = activeTab.value?.status
-  if (!status || status === 'connecting') return 'UTF-8 · connecting'
-  if (status === 'ready') return 'UTF-8 · connected'
+  if (!status || status === 'connecting') return t('env.termStatusConnecting')
+  if (status === 'ready') return t('env.termStatusConnected')
   if (status === 'exited') {
     return activeTab.value?.exitCode === null
-      ? 'UTF-8 · exited'
-      : `UTF-8 · exit ${activeTab.value?.exitCode}`
+      ? t('env.termStatusExited')
+      : t('env.termStatusExitCode', { code: activeTab.value?.exitCode ?? '' })
   }
-  return status === 'disconnected' ? 'UTF-8 · disconnected' : 'UTF-8 · error'
+  return status === 'disconnected' ? t('env.termStatusDisconnected') : t('env.termStatusError')
 })
 
 const ensureConnected = async () => {
@@ -82,7 +85,7 @@ const ensureConnected = async () => {
     ownedContainerId = targetId
   } catch (error) {
     if (gen === connectGen) {
-      initError.value = error instanceof Error ? error.message : '终端连接失败'
+      initError.value = localizeApiErrorMessage(error, t('env.termConnectFailed'))
     }
   }
 }
@@ -138,8 +141,10 @@ onBeforeUnmount(() => {
     <div class="grid h-11 w-11 place-items-center rounded-xl bg-fill-1 text-ink-2">
       <Moon :size="20" aria-hidden="true" />
     </div>
-    <p class="text-sm font-medium text-ink">{{ displayName }}当前已休眠</p>
-    <p v-if="!isTemp" class="max-w-sm text-xs text-ink-2">唤醒后即可连接交互终端。</p>
+    <p class="text-sm font-medium text-ink">
+      {{ t('env.termSleepingName', { name: displayName }) }}
+    </p>
+    <p v-if="!isTemp" class="max-w-sm text-xs text-ink-2">{{ t('env.termWakeHint') }}</p>
     <button
       v-if="isTemp && sourceBranch"
       type="button"
@@ -147,7 +152,7 @@ onBeforeUnmount(() => {
       @click="emit('openConversation', sourceBranch)"
     >
       <MessageSquare :size="15" aria-hidden="true" />
-      <span>回到所属对话</span>
+      <span>{{ t('env.backToConversation') }}</span>
     </button>
     <button
       v-else
@@ -158,7 +163,7 @@ onBeforeUnmount(() => {
     >
       <Loader2 v-if="busy" :size="15" class="animate-spin" aria-hidden="true" />
       <Play v-else :size="15" aria-hidden="true" />
-      <span>立即唤醒并连接终端</span>
+      <span>{{ t('env.termWakeAndConnect') }}</span>
     </button>
   </div>
 
@@ -176,8 +181,8 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="term-icon-btn grid place-items-center rounded-md"
-            title="重新连接"
-            aria-label="重新连接终端"
+            :title="t('env.termReconnectTitle')"
+            :aria-label="t('env.termReconnectAria')"
             @click="handleReconnect"
           >
             <RefreshCw :size="14" aria-hidden="true" />
@@ -188,7 +193,7 @@ onBeforeUnmount(() => {
       <!-- Error notice -->
       <div
         v-if="initError || activeTab?.error"
-        class="shrink-0 bg-danger-soft px-4 py-2 text-xs text-danger-ink"
+        class="terminal-error-banner shrink-0 px-4 py-2 text-xs"
         role="alert"
       >
         {{ initError || activeTab?.error }}
@@ -208,7 +213,7 @@ onBeforeUnmount(() => {
           role="status"
         >
           <Loader2 :size="15" class="animate-spin" aria-hidden="true" />
-          <span>连接终端…</span>
+          <span>{{ t('env.termConnecting') }}</span>
         </div>
       </div>
 
@@ -219,7 +224,7 @@ onBeforeUnmount(() => {
       >
         <div class="flex min-w-0 items-center gap-2 font-mono text-code">
           <span class="term-prompt-chevron shrink-0" aria-hidden="true">❯</span>
-          <span class="term-prompt-hint truncate text-xs">点击终端输入命令</span>
+          <span class="term-prompt-hint truncate text-xs">{{ t('env.termClickPrompt') }}</span>
         </div>
         <span class="term-prompt-meta shrink-0 font-mono text-meta">{{ statusMeta }}</span>
       </div>
@@ -274,6 +279,11 @@ onBeforeUnmount(() => {
 
 .terminal-shell-path {
   color: rgba(255, 255, 255, 0.84);
+}
+
+.terminal-error-banner {
+  background: color-mix(in oklch, var(--danger) 24%, var(--terminal));
+  color: color-mix(in oklch, var(--danger) 28%, white);
 }
 
 .term-icon-btn {

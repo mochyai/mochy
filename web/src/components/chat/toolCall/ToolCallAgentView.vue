@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { t } from '@/shared/i18n'
+import { markdownLanguage } from '@/shared/lib/markdownLanguage'
 import { ChevronDown, ChevronRight, ChevronUp } from '@/shared/icons'
 import { MdPreview } from 'md-editor-v3'
 import { markdownIcons } from '@/shared/icons/markdownIcons'
@@ -23,9 +25,10 @@ const props = defineProps<{
 }>()
 
 const tags = computed(() =>
-  [props.agent.agentName || props.agent.agentId, props.agent.fork ? '继承上下文' : ''].filter(
-    Boolean
-  )
+  [
+    props.agent.agentName || props.agent.agentId,
+    props.agent.fork ? t('tools.agent.inheritContext') : '',
+  ].filter(Boolean)
 )
 
 // The final message reads as the sub-agent's reply; its status is in the bubble header.
@@ -81,7 +84,9 @@ onBeforeUnmount(() => measure.disconnect())
           :class="promptOpen && 'rotate-90'"
           aria-hidden="true"
         />
-        <span>{{ agent.continuedSessionId ? '消息内容' : '任务说明' }}</span>
+        <span>{{
+          agent.continuedSessionId ? t('tools.agent.messageContent') : t('tools.agent.taskPrompt')
+        }}</span>
         <span
           v-for="tag in tags"
           :key="tag"
@@ -115,7 +120,7 @@ onBeforeUnmount(() => measure.disconnect())
           :model-value="agent.result"
           :sanitize="sanitizeMarkdownHtml"
           :theme="markdownTheme"
-          language="zh-CN"
+          :language="markdownLanguage"
           :show-code-row-number="false"
           code-theme="github"
           preview-theme="default"
@@ -140,7 +145,7 @@ onBeforeUnmount(() => measure.disconnect())
       >
         <ChevronDown v-if="!resultOpen" class="h-3.5 w-3.5" aria-hidden="true" />
         <ChevronUp v-else class="h-3.5 w-3.5" aria-hidden="true" />
-        <span>{{ resultOpen ? '收起' : '展开全文' }}</span>
+        <span>{{ resultOpen ? t('tools.bubble.collapse') : t('tools.agent.expandFull') }}</span>
       </button>
     </div>
   </ToolCallPanel>

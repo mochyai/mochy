@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setLocalePreference } from '@/shared/i18n'
 import { parseToolArgs } from './toolCallFormat'
 import { buildFriendlyToolView } from './toolCallFriendly'
 
@@ -1092,5 +1093,20 @@ describe('buildFriendlyToolView', () => {
 
   it('leaves unknown tools on the generic renderer path', () => {
     expect(buildFriendlyToolView('UnknownTool', { url: 'https://example.com' })).toBeNull()
+  })
+
+  describe('English locale', () => {
+    afterEach(() => {
+      setLocalePreference('zh-CN')
+    })
+
+    it('uses English display names for friendly tool views', () => {
+      setLocalePreference('en')
+      expect(buildFriendlyToolView('TodoWrite', { todos: [] })?.displayName).toBe('Update plan')
+      expect(buildFriendlyToolView('Read', { file_path: 'README.md' })?.displayName).toBe(
+        'Read file'
+      )
+      expect(buildFriendlyToolView('exec_command', { cmd: 'ls' })?.displayName).toBe('Run command')
+    })
   })
 })

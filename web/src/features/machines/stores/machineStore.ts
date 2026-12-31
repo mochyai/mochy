@@ -1,5 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { t } from '@/shared/i18n'
+import { localizeApiErrorCode } from '@/shared/api/errorMessage'
 import { isApiClientError, normalizeApiError } from '@/shared/api/errors'
 import {
   confirmPair as apiConfirmPair,
@@ -33,15 +35,20 @@ export type { BranchEnvState }
 
 const pairErrorMessage = (error: unknown, viaLink = false): string => {
   const e = normalizeApiError(error)
-  if (e.status === 404 && viaLink)
-    return '确认链接已失效（已使用或已过期），请在电脑上重新运行 mochy'
-  if (e.status === 404) return '配对码无效或已过期，请在电脑上重新运行 mochy'
-  if (e.status === 429) return '尝试过于频繁，请稍后再试'
-  return e.message || '请求失败，请重试'
+  if (e.status === 404 && viaLink) return t('devices.errLinkExpired')
+  if (e.status === 404) return t('devices.errCodeInvalid')
+  if (e.status === 429) return t('devices.errRateLimited')
+  return e.message || t('devices.errRequestFailed')
 }
 
-const actionErrorMessage = (error: unknown, fallback: string): string =>
-  isApiClientError(error) && error.message ? `${fallback}：${error.message}` : fallback
+const actionErrorMessage = (error: unknown, fallback: string): string => {
+  if (!isApiClientError(error)) return fallback
+  if (error.kind === 'network' || error.kind === 'timeout') {
+    return t('common.networkErrorRetry', { action: fallback })
+  }
+  const reason = localizeApiErrorCode(error.code) || error.message
+  return reason ? t('common.errorWithReason', { action: fallback, reason }) : fallback
+}
 
 const payloadErrorCode = (error: unknown): string => {
   const cause = normalizeApiError(error).cause
@@ -53,15 +60,15 @@ const payloadErrorCode = (error: unknown): string => {
 const mountErrorMessage = (error: unknown): string => {
   const normalized = normalizeApiError(error)
   if (normalized.status === 403 && payloadErrorCode(error) === 'isolated_boundary_refused') {
-    return '隔离环境不支持挂载个人电脑'
+    return t('devices.errIsolatedRefused')
   }
   if (normalized.status === 403 || normalized.status === 404) {
-    return '无权在本会话使用该设备'
+    return t('devices.errNoPermission')
   }
   if (normalized.status === 409 && payloadErrorCode(error) === 'machine_revoked') {
-    return '该设备已撤销，无法使用'
+    return t('devices.errRevoked')
   }
-  return actionErrorMessage(error, '挂载失败')
+  return actionErrorMessage(error, t('devices.errMountFailed'))
 }
 
 export const useMachineStore = defineStore('machines', () => {
@@ -121,7 +128,8 @@ export const useMachineStore = defineStore('machines', () => {
       machines.value = data
       error.value = ''
     } catch (e) {
-      if (version === accountVersion) error.value = actionErrorMessage(e, '设备列表加载失败')
+      if (version === accountVersion)
+        error.value = actionErrorMessage(e, t('devices.errLoadListFailed'))
     } finally {
       if (version === accountVersion) {
         loading.value = false
@@ -147,7 +155,7 @@ export const useMachineStore = defineStore('machines', () => {
       hostError.value = ''
     } catch (e) {
       if (version !== hostVersion) return
-      hostError.value = actionErrorMessage(e, '本机信息加载失败')
+      hostError.value = actionErrorMessage(e, t('devices.errLoadHostFailed'))
     }
   }
 
@@ -177,7 +185,7 @@ export const useMachineStore = defineStore('machines', () => {
       error.value = ''
       return true
     } catch (e) {
-      error.value = actionErrorMessage(e, '重命名失败')
+      error.value = actionErrorMessage(e, t('devices.errRenameFailed'))
       return false
     }
   }
@@ -191,7 +199,7 @@ export const useMachineStore = defineStore('machines', () => {
       void loadDefault()
       return true
     } catch (e) {
-      error.value = actionErrorMessage(e, '撤销失败')
+      error.value = actionErrorMessage(e, t('devices.errRevokeFailed'))
       return false
     }
   }
@@ -223,7 +231,7 @@ export const useMachineStore = defineStore('machines', () => {
   const previewPair = async (code: string): Promise<boolean> => {
     pairToken.value = ''
     if (!isValidPairCode(code)) {
-      pairError.value = '配对码格式应为 XXXX-XXXX'
+      pairError.value = t('devices.errCodeFormat')
       return false
     }
     pairBusy.value = true
@@ -279,7 +287,7 @@ export const useMachineStore = defineStore('machines', () => {
         defaultError.value = ''
       } catch (e) {
         if (version === defaultVersion)
-          defaultError.value = actionErrorMessage(e, '默认电脑读取失败')
+          defaultError.value = actionErrorMessage(e, t('devices.errLoadDefaultFailed'))
       } finally {
         if (version === defaultVersion) defaultLoad = null
       }
@@ -340,7 +348,7 @@ export const useMachineStore = defineStore('machines', () => {
   // What a mount control shows for a machine id: a paired device, or this
   // server's own host.
   const machineView = (id: string): { name: string; online: boolean } | undefined => {
-    if (id && id === hostId.value) return { name: '本机', online: true }
+    if (id && id === hostId.value) return { name: t('devices.thisDevice'), online: true }
     const m = machines.value.find((m) => m.id === id)
     return m && { name: m.name || m.hostname, online: m.online }
   }

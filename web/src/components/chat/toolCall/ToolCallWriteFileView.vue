@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ToolCallPreviewTransition from './ToolCallPreviewTransition.vue'
 import ToolCallFileLines from './ToolCallFileLines.vue'
+import { t } from '@/shared/i18n'
 import {
   computed,
   effectScope,
@@ -128,19 +129,21 @@ watch(
 
 const displayFileName = computed(() => {
   const path = props.write.filePath.trim()
-  if (!path) return '正在写入文件路径...'
+  if (!path) return t('tools.write.writingPath')
   const parts = path.split(/[\\/]+/).filter(Boolean)
   return parts.at(-1) || path
 })
 
 const displayPath = computed(() => {
   const path = props.write.filePath.trim()
-  if (!path) return '正在写入文件路径...'
+  if (!path) return t('tools.write.writingPath')
 
   return displayFilePath(path)
 })
 
-const previewLabel = computed(() => `${props.write.filePath || '写入内容'} 预览`)
+const previewLabel = computed(() =>
+  t('tools.images.previewAlt', { label: props.write.filePath || t('tools.write.fallback') })
+)
 
 function showPreview() {
   if (!props.write.hasContent) return
@@ -208,7 +211,7 @@ function showPreview() {
               v-if="previewLines.length === 0"
               class="block px-2 py-1 font-mono text-meta text-ink-3"
             >
-              空文件
+              {{ t('tools.write.emptyFile') }}
             </span>
           </div>
         </div>
@@ -259,7 +262,7 @@ function showPreview() {
           @mouseleave="hidePreview"
         >
           <span class="block truncate px-2.5 pb-1 pt-1.5 font-mono text-meta text-ink-2">
-            {{ write.filePath || '写入内容' }}
+            {{ write.filePath || t('tools.write.fallback') }}
           </span>
           <span
             :ref="setPreviewBodyRef"
@@ -276,7 +279,7 @@ function showPreview() {
               v-if="previewLines.length === 0"
               class="block px-2 py-1 font-mono text-meta text-ink-3"
             >
-              空文件
+              {{ t('tools.write.emptyFile') }}
             </span>
           </span>
         </span>

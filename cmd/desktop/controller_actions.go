@@ -12,9 +12,9 @@ import (
 	"github.com/mochyai/mochy/internal/machine/transport/wsclient"
 )
 
-func windowTitleFor(mode shellMode, webURL, defURL string, onCard bool, cm cardMode) string {
+func windowTitleForLocale(loc desktopLocale, mode shellMode, webURL, defURL string, onCard bool, cm cardMode) string {
 	if mode == modeLocal {
-		return "Mochy · 本地独立"
+		return copyForLocale(loc).WindowTitleLocal
 	}
 	if webURL == "" || (onCard && cm == cardModeSetup) {
 		return "Mochy"
@@ -65,12 +65,13 @@ func (c *controller) requestSwitchMode(target shellMode) {
 		}
 		return
 	}
+	cp := copyForLocale(c.w.currentLocale())
 	c.confirm(
-		"Switch mode?",
-		"Switch",
-		"1 task is running. Switching mode interrupts it.",
-		"%d tasks are running. Switching mode interrupts them.",
-		"Tasks may still be running. Switching mode interrupts them.",
+		cp.SwitchModeTitle,
+		cp.SwitchAction,
+		cp.SwitchModeOne,
+		cp.SwitchModeMany,
+		cp.SwitchModeUnknown,
 		func() {
 			c.opMu.Lock()
 			defer c.opMu.Unlock()
@@ -169,8 +170,9 @@ func (c *controller) cancelCard() {
 	c.curCard = cardSnapshot{}
 	c.authWin = nil
 	c.mu.Unlock()
+	loc := c.w.currentLocale()
 	if mode == modeLocal {
-		c.w.restoreLocalView(windowTitleFor(modeLocal, "", "", false, ""))
+		c.w.restoreLocalView(windowTitleForLocale(loc, modeLocal, "", "", false, ""))
 		c.syncMenus()
 		return
 	}
@@ -182,18 +184,19 @@ func (c *controller) cancelCard() {
 		c.showWebCardLocked("", cardModeSetup, "", c.remoteRuns())
 		return
 	}
-	title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+	title := windowTitleForLocale(loc, modeWeb, webURL, c.defaultWebURL, false, "")
 	c.w.setWebMode(webURL, title, c.remoteRuns(), true)
 	c.syncMenus()
 }
 
 func (c *controller) applyWebURLChange(norm string) {
+	cp := copyForLocale(c.w.currentLocale())
 	c.confirm(
-		"Change server?",
-		"Switch",
-		"1 task is running. Changing server interrupts it.",
-		"%d tasks are running. Changing server interrupts them.",
-		"Tasks may still be running. Changing server interrupts them.",
+		cp.ChangeSrvTitle,
+		cp.SwitchAction,
+		cp.ChangeSrvOne,
+		cp.ChangeSrvMany,
+		cp.ChangeSrvUnknown,
 		func() {
 			c.opMu.Lock()
 			defer c.opMu.Unlock()
@@ -217,12 +220,13 @@ func (c *controller) requestToggleExecutor() {
 	enabled := c.state.ExecutorEnabled
 	c.mu.Unlock()
 	if enabled {
+		cp := copyForLocale(c.w.currentLocale())
 		c.confirm(
-			"Pause local executor?",
-			"Pause",
-			"1 task is running. Pausing the local executor interrupts it.",
-			"%d tasks are running. Pausing the local executor interrupts them.",
-			"Tasks may still be running. Pausing the local executor interrupts them.",
+			cp.PauseExecTitle,
+			cp.PauseExecAction,
+			cp.PauseExecOne,
+			cp.PauseExecMany,
+			cp.PauseExecUnknown,
 			func() {
 				c.opMu.Lock()
 				defer c.opMu.Unlock()
@@ -262,12 +266,13 @@ func (c *controller) requestPairExecutor() {
 	if webURL == "" {
 		return
 	}
+	cp := copyForLocale(c.w.currentLocale())
 	c.confirm(
-		"Re-pair local executor?",
-		"Re-pair",
-		"1 task is running. Re-pairing the local executor interrupts it.",
-		"%d tasks are running. Re-pairing the local executor interrupts them.",
-		"Tasks may still be running. Re-pairing the local executor interrupts them.",
+		cp.RePairExecTitle,
+		cp.RePairExecAction,
+		cp.RePairExecOne,
+		cp.RePairExecMany,
+		cp.RePairExecUnknown,
 		func() {
 			c.opMu.Lock()
 			defer c.opMu.Unlock()
@@ -280,7 +285,7 @@ func (c *controller) requestPairExecutor() {
 			// Keep any currently running executor alive until the user confirms
 			// pairing; handlePaired replaces it cleanly once finalized.
 			c.remote.beginPairing(c.ctx, webURL, c.pushPendingPairScript, c.handlePaired)
-			title := windowTitleFor(modeWeb, webURL, c.defaultWebURL, false, "")
+			title := windowTitleForLocale(c.w.currentLocale(), modeWeb, webURL, c.defaultWebURL, false, "")
 			c.w.ensureWebWindow(title)
 			c.syncMenus()
 		},

@@ -496,7 +496,7 @@ describe('useChat', () => {
     const msgList = messages.value[sessionConvId] || []
     const assistantMsg = msgList.find((m) => m.role === 'assistant')
     expect(assistantMsg).toBeDefined()
-    expect(assistantMsg?.retryHint).toBeUndefined()
+    expect(assistantMsg?.retryInfo).toBeUndefined()
     expect(assistantMsg?.content).toBe('')
     // The message should NOT be marked as error (reconnect path skips error marking)
     expect(assistantMsg?.status).not.toBe('error')

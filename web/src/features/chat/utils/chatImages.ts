@@ -1,3 +1,5 @@
+import { t } from '@/shared/i18n'
+
 // The image types a chat message may carry: the server's rule
 // (internal/files/domain imageExt), and the one list the composer admits by.
 // internal/files/domain/testdata/chat-image-types.json holds it for both
@@ -6,7 +8,7 @@ export const CHAT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image
 
 export type ChatImageType = (typeof CHAT_IMAGE_TYPES)[number]
 
-export const CHAT_IMAGE_REFUSAL = '只支持 PNG、JPEG、WebP、GIF 图片'
+export const chatImageRefusal = (): string => t('chat.error.imageRefusal')
 
 const BY_EXTENSION = new Map<string, ChatImageType>([
   ['png', 'image/png'],
@@ -80,7 +82,10 @@ export const admitChatImages = <T extends { mimeType: string; name?: string }>(
   let refusal = ''
   const kept = images.filter((image) => {
     if (chatImageMime(image.mimeType)) return true
-    refusal = `${image.name || '图片'}：${CHAT_IMAGE_REFUSAL}`
+    refusal = t('chat.error.imageFileRefusal', {
+      name: image.name || t('chat.error.imageFileFallback'),
+      reason: chatImageRefusal(),
+    })
     return false
   })
   return [kept, refusal]

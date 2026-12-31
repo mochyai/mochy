@@ -1,4 +1,5 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { t } from '@/shared/i18n'
 import type { Message } from '@/features/chat/types'
 import type { ChatVirtualRow } from '@/features/chat/utils/todoChapters'
 import { useShareImageExport } from './useShareImageExport'
@@ -61,15 +62,17 @@ export function useSharePreview(options: UseSharePreviewOptions) {
     selectedCount: () => selectedShareCount.value,
   })
   const shareStatusText = computed(() => {
-    if (shareExportState.value === 'rendering') return '正在生成 JPG...'
-    if (shareExportState.value === 'copied') return 'JPG 已复制到剪贴板'
-    if (shareExportState.value === 'downloaded') return 'JPG 已开始下载'
-    if (shareExportState.value === 'shared') return '已打开系统保存面板'
+    if (shareExportState.value === 'rendering') return t('chat.share.statusRendering')
+    if (shareExportState.value === 'copied') return t('chat.share.statusCopied')
+    if (shareExportState.value === 'downloaded') return t('chat.share.statusDownloaded')
+    if (shareExportState.value === 'shared') return t('chat.share.statusShared')
     if (shareExportState.value === 'error') return shareErrorMessage.value
-    if (!hasShareMessages.value) return '没有可分享的消息'
+    if (!hasShareMessages.value) return t('chat.share.statusEmpty')
 
-    const summary = `已选择 ${selectedShareCount.value} / ${rows.value.length} 条`
-    return options.isStreaming() ? `${summary} · 当前会使用已经显示的内容` : summary
+    const params = { selected: selectedShareCount.value, total: rows.value.length }
+    return options.isStreaming()
+      ? t('chat.share.selectedSummaryStreaming', params)
+      : t('chat.share.selectedSummary', params)
   })
 
   const setShareExportTheme = (theme: ShareExportTheme) => {

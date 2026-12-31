@@ -27,6 +27,7 @@ import {
   type Virtualizer,
 } from '@tanstack/vue-virtual'
 import { ChevronLeft, Share2, Loader2 } from '@/shared/icons'
+import { t } from '@/shared/i18n'
 import type { ImageAttachment, Message } from '@/features/chat'
 import type { AvatarItem, ComposerLimits, ContinueOptions } from '@/features/chat/types'
 import type { WorkMode } from '@/features/agent/sessionTypes'
@@ -87,7 +88,11 @@ import { shareRowTimestamp, useSharePreview } from '@/features/chat/share/useSha
 import { usePreferenceStore } from '@/shared/stores/preferenceStore'
 import { switchChannel } from '@/features/chat/api/chatApi'
 import { RUN_TROUBLE } from './runTrouble'
-import { isActiveTrouble, keepsWaitingDots } from '@/features/chat/composables/runTroubleState'
+import {
+  formatRetryHint,
+  isActiveTrouble,
+  keepsWaitingDots,
+} from '@/features/chat/composables/runTroubleState'
 import { fetchModelRoute } from '@/features/provider/api/modelApi'
 import { useModelCatalogStore } from '@/features/provider/stores/modelCatalogStore'
 import { storeToRefs } from 'pinia'
@@ -207,9 +212,12 @@ const runTiming = computed(
   () => (held.value ? held.value.timing : chatStore.runTiming(props.conversationId ?? null)) ?? null
 )
 const retryHintMessage = computed(() =>
-  isGenerating.value ? props.messages.findLast((message) => message.retryHint) : undefined
+  isGenerating.value ? props.messages.findLast((message) => message.retryInfo) : undefined
 )
-const retryHint = computed(() => retryHintMessage.value?.retryHint ?? '')
+const retryHint = computed(() => {
+  const info = retryHintMessage.value?.retryInfo
+  return info ? formatRetryHint(info) : ''
+})
 // The last message on the branch, which a continue goes on from.
 const branchTail = computed(() => props.messages.findLast((message) => !message.hidden))
 // What a reply's trouble line asks for: switch now (to the next channel or the
@@ -316,9 +324,15 @@ const lastRunStatus = computed(() => {
   return run.status
 })
 const terminalNotices: Record<string, string> = {
-  failed: '本轮运行失败',
-  cancelled: '本轮已停止',
-  interrupted: '本轮运行已中断',
+  get failed() {
+    return t('chatUi.card.terminalFailed')
+  },
+  get cancelled() {
+    return t('chatUi.card.terminalCancelled')
+  },
+  get interrupted() {
+    return t('chatUi.card.terminalInterrupted')
+  },
 }
 const terminalNotice = computed(() => terminalNotices[lastRunStatus.value ?? ''] ?? '')
 // Runs are unique per conversation tree, so a run on another branch counts too.
@@ -703,7 +717,10 @@ defineExpose({
   setComposerText: (text: string, attachments?: ImageAttachment[]) =>
     chatInputRef.value?.setText(text, attachments),
   addReferenceImage: (attachment: ImageAttachment): ImageReferenceResult =>
-    activeComposer()?.addReferenceImage(attachment) ?? { ok: false, notice: '输入框暂不可用' },
+    activeComposer()?.addReferenceImage(attachment) ?? {
+      ok: false,
+      notice: t('session.imageRef.composerUnavailable'),
+    },
   addSpaceAttachments: (items: SpacePickedAttachment[]) =>
     activeComposer()?.addSpaceAttachments(items),
   selectedFileIds,
@@ -1275,7 +1292,7 @@ const backgroundNotice = computed(
   () => !isGenerating.value && !!shownEntry.value && backgroundTasks.running.value
 )
 const runNotice = computed(() =>
-  backgroundNotice.value ? '后台任务仍在运行' : terminalNotice.value
+  backgroundNotice.value ? t('chatUi.card.bgTaskRunning') : terminalNotice.value
 )
 // The timing row's symbol reports the run, but not as ended while its work goes on.
 const symbolRunStatus = computed(() => (backgroundNotice.value ? undefined : lastRunStatus.value))
@@ -1623,8 +1640,9 @@ const chooseMenuAction = (action: MessageMenuAction) => {
           >
             <button
               type="button"
+              data-mobile-list-trigger
               class="chat-list-toggle chat-island-back grid place-items-center w-11 h-11 rounded-full text-ink-2 hover:text-ink transition-colors duration-150 shrink-0"
-              aria-label="打开对话列表"
+              :aria-label="t('chatUi.card.openConversationList')"
               @click="emit('back')"
             >
               <ChevronLeft class="w-5 h-5" />
@@ -1649,22 +1667,23 @@ const chooseMenuAction = (action: MessageMenuAction) => {
           <button
             v-else
             type="button"
+            data-mobile-list-trigger
             class="chat-list-toggle workspace-island header-island-btn header-island-btn-icon shrink-0"
-            aria-label="打开对话列表"
+            :aria-label="t('chatUi.card.openConversationList')"
             @click="emit('back')"
           >
             <ChevronLeft class="w-5 h-5" />
           </button>
 
           <div class="relative ml-auto flex shrink-0 items-center gap-2 text-ink-2">
-            <slot name="header-actions" />
+            <slot v-if="!showSharePreview" name="header-actions" />
             <!-- Sharing starts from the host's session panel; this is its way out. -->
             <button
               v-if="showSharePreview"
               type="button"
               class="workspace-island header-island-btn header-island-btn-icon is-active"
-              aria-label="退出截图分享"
-              title="退出截图分享"
+              :aria-label="t('chatUi.card.exitShare')"
+              :title="t('chatUi.card.exitShare')"
               @click.stop="toggleSharePreview"
             >
               <Share2 :size="18" />
@@ -1692,7 +1711,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
             aria-live="polite"
           >
             <Loader2 class="w-4 h-4 animate-spin" aria-hidden="true" />
-            <span class="sr-only">正在加载更早消息</span>
+            <span class="sr-only">{{ t('chatUi.card.loadingEarlier') }}</span>
           </div>
           <Transition name="chat-empty">
             <EmptyWatermark v-if="messages.length === 0 && !historyLoading">
@@ -1726,7 +1745,7 @@ const chooseMenuAction = (action: MessageMenuAction) => {
                 data-testid="conversation-history-loading"
                 class="w-6 h-6 animate-spin"
                 role="status"
-                aria-label="正在加载会话历史"
+                :aria-label="t('chatUi.card.loadingHistory')"
               />
             </div>
             <Transition name="chat-empty">
@@ -1812,11 +1831,11 @@ const chooseMenuAction = (action: MessageMenuAction) => {
                       :aria-label="
                         shareSelectedIds.has(row.row.id)
                           ? row.row.kind === 'chapter'
-                            ? '取消选择此章节'
-                            : '取消选择此消息'
+                            ? t('chatUi.card.deselectChapter')
+                            : t('chatUi.card.deselectMessage')
                           : row.row.kind === 'chapter'
-                            ? '选择此章节'
-                            : '选择此消息'
+                            ? t('chatUi.card.selectChapter')
+                            : t('chatUi.card.selectMessage')
                       "
                       data-share-ui="true"
                       @click="toggleShareMessage(row.row.id)"
@@ -2058,7 +2077,11 @@ const chooseMenuAction = (action: MessageMenuAction) => {
       class="pointer-events-none absolute z-[140] flex items-center justify-center border border-dashed border-primary/50 bg-accent-fill-1 text-sm text-primary"
       :class="fullBleed ? 'inset-0' : 'inset-2 rounded-lg'"
     >
-      {{ composerLimits?.allowAnyFile ? '松开即可添加文件或图片' : '松开即可上传图片' }}
+      {{
+        composerLimits?.allowAnyFile
+          ? t('chatUi.card.dropToAddFileOrImage')
+          : t('chatUi.card.dropToUploadImage')
+      }}
     </div>
 
     <SelectionQuotePill

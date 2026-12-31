@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap } from '@/shared/icons'
+import { useI18n } from '@/shared/i18n'
 import { FileInspectorSheet, useInspectorPreviewStore } from '@/features/file-preview'
 import FilePreviewDiscardDialog from './FilePreviewDiscardDialog.vue'
 import FilePreviewEditActions from './FilePreviewEditActions.vue'
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   saved: []
 }>()
 
+const { t } = useI18n()
 const filePreview = useInspectorPreviewStore()
 const {
   currentFile,
@@ -59,7 +61,11 @@ const subtitle = computed(() => {
   const f = currentFile.value
   if (!f) return ''
   const kindLabel =
-    f.previewKind === 'image' ? '图片' : f.previewKind === 'markdown' ? 'Markdown' : '文件'
+    f.previewKind === 'image'
+      ? t('preview.kindImage')
+      : f.previewKind === 'markdown'
+        ? 'Markdown'
+        : t('preview.kindFile')
   if (Number.isFinite(f.size) && f.size >= 0) {
     return `${kindLabel} · ${formatSize(f.size)}`
   }
@@ -136,8 +142,8 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
           class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
           :class="wrapText ? 'bg-fill-2 text-ink' : ''"
           :aria-pressed="wrapText"
-          :title="wrapText ? '取消自动换行' : '开启自动换行'"
-          aria-label="自动换行"
+          :title="wrapText ? t('preview.disableWrap') : t('preview.enableWrap')"
+          :aria-label="t('preview.wordWrap')"
           @click="wrapText = !wrapText"
         >
           <TextWrap :size="14" aria-hidden="true" />
@@ -145,8 +151,8 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
         <button
           type="button"
           class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
-          :title="contentCopied ? '已复制' : '复制'"
-          aria-label="复制"
+          :title="contentCopied ? t('devices.copied') : t('env.previewCopy')"
+          :aria-label="t('env.previewCopy')"
           @click="copyText(previewText || filePath)"
         >
           <Check v-if="contentCopied" :size="14" class="text-ok-ink" aria-hidden="true" />
@@ -155,8 +161,8 @@ onBeforeUnmount(() => clearTimeout(copyTimer))
         <button
           type="button"
           class="grid h-11 w-11 md:h-7 md:w-7 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-fill-1 hover:text-ink"
-          title="下载文件"
-          aria-label="下载文件"
+          :title="t('preview.downloadFile')"
+          :aria-label="t('preview.downloadFile')"
           @click="filePreview.download()"
         >
           <Download :size="14" aria-hidden="true" />

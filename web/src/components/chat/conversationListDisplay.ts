@@ -1,3 +1,4 @@
+import { locale, t } from '@/shared/i18n'
 import type { Conversation } from '@/features/chat'
 import type { ConversationActivity } from '@/features/chat/wire'
 import { SHELL_CHROME } from '@/shared/theme/shell'
@@ -123,11 +124,12 @@ export const conversationDayGroup = (timestamp: number): string | null => {
   today.setHours(0, 0, 0, 0)
   const start = today.getTime()
   if (timestamp >= start - DAY_MS) return null
-  if (timestamp >= start - ((today.getDay() + 6) % 7) * DAY_MS) return '本周'
+  if (timestamp >= start - ((today.getDay() + 6) % 7) * DAY_MS)
+    return t('chatUi.sidebar.groupThisWeek')
   const date = new Date(timestamp)
   if (date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth())
-    return '本月'
-  return '更早'
+    return t('chatUi.sidebar.groupThisMonth')
+  return t('chatUi.sidebar.groupEarlier')
 }
 
 export interface SidebarRowPlace {
@@ -239,7 +241,7 @@ export const formatTime = (timestamp: number) => {
   const diff = now.getTime() - date.getTime()
 
   if (diff < 86400000 && now.getDate() === date.getDate()) {
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    return date.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
   }
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return date.toLocaleDateString(locale.value, { month: 'short', day: 'numeric' })
 }

@@ -1,6 +1,7 @@
 // Who a channel's binding is (its model and the ID it is called with), which binding holds
 // an ID, and the format a model's binding starts on.
 import type { ProviderModelBinding, ProviderPriorityEntry } from '@/features/provider/types'
+import { t } from '@/shared/i18n'
 import { getModelVendorKey, type ModelVendor } from '@/shared/utils/modelIcons'
 
 /** A binding as far as who it is: its model ('' none) and the ID it is called with. */
@@ -31,9 +32,11 @@ export const channelIdProblem = (
   apiId: string,
   self?: BindingRef
 ) => {
-  if (!apiId) return '请填写渠道内 ID'
-  if (/\s/.test(apiId)) return '渠道内 ID 不能包含空格'
-  return heldBy(channel, apiId, self) ? `${channel.name} 中已有 ${apiId}` : ''
+  if (!apiId) return t('settings.provider.bindingIdRequired')
+  if (/\s/.test(apiId)) return t('settings.provider.bindingIdNoSpace')
+  return heldBy(channel, apiId, self)
+    ? t('settings.provider.bindingIdDuplicate', { channel: channel.name, apiId })
+    : ''
 }
 
 const VENDOR_FORMATS: Partial<Record<ModelVendor, string>> = {

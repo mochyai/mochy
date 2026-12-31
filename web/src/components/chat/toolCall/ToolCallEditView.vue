@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ToolCallPreviewTransition from './ToolCallPreviewTransition.vue'
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
+import { t } from '@/shared/i18n'
 import { FileText } from '@/shared/icons'
 import type { FriendlyEditView } from './toolCallFriendly'
 import ToolCallEditDiff from './ToolCallEditDiff.vue'
@@ -43,7 +44,7 @@ const hasPath = computed(() => !!(props.edit.filePath || props.edit.fileName))
 
 const displayPath = computed(() => {
   const path = props.edit.filePath || props.edit.fileName
-  if (!path) return '正在编辑文件...'
+  if (!path) return t('tools.edit.editingFile')
 
   return displayFilePath(path)
 })
@@ -122,7 +123,7 @@ onScopeDispose(disconnectObserver)
     :ref="setPreviewTriggerRef"
     :role="edit.edits.length ? 'button' : undefined"
     :tabindex="edit.edits.length ? 0 : undefined"
-    :aria-label="edit.edits.length ? `${displayPath} diff 预览` : undefined"
+    :aria-label="edit.edits.length ? t('tools.edit.previewAria', { path: displayPath }) : undefined"
     class="relative inline-flex min-w-0 shrink-0 items-center gap-2 text-xs text-ink-2 outline-none"
     :class="
       edit.edits.length ? 'cursor-default rounded-sm transition-colors hover:text-ink-soft' : ''
@@ -161,7 +162,7 @@ onScopeDispose(disconnectObserver)
         class="relative flex min-w-0 items-center gap-3 rounded-sm px-0.5 py-0 text-xs transition-colors hover:bg-fill-1"
         role="button"
         tabindex="0"
-        :aria-label="`${displayPath} diff 预览`"
+        :aria-label="t('tools.edit.previewAria', { path: displayPath })"
         @mouseenter="showPreview"
         @mouseleave="hidePreview"
         @focus="showPreview"
@@ -185,7 +186,9 @@ onScopeDispose(disconnectObserver)
         </span>
       </div>
     </ToolCallFileListTransition>
-    <div v-if="!edit.edits.length" class="mt-0.5 text-meta text-ink-3">正在解析编辑内容...</div>
+    <div v-if="!edit.edits.length" class="mt-0.5 text-meta text-ink-3">
+      {{ t('tools.edit.parsingEdits') }}
+    </div>
   </template>
 
   <Teleport to="body">

@@ -1,6 +1,8 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { ContainerDetail } from '@/features/container-inspector'
+import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
+import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import type { ContainerTerminalTab, TerminalScope, TerminalStatus } from '../types'
 import { preflightTerminal } from '../api/terminalApi'
@@ -47,7 +49,7 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
       return
     }
     if (container.state !== 'running') {
-      openError.value = 'The container is not running.'
+      openError.value = t('apiError.container_not_running')
       throw new Error(openError.value)
     }
     openingContainerId.value = container.id
@@ -74,7 +76,7 @@ export const useContainerTerminalStore = defineStore('containerTerminal', () => 
       await pendingOpen
     } catch (error) {
       if (epoch === accountEpoch) {
-        openError.value = error instanceof Error ? error.message : 'Could not open the terminal.'
+        openError.value = localizeApiErrorMessage(error, t('env.termOpenFailed'))
       }
       throw error
     } finally {

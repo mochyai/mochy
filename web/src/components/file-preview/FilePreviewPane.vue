@@ -3,6 +3,7 @@ import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { Check, Copy, Download, TextWrap, X } from '@/shared/icons'
 import { formatSpaceUri } from '@/shared/uri/resourceUri'
+import { useI18n } from '@/shared/i18n'
 import { useFilePreviewStore } from '@/features/file-preview'
 import FilePreviewDiscardDialog from '@/components/cloud-space/FilePreviewDiscardDialog.vue'
 import FilePreviewBody from '@/components/cloud-space/FilePreviewBody.vue'
@@ -25,6 +26,7 @@ const emit = defineEmits<{
   openIn: [target: { source: 'cloud-space' | 'container'; path: string; containerId?: string }]
 }>()
 
+const { t } = useI18n()
 const store = useFilePreviewStore()
 const {
   currentFile,
@@ -63,9 +65,9 @@ const formattedSize = computed(() => {
 })
 
 const sourceLabel = computed(() => {
-  if (currentFile.value?.source === 'cloud-space') return '文件空间'
-  if (currentFile.value?.source === 'attachment') return '会话附件'
-  return '工作区'
+  if (currentFile.value?.source === 'cloud-space') return t('files.title')
+  if (currentFile.value?.source === 'attachment') return t('preview.sourceAttachment')
+  return t('env.workspaceDefaultName')
 })
 
 const displayPath = computed(() => {
@@ -80,8 +82,8 @@ const displayPath = computed(() => {
 const openInLabel = computed(() => {
   const file = currentFile.value
   if (!file) return ''
-  if (file.source === 'cloud-space') return '在文件空间中打开'
-  if (file.source === 'container' && file.containerId) return '在环境中打开'
+  if (file.source === 'cloud-space') return t('preview.openInFileSpace')
+  if (file.source === 'container' && file.containerId) return t('preview.openInEnvironment')
   return ''
 })
 
@@ -123,7 +125,7 @@ const handleDownload = async () => {
   try {
     await store.download()
   } catch (error) {
-    downloadError.value = error instanceof Error ? error.message : '下载失败'
+    downloadError.value = error instanceof Error ? error.message : t('env.downloadFailed')
   }
 }
 
@@ -189,7 +191,7 @@ onScopeDispose(() => {
     ]"
     :aria-hidden="closing || undefined"
     :inert="closing"
-    aria-label="文件预览"
+    :aria-label="t('preview.ariaLabel')"
   >
     <header class="file-preview-head flex h-12 shrink-0 items-center gap-2 pl-4 pr-2">
       <div class="file-preview-title-wrap min-w-0 flex-1">
@@ -220,8 +222,8 @@ onScopeDispose(() => {
             class="inspector-action-btn"
             :class="{ 'is-active-action': wrapText }"
             type="button"
-            title="自动换行"
-            aria-label="自动换行"
+            :title="t('preview.wordWrap')"
+            :aria-label="t('preview.wordWrap')"
             :aria-pressed="wrapText"
             @click="wrapText = !wrapText"
           >
@@ -231,8 +233,8 @@ onScopeDispose(() => {
             v-if="canCopyText"
             class="inspector-action-btn"
             type="button"
-            :title="copiedContent ? '已复制' : '复制内容'"
-            aria-label="复制内容"
+            :title="copiedContent ? t('devices.copied') : t('preview.copyContent')"
+            :aria-label="t('preview.copyContent')"
             @click="handleCopyContent"
           >
             <Check v-if="copiedContent" class="h-4 w-4 text-ok-ink" />
@@ -241,8 +243,8 @@ onScopeDispose(() => {
           <button
             class="inspector-action-btn"
             type="button"
-            title="下载"
-            aria-label="下载文件"
+            :title="t('env.download')"
+            :aria-label="t('preview.downloadFile')"
             @click="handleDownload"
           >
             <Download class="h-4 w-4" />
@@ -251,8 +253,8 @@ onScopeDispose(() => {
         <button
           class="inspector-action-btn"
           type="button"
-          title="关闭预览"
-          aria-label="关闭预览"
+          :title="t('preview.closePreview')"
+          :aria-label="t('preview.closePreview')"
           @click="emit('close')"
         >
           <X class="h-4 w-4" />
@@ -274,12 +276,12 @@ onScopeDispose(() => {
         v-if="displayPath"
         type="button"
         class="flex min-w-0 flex-1 items-center gap-1 text-left font-mono text-meta text-ink-3 transition-colors hover:text-ink"
-        :title="`点击复制路径：${displayPath}`"
-        :aria-label="`复制路径 ${displayPath}`"
+        :title="t('preview.clickCopyPath', { path: displayPath })"
+        :aria-label="t('env.copyPathTitle', { path: displayPath })"
         @click="handleCopyPath"
       >
         <Check v-if="copiedPath" class="h-3 w-3 shrink-0 text-ok-ink" />
-        <span class="truncate">{{ copiedPath ? '已复制路径' : displayPath }}</span>
+        <span class="truncate">{{ copiedPath ? t('env.pathCopied') : displayPath }}</span>
       </button>
       <span v-else class="flex-1" />
 

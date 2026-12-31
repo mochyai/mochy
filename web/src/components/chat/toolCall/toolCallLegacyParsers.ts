@@ -1,6 +1,7 @@
 // Legacy text/regex fallback parsers for historical tool results (or results whose
 // flat structured display key was omitted when over the size cap).
 // Keep this module strictly leaf-level (no circular imports from toolCallFriendly.ts).
+import { t } from '@/shared/i18n'
 import { getBooleanField, getNumberField, getStringField, isPlainObject } from './toolCallFormat'
 
 export interface LegacyExecResult {
@@ -341,7 +342,9 @@ export function parseLegacyCloudTreeResult(parsedResult: unknown): LegacyCloudTr
     entries,
     entryCount: entries.length + hiddenLines,
     noEntries: total?.[1] === '0',
-    summary: total ? `${total[1]} 个文件 · ${total[2]}` : '',
+    summary: total
+      ? t('tools.legacy.filesSummary', { count: total[1] ?? '', size: total[2] ?? '' })
+      : '',
   }
 }
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '@/shared/i18n'
+import { markdownLanguage } from '@/shared/lib/markdownLanguage'
 import {
   computed,
   inject,
@@ -1165,7 +1167,7 @@ watch(
         data-share-ui="true"
         @click.stop="retryTextImages"
       >
-        图片加载失败，点击重试
+        {{ t('tools.bubble.imageLoadFailedRetry') }}
       </button>
 
       <!-- Stalled: the same waiting pill, trailing what is already shown. A placeholder
@@ -1236,7 +1238,7 @@ watch(
         <span
           v-if="showSendingSpinner"
           class="sending-spinner absolute right-full bottom-1.5 mr-2"
-          aria-label="送达中"
+          :aria-label="t('tools.bubble.sending')"
           role="status"
         ></span>
         <div
@@ -1261,7 +1263,7 @@ watch(
               :model-value="message.content"
               :sanitize="sanitizeMarkdownHtml"
               :theme="markdownTheme"
-              language="zh-CN"
+              :language="markdownLanguage"
               :show-code-row-number="true"
               code-theme="github"
               preview-theme="default"

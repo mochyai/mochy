@@ -2,6 +2,7 @@
 // Popover menu for ComposerResponder: Chat splits conversation and image models via a
 // concave glass tab pill; Agent separates saved presets from a pinned bottom model drill-in.
 import { computed, nextTick, onMounted, ref, useId } from 'vue'
+import { t } from '@/shared/i18n'
 import {
   ArrowLeft,
   Bookmark,
@@ -71,7 +72,11 @@ const listedModels = computed(() => {
   return subpage.value === 1 ? imageModels.value : chatModels.value
 })
 const modelListLabel = computed(() =>
-  isChatTabbed.value ? (subpage.value === 1 ? '画图模型' : '对话模型') : '模型'
+  isChatTabbed.value
+    ? subpage.value === 1
+      ? t('chatUi.responder.imageModels')
+      : t('chatUi.responder.chatModels')
+    : t('chatUi.responder.models')
 )
 const modelPageKey = computed(() => {
   if (isChatTabbed.value) return `chat-${subpage.value}`
@@ -88,14 +93,14 @@ const chatTabs = computed(() => [
   {
     page: 0 as const,
     testId: 'chat-tab-text',
-    label: '对话',
+    label: t('chatUi.responder.tabChat'),
     icon: MessageSquare,
     count: chatModels.value.length,
   },
   {
     page: 1 as const,
     testId: 'chat-tab-image',
-    label: '画图',
+    label: t('chatUi.responder.tabImage'),
     icon: Image,
     count: imageModels.value.length,
   },
@@ -199,13 +204,15 @@ const showAgentActions = computed(
 )
 const saveLabel = computed(() =>
   props.activeId === TEMPORARY_ID
-    ? '保存为具名 Agent'
+    ? t('chatUi.responder.saveNamedAgent')
     : props.modified
-      ? '保存当前修改'
-      : '另存为新 Agent'
+      ? t('chatUi.responder.saveChanges')
+      : t('chatUi.responder.saveAsNewAgent')
 )
 const resetLabel = computed(() =>
-  props.activeId === TEMPORARY_ID ? '恢复默认配置' : '恢复已保存配置'
+  props.activeId === TEMPORARY_ID
+    ? t('chatUi.responder.resetDefault')
+    : t('chatUi.responder.resetSaved')
 )
 defineExpose({ back })
 </script>
@@ -218,7 +225,7 @@ defineExpose({ back })
         class="glass-seg-track"
         :class="{ 'is-dragging': tabDragOffset !== 0 }"
         role="tablist"
-        aria-label="模型类别"
+        :aria-label="t('chatUi.responder.modelCategoryAria')"
         @keydown="onTabKeydown"
       >
         <div
@@ -255,11 +262,13 @@ defineExpose({ back })
 
     <template v-else-if="isTempAgentOnly">
       <div class="menu-section shrink-0 flex items-center justify-between gap-2">
-        <span>使用模型</span>
-        <span class="text-label-sm font-normal text-ink-3 shrink-0">临时 Agent 使用</span>
+        <span>{{ t('chatUi.responder.useModel') }}</span>
+        <span class="text-label-sm font-normal text-ink-3 shrink-0">{{
+          t('chatUi.responder.tempAgentUse')
+        }}</span>
       </div>
       <p data-testid="agent-empty-hint" class="menu-hint shrink-0">
-        还没有保存的 Agent。先用，合适了再保存。
+        {{ t('chatUi.responder.noSavedAgents') }}
       </p>
     </template>
 
@@ -280,7 +289,7 @@ defineExpose({ back })
       >
         <div class="menu-section shrink-0">Agent</div>
         <div class="min-h-0 flex-1 overflow-y-auto p-1 space-y-0.5">
-          <div role="listbox" aria-label="Agent 实例" class="space-y-0.5">
+          <div role="listbox" :aria-label="t('chatUi.responder.agentListAria')" class="space-y-0.5">
             <button
               v-for="instance in instances"
               :key="instance.id"
@@ -325,7 +334,9 @@ defineExpose({ back })
             class="w-full px-3 py-1.5 text-left rounded-lg hover:bg-fill-1 active:bg-fill-2 transition-colors group flex items-center gap-2 cursor-pointer"
             @click="openAgentModels"
           >
-            <span class="shrink-0 text-meta font-medium text-ink-2">使用模型</span>
+            <span class="shrink-0 text-meta font-medium text-ink-2">{{
+              t('chatUi.responder.useModel')
+            }}</span>
             <span class="ml-auto min-w-0 flex items-center gap-1.5">
               <template v-if="chosen">
                 <ModelAvatar
@@ -368,7 +379,9 @@ defineExpose({ back })
             <ArrowLeft :size="13" class="shrink-0" />
             <span class="truncate">{{ currentName }}</span>
           </button>
-          <span class="text-label-sm font-normal text-ink-3 shrink-0">使用模型</span>
+          <span class="text-label-sm font-normal text-ink-3 shrink-0">{{
+            t('chatUi.responder.useModel')
+          }}</span>
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto p-1 space-y-0.5">
           <div role="listbox" :aria-label="modelListLabel" class="space-y-0.5">

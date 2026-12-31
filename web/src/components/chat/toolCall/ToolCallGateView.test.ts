@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, toRef, type PropType } from 'vue'
+import { setLocalePreference } from '@/shared/i18n'
 import { useAskUserCard } from '@/features/chat/composables/useAskUserCard'
 import ToolCallGateView from './ToolCallGateView.vue'
 import { askUserKey, type AskUserTransport } from '@/features/chat/composables/askUserQuestion'
@@ -244,5 +245,29 @@ describe('ToolCallGateView (server-written prompt)', () => {
     const { wrapper } = promptOnly({ status: 'timed_out', prompt })
     expect(wrapper.get('[data-testid="ask-user-status"]').text()).toBe('超时驳回')
     expect(wrapper.get('.gate-icon').attributes('data-mark')).toBe('deny')
+  })
+
+  it('renders English mount approval labels while submitting exact server wire verdicts', async () => {
+    setLocalePreference('en')
+    try {
+      const { wrapper, ctx } = promptOnly({ ...pending(), prompt })
+      expect(wrapper.get('.gate-head').text()).toBe('Use ComputerConfirmation')
+      expect(wrapper.get('legend').text()).toBe(
+        'Allow this conversation to use your computer "mbp"?'
+      )
+      expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Deny', 'Allow'])
+
+      await wrapper.get('[data-testid="ask-user-action"]').trigger('click')
+      await flushPromises()
+      expect(ctx.answer).toHaveBeenCalledWith('call_1', [{ selected: ['允许'] }])
+
+      await wrapper.setProps({
+        askUser: { status: 'answered', answers: [{ selected: ['允许'] }], prompt },
+      })
+      await flushPromises()
+      expect(wrapper.get('.gate-head').text()).toBe('Selected: Allow')
+    } finally {
+      setLocalePreference('zh-CN')
+    }
   })
 })
