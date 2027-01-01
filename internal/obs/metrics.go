@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -68,19 +70,25 @@ type Metrics struct {
 	modelFailover counterVec
 	modelTokens   counterVec
 
+	sandboxDuration histogramVec
+
 	traceExported counterVec
 	traceDropped  atomic.Int64
+
+	extMu       sync.RWMutex
+	extCounters []*CounterVec
 }
 
 var (
-	httpDurationBuckets   = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
-	storeDurationBuckets  = []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5}
-	workClaimWaitBuckets  = []float64{0.005, 0.025, 0.1, 0.5, 1, 5, 15, 60, 300}
-	workDurationBuckets   = []float64{0.01, 0.05, 0.1, 0.5, 1, 5, 15, 30, 60, 300}
-	runDurationBuckets    = []float64{0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 900}
-	runFirstOutputBuckets = []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 45, 90}
-	modelTTFTBuckets      = []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 45, 90}
-	modelDurationBuckets  = []float64{0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}
+	httpDurationBuckets    = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+	storeDurationBuckets   = []float64{0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5}
+	workClaimWaitBuckets   = []float64{0.005, 0.025, 0.1, 0.5, 1, 5, 15, 60, 300}
+	workDurationBuckets    = []float64{0.01, 0.05, 0.1, 0.5, 1, 5, 15, 30, 60, 300}
+	runDurationBuckets     = []float64{0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 900}
+	runFirstOutputBuckets  = []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 45, 90}
+	modelTTFTBuckets       = []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 45, 90}
+	modelDurationBuckets   = []float64{0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}
+	sandboxDurationBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 45, 90}
 )
 
 // NewMetrics constructs a Metrics registry. When cfg.Now is non-nil it records
@@ -124,6 +132,8 @@ func NewMetrics(cfg Config) *Metrics {
 		modelDuration: newHistogramVec("mochy_model_attempt_duration_seconds", "Model attempt duration in seconds.", modelDurationBuckets, "format", "location", "mode", "outcome"),
 		modelFailover: newCounterVec("mochy_model_failovers_total", "Total number of model failover decisions.", "action", "reason"),
 		modelTokens:   newCounterVec("mochy_model_tokens_total", "Total number of model tokens accounted by direction.", "format", "direction"),
+
+		sandboxDuration: newHistogramVec("mochy_sandbox_op_duration_seconds", "Sandbox lifecycle operation duration in seconds.", sandboxDurationBuckets, "provider", "op", "outcome"),
 
 		traceExported: newCounterVec("mochy_trace_spans_exported_total", "Total number of trace spans exported by outcome.", "outcome"),
 	}
@@ -172,9 +182,31 @@ func (m *Metrics) writeTo(buf *bytes.Buffer) {
 	m.modelFailover.write(buf)
 	m.modelTokens.write(buf)
 
+	m.sandboxDuration.write(buf)
+
 	m.traceExported.write(buf)
 	writeHeader(buf, "mochy_trace_spans_dropped_total", "Total number of trace spans dropped before export.", "counter")
 	writeIntSample(buf, "mochy_trace_spans_dropped_total", "", m.traceDropped.Load())
+
+	m.extMu.RLock()
+	ext := slices.Clone(m.extCounters)
+	m.extMu.RUnlock()
+	for _, c := range ext {
+		c.v.write(buf)
+	}
+}
+
+// RegisterCounterVec registers and returns an additional labeled counter family
+// written alongside built-in metrics. Safe on a nil receiver.
+func (m *Metrics) RegisterCounterVec(name, help string, labels ...string) *CounterVec {
+	if m == nil {
+		return nil
+	}
+	c := &CounterVec{v: newCounterVec(name, help, slices.Clone(labels)...)}
+	m.extMu.Lock()
+	m.extCounters = append(m.extCounters, c)
+	m.extMu.Unlock()
+	return c
 }
 
 // WritePrometheus writes all metrics in Prometheus 0.0.4 text exposition format.

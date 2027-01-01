@@ -30,6 +30,13 @@ func (sc SpanContext) Sampled() bool {
 	return sc.Flags&TraceFlagSampled != 0
 }
 
+// Unsampled returns a copy of sc with the W3C sampled flag cleared, preserving
+// TraceID and SpanID for log correlation while suppressing child span export.
+func (sc SpanContext) Unsampled() SpanContext {
+	sc.Flags &^= TraceFlagSampled
+	return sc
+}
+
 type spanContextKey struct{}
 
 // ParseTraceParent parses a W3C Trace Context Level 1 traceparent header value

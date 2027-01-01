@@ -13,6 +13,7 @@ import (
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/identity/app"
+	"github.com/mochyai/mochy/internal/obs"
 )
 
 // retryAfter is the Retry-After seconds of an undetermined authentication.
@@ -42,7 +43,8 @@ func authenticate(p identity.Provider, s *app.Service, r *http.Request) (context
 	if err != nil {
 		return nil, identity.External{}, err
 	}
-	return identity.WithExternal(identity.WithPrincipal(r.Context(), pr), ext), ext, nil
+	ctx := obs.WithOwner(r.Context(), string(pr.Owner))
+	return identity.WithExternal(identity.WithPrincipal(ctx, pr), ext), ext, nil
 }
 
 // Middleware authenticates REST requests.

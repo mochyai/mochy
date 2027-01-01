@@ -74,6 +74,7 @@ func TestAwaitPayloadTraceParentRoundTrip(t *testing.T) {
 	const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 	p := awaitPayloadAt("r1", kernel.Pos{Path: "n1", Index: 1})
+	p.Tree = "tree-7"
 	p.TraceParent = tp
 	raw, err := app.EncodeAwait(p)
 	if err != nil {
@@ -82,6 +83,9 @@ func TestAwaitPayloadTraceParentRoundTrip(t *testing.T) {
 	got, err := app.DecodeAwait(raw)
 	if err != nil {
 		t.Fatalf("DecodeAwait(with traceparent): %v", err)
+	}
+	if got.Tree != "tree-7" {
+		t.Fatalf("DecodeAwait Tree = %q, want tree-7", got.Tree)
 	}
 	if got.TraceParent != tp {
 		t.Fatalf("DecodeAwait TraceParent = %q, want %q", got.TraceParent, tp)
@@ -95,8 +99,11 @@ func TestAwaitPayloadTraceParentRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeAwait(without traceparent): %v", err)
 	}
-	if strings.Contains(string(rawPlain), "traceparent") {
-		t.Fatalf("empty TraceParent should be omitted, got %s", rawPlain)
+	if strings.Contains(string(rawPlain), "traceparent") || strings.Contains(string(rawPlain), `"tree"`) {
+		t.Fatalf("empty TraceParent/Tree should be omitted, got %s", rawPlain)
+	}
+	if gotPlain, err := app.DecodeAwait(rawPlain); err != nil || gotPlain.Tree != "" {
+		t.Fatalf("DecodeAwait(without tree) = (%+v, %v)", gotPlain, err)
 	}
 	if gotTP := app.AwaitTraceParent(rawPlain); gotTP != "" {
 		t.Fatalf("AwaitTraceParent(empty) = %q, want empty", gotTP)

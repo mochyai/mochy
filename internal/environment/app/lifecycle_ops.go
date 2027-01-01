@@ -278,7 +278,7 @@ func (l *Lifecycle) Sleep(ctx context.Context, p kernel.Principal, idOrHandle st
 	return l.stopWorld(ctx, w.ID, l.clock.Now(), forceManual)
 }
 
-func (l *Lifecycle) stopWorld(ctx context.Context, worldID string, cutoff time.Time, forceManual bool) (domain.World, error) {
+func (l *Lifecycle) stopWorld(ctx context.Context, worldID string, cutoff time.Time, forceManual bool) (out domain.World, err error) {
 	holder := l.holderID()
 	now := l.clock.Now()
 
@@ -305,6 +305,7 @@ func (l *Lifecycle) stopWorld(ctx context.Context, worldID string, cutoff time.T
 		}
 		return res.World, nil
 	}
+	defer func() { l.observeOp("sleep", now, err) }()
 
 	stopCtx, cancel := l.detachedTimeout(ctx, l.stopGrace+15*time.Second)
 	defer cancel()
@@ -406,6 +407,10 @@ func (l *Lifecycle) Delete(ctx context.Context, p kernel.Principal, idOrHandle s
 // non-request-cancellable context, and marks the world reclaimed while revoking
 // its previews. Any error aborts and clears reclaiming_by.
 func (l *Lifecycle) reclaimWorld(ctx context.Context, worldID string, cutoff time.Time, forceManual bool) error {
+	return l.reclaimWorldInternal(ctx, worldID, cutoff, forceManual, true)
+}
+
+func (l *Lifecycle) reclaimWorldInternal(ctx context.Context, worldID string, cutoff time.Time, forceManual, observe bool) (retErr error) {
 	holder := l.holderID()
 	now := l.clock.Now()
 	var (
@@ -430,6 +435,9 @@ func (l *Lifecycle) reclaimWorld(ctx context.Context, worldID string, cutoff tim
 			}
 		}
 		return nil
+	}
+	if observe {
+		defer func() { l.observeOp("reclaim", now, retErr) }()
 	}
 
 	opCtx, cancel := l.detachedTimeout(ctx, l.stopGrace+30*time.Second)

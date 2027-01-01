@@ -37,7 +37,14 @@ func observe(next http.Handler, c Config, outerMux, apiRoutes *http.ServeMux) ht
 		if tp := obs.TraceParentOf(ctx); tp != "" {
 			w.Header().Set("traceparent", tp)
 		}
-		r = r.WithContext(ctx)
+		ctx, ownerSlot := obs.WithOwnerSlot(ctx)
+		reqCtx := ctx
+		if isStream {
+			if sc := obs.SpanContextOf(ctx); sc.Valid() {
+				reqCtx = obs.WithSpanContext(ctx, sc.Unsampled())
+			}
+		}
+		r = r.WithContext(reqCtx)
 
 		inflightKind := "rest"
 		if isStream {
@@ -54,6 +61,9 @@ func observe(next http.Handler, c Config, outerMux, apiRoutes *http.ServeMux) ht
 		}
 
 		defer func() {
+			if owner := ownerSlot.Get(); owner != "" {
+				span.SetAttrs(obs.String("mochy.owner.id", owner))
+			}
 			panicked := false
 			status := rw.status
 			if rec := recover(); rec != nil {

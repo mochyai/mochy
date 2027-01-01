@@ -23,11 +23,18 @@ import (
 // ctx is cancelled with cause execdomain.ErrStopped or ErrYield, or with a cause of its
 // own that Drive returns without writing.
 func (d *Driver) Drive(ctx context.Context, in DriveInput) (res DriveResult, err error) {
-	ctx, span := d.tracer.Start(ctx, "run.drive", obs.SpanKindInternal,
+	spanAttrs := []obs.Attr{
 		obs.String("mochy.run.id", string(in.Spec.Run)),
 		obs.String("mochy.branch.id", string(in.Spec.Branch)),
 		obs.Bool("mochy.run.compact_only", in.Spec.CompactOnly),
-	)
+	}
+	if in.Spec.Owner != "" {
+		spanAttrs = append(spanAttrs, obs.String("mochy.owner.id", string(in.Spec.Owner)))
+	}
+	if in.Spec.Tree != "" {
+		spanAttrs = append(spanAttrs, obs.String("mochy.tree.id", string(in.Spec.Tree)))
+	}
+	ctx, span := d.tracer.Start(ctx, "run.drive", obs.SpanKindInternal, spanAttrs...)
 	defer func() {
 		span.SetAttrs(obs.String("mochy.run.result_kind", string(res.Kind)))
 		if err == nil && res.Outcome.Kind == domain.OutcomeFailed {

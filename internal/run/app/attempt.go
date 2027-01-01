@@ -12,6 +12,7 @@ import (
 	envapp "github.com/mochyai/mochy/internal/environment/app"
 	execdomain "github.com/mochyai/mochy/internal/execution/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/obs"
 	"github.com/mochyai/mochy/internal/run/domain"
 	"github.com/mochyai/mochy/internal/store"
 )
@@ -143,6 +144,7 @@ func (u *Attempts) runAttempt(ctx context.Context, a Attempt) (AttemptResult, er
 	if err != nil {
 		return AttemptResult{}, err
 	}
+	ctx = obs.WithOwner(obs.WithTree(ctx, string(r.Tree)), string(r.Owner))
 	switch domain.PlanAttempt(r) {
 	case domain.AttemptDone:
 		return AttemptResult{Kind: ResultDone}, nil

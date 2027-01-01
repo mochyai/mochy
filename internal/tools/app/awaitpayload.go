@@ -24,6 +24,7 @@ const payloadVersion = 1
 type payloadWire struct {
 	V           int             `json:"v"`
 	Owner       kernel.OwnerID  `json:"owner"`
+	Tree        kernel.TreeID   `json:"tree,omitempty"`
 	Run         kernel.RunID    `json:"run"`
 	RunExec     kernel.ExecID   `json:"run_exec,omitempty"`
 	Exec        kernel.ExecID   `json:"exec"`
@@ -45,7 +46,7 @@ func EncodeAwait(p AwaitPayload) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %v", ErrBadPayload, err)
 	}
 	return json.Marshal(payloadWire{
-		V: payloadVersion, Owner: p.Scope.Owner, Run: p.Scope.Run,
+		V: payloadVersion, Owner: p.Scope.Owner, Tree: p.Tree, Run: p.Scope.Run,
 		RunExec: p.Scope.RunExec, Exec: p.Scope.Exec, Deferred: d,
 		TraceParent: p.TraceParent,
 	})
@@ -68,6 +69,7 @@ func DecodeAwait(b []byte) (AwaitPayload, error) {
 		return AwaitPayload{}, fmt.Errorf("%w: deferred: %v", ErrBadPayload, err)
 	}
 	p.Scope.Owner, p.Scope.Run, p.Scope.RunExec, p.Scope.Exec = w.Owner, w.Run, w.RunExec, w.Exec
+	p.Tree = w.Tree
 	p.TraceParent = w.TraceParent
 	return p, nil
 }

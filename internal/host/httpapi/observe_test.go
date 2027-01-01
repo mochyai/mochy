@@ -834,3 +834,102 @@ func TestObservePathSecretsNeverLogged(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveOwnerSlotAndStreamSuppressesChildSpans(t *testing.T) {
+	clk := logicalclock.New(time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	logger, logs := newTestLogger(slog.LevelDebug)
+	var exported []obs.SpanData
+	tracer := obs.NewTracer(obs.TracerConfig{
+		Now:    clk.Now,
+		Export: func(d obs.SpanData) { exported = append(exported, d) },
+	})
+
+	authWrap := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := obs.WithOwner(r.Context(), "u_owner_42")
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+
+	restMux := http.NewServeMux()
+	restMux.HandleFunc("GET /slow-err", func(w http.ResponseWriter, r *http.Request) {
+		_, child := tracer.Start(r.Context(), "store.read", obs.SpanKindInternal)
+		child.End(nil)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+
+	streamMux := http.NewServeMux()
+	var streamTraceID string
+	streamMux.HandleFunc("GET /branches/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+		sc := obs.SpanContextOf(r.Context())
+		streamTraceID = sc.TraceID
+		if sc.Sampled() {
+			t.Errorf("stream handler ctx must carry unsampled SpanContext, got %+v", sc)
+		}
+		_, child := tracer.Start(r.Context(), "store.read", obs.SpanKindInternal)
+		if child != nil {
+			t.Errorf("stream handler child span should be suppressed, got %+v", child)
+			child.End(nil)
+		}
+		logger.InfoContext(r.Context(), "stream tick")
+		w.WriteHeader(http.StatusOK)
+	})
+
+	h := New(Config{
+		Ready:        func() app.Readiness { return app.Readiness{Ready: true} },
+		Caps:         func() domain.Capabilities { return domain.Capabilities{} },
+		Identity:     provider{},
+		Rest:         authWrap,
+		Stream:       authWrap,
+		NativeRest:   restMux,
+		NativeStream: streamMux,
+		Tracer:       tracer,
+		Clock:        clk,
+		Log:          logger,
+	})
+
+	// 1. REST request exports both child and root spans, and root span + 5xx log carry owner_id.
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/slow-err", nil))
+	if len(exported) != 2 {
+		t.Fatalf("REST exported spans = %d, want 2: %+v", len(exported), exported)
+	}
+	root := exported[1]
+	foundOwner := false
+	for _, a := range root.Attrs {
+		if a.Key == "mochy.owner.id" && a.Str == "u_owner_42" {
+			foundOwner = true
+		}
+	}
+	if !foundOwner {
+		t.Fatalf("REST root span missing mochy.owner.id: %+v", root.Attrs)
+	}
+	if !strings.Contains(logs.String(), `"msg":"http: server error"`) || !strings.Contains(logs.String(), `"owner_id":"u_owner_42"`) {
+		t.Fatalf("REST 5xx log missing owner_id: %s", logs.String())
+	}
+
+	// 2. Stream request suppresses child spans while preserving trace_id/owner_id in logs and root span.
+	exported = nil
+	logs.Reset()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/branches/b1/events", nil))
+	if len(exported) != 1 || exported[0].Kind != obs.SpanKindServer {
+		t.Fatalf("stream exported spans = %+v, want single root server span", exported)
+	}
+	if streamTraceID == "" || exported[0].TraceID != streamTraceID {
+		t.Fatalf("stream trace_id mismatch: handler=%q root=%q", streamTraceID, exported[0].TraceID)
+	}
+	foundOwner = false
+	for _, a := range exported[0].Attrs {
+		if a.Key == "mochy.owner.id" && a.Str == "u_owner_42" {
+			foundOwner = true
+		}
+	}
+	if !foundOwner {
+		t.Fatalf("stream root span missing mochy.owner.id: %+v", exported[0].Attrs)
+	}
+	if !strings.Contains(logs.String(), `"msg":"stream tick"`) ||
+		!strings.Contains(logs.String(), `"trace_id":"`+streamTraceID+`"`) ||
+		!strings.Contains(logs.String(), `"owner_id":"u_owner_42"`) {
+		t.Fatalf("stream log missing trace_id or owner_id: %s", logs.String())
+	}
+}
