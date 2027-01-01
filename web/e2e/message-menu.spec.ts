@@ -1,5 +1,11 @@
 import { test, expect, type Page } from './fixtures/cdp'
 import { installAgentApi } from './fixtures/agent-api'
+import {
+  activitySnapshot,
+  branchMessages,
+  installConversationApi,
+  nativeAssistantRow,
+} from './fixtures/entries'
 
 // A message's menu (#141): a right click opens a list at the cursor; a long press on a
 // phone opens a grid standing off the bubble. The bubble's own text stays selectable.
@@ -80,6 +86,103 @@ test.describe('on a desktop', () => {
     await page.keyboard.press('Escape')
     await expect(menu(page)).toBeHidden()
     await expect(bubble(page, 'user')).toBeFocused()
+  })
+
+  test('the hover menu handle sits snug beside generated file cards regardless of filename length', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const media = window.matchMedia.bind(window)
+      if (media('(pointer: none)').matches) {
+        window.matchMedia = (query) =>
+          media(
+            query === '(hover: hover) and (pointer: fine)' ||
+              query === '(pointer: fine)' ||
+              query === '(hover: hover)'
+              ? 'all'
+              : query
+          )
+      }
+    })
+
+    const snapshot = activitySnapshot({
+      id: 'file-card-handle',
+      title: 'Generated file card menu handle',
+      last_message: 'Generated files',
+      created_at: '2026-09-24T00:00:00Z',
+      updated_at: '2026-09-24T00:00:00Z',
+    })
+    await installConversationApi(page, snapshot, async (route, pathname, respond) => {
+      if (pathname === '/api/branches/file-card-handle/files') {
+        await route.fulfill({ json: { files: [] } })
+        return
+      }
+      if (pathname === '/api/branches/file-card-handle/events') {
+        await route.fulfill({ status: 404, json: { error: 'run not found' } })
+        return
+      }
+      if (pathname === '/api/branches/file-card-handle/messages') {
+        const longDeliverable = [
+          '已生成报表：',
+          '',
+          '[quarterly-financial-analysis-and-forecast-2026-v3-final.xlsx](/workspace/reports/quarterly-financial-analysis-and-forecast-2026-v3-final.xlsx)',
+          '',
+          '另外附一个短文件：',
+          '',
+          '[a.md](/workspace/a.md)',
+        ].join('\n')
+        await route.fulfill({
+          json: branchMessages('file-card-handle', 'tree_file-card-handle', [
+            nativeAssistantRow('file-card-handle', 1, longDeliverable, {
+              parentNo: 0,
+              model: 'model-a',
+              mode: 'agent',
+              createdAt: '2026-09-24T00:00:00Z',
+            }),
+          ]),
+        })
+        return
+      }
+      return respond()
+    })
+
+    await page.goto('/chat/c/file-card-handle')
+    const cards = page.getByTestId('chat-file-card')
+    await expect(cards).toHaveCount(2)
+    await expect(cards.nth(0)).toBeVisible()
+    await expect(cards.nth(1)).toBeVisible()
+
+    const handle = page.getByTestId('message-menu-handle')
+
+    const longCard = cards.nth(0)
+    await longCard.hover()
+    await expect(handle).toBeVisible()
+    await handle.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
+    const longBox = (await longCard.boundingBox())!
+    const longHandleBox = (await handle.boundingBox())!
+    expect(Math.round(longBox.width)).toBe(268)
+    const longGap = longHandleBox.x - (longBox.x + longBox.width)
+    expect(longGap).toBeGreaterThanOrEqual(4)
+    expect(longGap).toBeLessThanOrEqual(16)
+
+    const shortCard = cards.nth(1)
+    await shortCard.hover()
+    await expect(handle).toHaveCount(1)
+    await expect
+      .poll(async () => {
+        const box = await shortCard.boundingBox()
+        const hBox = await handle.boundingBox()
+        if (!box || !hBox) return Number.POSITIVE_INFINITY
+        return Math.abs(hBox.y + hBox.height - (box.y + box.height))
+      })
+      .toBeLessThan(16)
+    await handle.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
+    const shortBox = (await shortCard.boundingBox())!
+    const shortHandleBox = (await handle.boundingBox())!
+    expect(Math.round(shortBox.width)).toBe(204)
+    const shortGap = shortHandleBox.x - (shortBox.x + shortBox.width)
+    expect(shortGap).toBeGreaterThanOrEqual(4)
+    expect(shortGap).toBeLessThanOrEqual(16)
   })
 })
 

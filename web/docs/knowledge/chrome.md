@@ -64,3 +64,12 @@ Chrome 特有或 Chrome 率先实现的行为，主要涉及指针事件、毛�
 - 我们的处理：代码里没有专门识别这种情况。
 - 复现与验证：要在用户自己的 Chrome 上验证（用终端拉起的 Chrome 复现不了）。通过 CDP 连上这个 Chrome，用 `DOM.setFileInputFiles` 给一个临时 input 塞入文件，再调用 `arrayBuffer()` 看能不能读出来。
 - 观察：Mac Chrome，2026-10。
+
+## 布局
+
+### `width: fit-content` 祖先内，带百分比的 `max-width: min(<px>, 100%)` 在计算固有最大宽度时会被 Blink 忽略
+- 事实：Chrome 144 / Windows WebView2（Blink）在 `ComputeMinMaxSizes` 阶段，只要后代的 `max-width` 含百分比（如 `max-width: min(268px, 100%)`），就会把整条 `max-width` 视为 `none`，不再用 `268px` 截断其 `max-content` 贡献；Safari / macOS WKWebView（WebKit）则会把循环百分比按无穷大化简为 `268px`。
+- 后果：当文件卡片内有 `white-space: nowrap`（`.truncate`）的长文件名时，外层 `width: fit-content` 的消息菜单表面 `.images-container` 会被撑到未折行文本的完整宽度，随后布局阶段卡片自己被压回 `268px`，导致挂在表面右侧的 `⋮` 菜单按钮与卡片之间出现一大段空档。
+- 我们的处理：`src/components/chat/image/MessageFileAttachments.vue` 的 `.chat-file-card` 去掉 `width: fit-content`，改用不含百分比的 `max-width: 268px` 与 `min-width: min(204px, 80cqw)`，并给 `.chat-file-list > li` 加 `max-width: 100%` 以在窄列下收缩。
+- 复现与验证：`e2e/message-menu.spec.ts` 中对长/短文件名生成文件卡片的 `message-menu-handle` 间距断言。
+- 观察：Mac Chrome 144 / Windows WebView2（Blink）对照 macOS WKWebView（WebKit），2027-01。
