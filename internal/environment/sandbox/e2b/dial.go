@@ -53,10 +53,10 @@ func (p *Provider) DialLoopback(ctx context.Context, ref execenv.Ref, port uint1
 		return nil, err
 	}
 
-	return p.attachFramedDial(ctx, conn, stream, cancel, port)
+	return p.attachFramedDial(ctx, streamCtx, conn, stream, cancel, port)
 }
 
-func (p *Provider) attachFramedDial(ctx context.Context, conn sandboxConn, stream *envdStream, cancel context.CancelFunc, port uint16) (net.Conn, error) {
+func (p *Provider) attachFramedDial(ctx, streamCtx context.Context, conn sandboxConn, stream *envdStream, cancel context.CancelFunc, port uint16) (net.Conn, error) {
 	outR, outW := io.Pipe()
 	stderrBuf := posix.NewLimitedWriter(sandboxhelper.DialStderrCap)
 	pidCh := make(chan uint32, 1)
@@ -64,6 +64,7 @@ func (p *Provider) attachFramedDial(ctx context.Context, conn sandboxConn, strea
 
 	go func() {
 		defer close(pumpDone)
+		defer cancel()
 		defer stream.Close()
 		defer func() {
 			if r := recover(); r != nil {
@@ -86,7 +87,6 @@ func (p *Provider) attachFramedDial(ctx context.Context, conn sandboxConn, strea
 				pidCh <- ev.Start.PID
 			}
 			if ev.Data != nil {
-				p.touchTTL(context.WithoutCancel(ctx), conn.sandboxID)
 				if ev.Data.Stdout != "" {
 					raw, derr := base64.StdEncoding.DecodeString(ev.Data.Stdout)
 					if derr != nil {
@@ -112,6 +112,7 @@ func (p *Provider) attachFramedDial(ctx context.Context, conn sandboxConn, strea
 			}
 		}
 	}()
+	p.startStreamKeepAlive(streamCtx, conn.sandboxID)
 
 	closeTransport := func() {
 		cancel()

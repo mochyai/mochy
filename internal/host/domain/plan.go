@@ -101,8 +101,8 @@ const (
 
 // Default sandbox lifecycle intervals.
 const (
-	DefaultPrimaryIdleSleep    = 30 * time.Minute
-	DefaultIsolatedIdleSleep   = 15 * time.Minute
+	DefaultPrimaryIdleSleep    = 10 * time.Minute
+	DefaultIsolatedIdleSleep   = 10 * time.Minute
 	DefaultIsolatedReclaimWait = 7 * 24 * time.Hour
 )
 

@@ -58,6 +58,7 @@ type mockE2BServer struct {
 	createReqs       []map[string]any
 	connectReqs      []map[string]any
 	timeoutCalls     int
+	onTimeout        func(sandboxID string)
 	lastEnvdHeaders  http.Header
 }
 
@@ -466,7 +467,11 @@ func (m *mockE2BServer) handleTimeout(w http.ResponseWriter, r *http.Request, si
 	}
 	m.timeoutCalls++
 	sb.endAt = m.now().Add(time.Duration(req.Timeout) * time.Second).Format(time.RFC3339Nano)
+	cb := m.onTimeout
 	m.mu.Unlock()
+	if cb != nil {
+		cb(sid)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -541,8 +541,8 @@ func (p *Provider) connFor(ctx context.Context, sandboxID string) (sandboxConn, 
 	return conn, nil
 }
 
-// touchTTL refreshes TTL for long-lived streams (terminal/dial) using the
-// latest cached sandboxConn so repeated refreshes stay accurate.
+// touchTTL refreshes TTL for long-lived streams (ttyProc/terminal/dial) using
+// the latest cached sandboxConn so repeated refreshes stay accurate.
 func (p *Provider) touchTTL(ctx context.Context, sandboxID string) {
 	p.mu.Lock()
 	conn, ok := p.conns[sandboxID]
@@ -552,9 +552,50 @@ func (p *Provider) touchTTL(ctx context.Context, sandboxID string) {
 	}
 }
 
+func (p *Provider) ttlKeepAliveInterval() time.Duration {
+	if p.cfg.TimeoutSeconds <= 0 {
+		return 0
+	}
+	d := time.Duration(p.cfg.TimeoutSeconds) * time.Second / 6
+	return max(min(d, 30*time.Second), 50*time.Millisecond)
+}
+
+// startStreamKeepAlive refreshes sandboxID's E2B TTL periodically via p.clock
+// while streamCtx remains live, so long-running interactive TTY commands, idle
+// terminals, and quiet loopback dials are not auto-paused by E2B at
+// TimeoutSeconds. The first timer is armed synchronously before returning and
+// exits immediately when streamCtx is cancelled.
+func (p *Provider) startStreamKeepAlive(streamCtx context.Context, sandboxID string) {
+	interval := p.ttlKeepAliveInterval()
+	if interval <= 0 || streamCtx.Err() != nil {
+		return
+	}
+	timer := p.clock.NewTimer(interval)
+	go func() {
+		defer func() {
+			timer.Stop()
+		}()
+		for {
+			select {
+			case <-streamCtx.Done():
+				return
+			case <-timer.C():
+				if streamCtx.Err() != nil {
+					return
+				}
+				p.touchTTL(streamCtx, sandboxID)
+				if streamCtx.Err() != nil {
+					return
+				}
+				timer = p.clock.NewTimer(interval)
+			}
+		}
+	}()
+}
+
 // maybeExtendTTL issues a throttled POST /sandboxes/{id}/timeout when less
 // than one-third of TimeoutSeconds remains, preventing auto-pause during
-// active holds without spawning long-lived background loops. Cached endAt is
+// active holds without spawning idle-sandbox background loops. Cached endAt is
 // advanced only after the control plane confirms the extension.
 func (p *Provider) maybeExtendTTL(ctx context.Context, conn sandboxConn) {
 	if conn.endAt.IsZero() || p.cfg.TimeoutSeconds <= 0 {

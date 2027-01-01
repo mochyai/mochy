@@ -22,6 +22,7 @@ import (
 	"github.com/mochyai/mochy/internal/execenv/execenvtest"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/testkit/contract"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type testClock struct {
@@ -563,5 +564,129 @@ func TestE2BFullMaxReadPollPayloadAtEqualMaxOutputBytes(t *testing.T) {
 	}
 	if len(ch.Data) != fullPayload || ch.Next != fullPayload || ch.Exit == nil || ch.Exit.Code != 0 {
 		t.Fatalf("Read = len=%d next=%d exit=%+v, want len=%d next=%d code=0", len(ch.Data), ch.Next, ch.Exit, fullPayload, fullPayload)
+	}
+}
+
+func TestE2B_TTYAndIdleStreamKeepAliveExtendsTTL(t *testing.T) {
+	t.Parallel()
+	clk := logicalclock.New(time.Unix(1_700_000_000, 0))
+	srv := newMockE2BServer(t)
+	srv.nowFn = clk.Now
+	timeoutCh := make(chan string, 16)
+	srv.mu.Lock()
+	srv.onTimeout = func(sid string) {
+		select {
+		case timeoutCh <- sid:
+		default:
+		}
+	}
+	srv.mu.Unlock()
+
+	p := newTestProvider(t, srv, func(c *e2b.Config) {
+		c.Clock = clk
+		c.TimeoutSeconds = 60 // refresh threshold = 20s remaining (>40s elapsed), heartbeat interval = 10s
+	})
+	ctx := t.Context()
+
+	ref, err := p.Ensure(ctx, "tty-keepalive-world", execenv.Spec{Owner: "u1", Label: "t1"})
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	w, err := p.Open(ctx, ref)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	waitTimeoutRefresh := func(label string) {
+		t.Helper()
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if d, ok := clk.NextDeadline(); ok {
+				clk.AdvanceTo(d)
+			} else {
+				clk.AdvanceTo(clk.Now().Add(10 * time.Second))
+			}
+			select {
+			case sid := <-timeoutCh:
+				if sid != ref.Handle {
+					t.Fatalf("%s: timeout refresh sandbox = %q, want %q", label, sid, ref.Handle)
+				}
+				return
+			case <-tick.C:
+			case <-deadline.C:
+				t.Fatalf("%s: timed out waiting for automatic POST /sandboxes/{id}/timeout", label)
+			}
+		}
+	}
+
+	// 1. Silent interactive TTY process (no stdin Write, no stdout output) must
+	// still refresh TTL via the stream keepalive timer before TimeoutSeconds lapses.
+	const key = execenv.StartKey("silent-tty-job")
+	if err := w.Process().Start(ctx, key, execenv.Cmd{
+		Script: "read line; printf 'got:%s\n' \"$line\"",
+		TTY:    true,
+	}); err != nil {
+		t.Fatalf("Start silent TTY: %v", err)
+	}
+	waitTimeoutRefresh("silent TTY process")
+
+	if err := w.Process().Write(ctx, key, []byte("done\n")); err != nil {
+		t.Fatalf("Write silent TTY: %v", err)
+	}
+	ex, err := w.Process().Wait(ctx, key)
+	if err != nil || ex.Code != 0 {
+		t.Fatalf("Wait silent TTY = %+v, %v; want Code=0", ex, err)
+	}
+	if err := w.Process().Release(ctx, key); err != nil {
+		t.Fatalf("Release silent TTY: %v", err)
+	}
+
+	// Drain any in-flight refresh triggered before cancel, then confirm no
+	// further timers remain armed on the logical clock.
+	for len(timeoutCh) > 0 {
+		<-timeoutCh
+	}
+	srv.mu.Lock()
+	callsAfterTTY := srv.timeoutCalls
+	srv.mu.Unlock()
+	clk.AdvanceTo(clk.Now().Add(180 * time.Second))
+	if _, hasTimer := clk.NextDeadline(); hasTimer {
+		t.Fatalf("unexpected pending keepalive timer after TTY process ended")
+	}
+	srv.mu.Lock()
+	callsStillAfterTTY := srv.timeoutCalls
+	srv.mu.Unlock()
+	if callsStillAfterTTY != callsAfterTTY {
+		t.Fatalf("timeoutCalls grew after TTY release: %d -> %d", callsAfterTTY, callsStillAfterTTY)
+	}
+
+	// 2. Idle attached terminal (no Write, no output) must also refresh TTL
+	// automatically and stop refreshing once closed.
+	term, err := p.AttachTerminal(ctx, ref, execenv.TermSpec{Rows: 24, Cols: 80, Argv: []string{"/bin/sh", "-c", "exec sleep 60"}})
+	if err != nil {
+		t.Fatalf("AttachTerminal: %v", err)
+	}
+	waitTimeoutRefresh("idle terminal")
+	if err := term.Close(); err != nil {
+		t.Fatalf("term.Close: %v", err)
+	}
+	for len(timeoutCh) > 0 {
+		<-timeoutCh
+	}
+	srv.mu.Lock()
+	callsAfterTerm := srv.timeoutCalls
+	srv.mu.Unlock()
+	clk.AdvanceTo(clk.Now().Add(180 * time.Second))
+	if _, hasTimer := clk.NextDeadline(); hasTimer {
+		t.Fatalf("unexpected pending keepalive timer after terminal closed")
+	}
+	srv.mu.Lock()
+	callsStillAfterTerm := srv.timeoutCalls
+	srv.mu.Unlock()
+	if callsStillAfterTerm != callsAfterTerm {
+		t.Fatalf("timeoutCalls grew after terminal close: %d -> %d", callsAfterTerm, callsStillAfterTerm)
 	}
 }

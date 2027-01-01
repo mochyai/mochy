@@ -447,7 +447,7 @@ func TestPlanSandboxPolicyAndCapabilities(t *testing.T) {
 		t.Fatalf("desktop elevated err = %v, want ErrAxisProviderNotAllowed", err)
 	}
 
-	// Single: standard + opt-in elevated, configurable firewall, default 30m/15m/7d.
+	// Single: standard + opt-in elevated, configurable firewall, default 10m/10m/7d.
 	singlePlan, err := Plan(BinaryServer, RawConfig{
 		Form: FormSingle, DSN: "sqlite:/s/db", BlobDir: "/b", Listen: "127.0.0.1:0",
 		Sandbox: SandboxDocker, SandboxAllowElevated: true, SandboxRequireFirewall: boolPtr(false),
@@ -457,6 +457,9 @@ func TestPlanSandboxPolicyAndCapabilities(t *testing.T) {
 		t.Fatalf("single Plan: %v", err)
 	}
 	sp := singlePlan.SandboxPolicy
+	if sp.IdleSleepAfter != 10*time.Minute || sp.IsolatedIdleSleepAfter != 10*time.Minute {
+		t.Fatalf("default idle sleeps = (%v, %v), want (10m, 10m)", sp.IdleSleepAfter, sp.IsolatedIdleSleepAfter)
+	}
 	if !slices.Equal(sp.AllowedTiers, []string{"standard", "elevated"}) ||
 		!slices.Equal(sp.AllowedProfiles, []string{"default", "heavy"}) ||
 		sp.RequireFirewall ||
