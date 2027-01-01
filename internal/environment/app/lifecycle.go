@@ -16,6 +16,7 @@ import (
 	"github.com/mochyai/mochy/internal/environment/domain"
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/obs"
 	"github.com/mochyai/mochy/internal/store"
 )
 
@@ -65,6 +66,7 @@ type LifecycleConfig struct {
 	Driver                     execenv.Driver
 	Clock                      kernel.Clock
 	Log                        *slog.Logger
+	Metrics                    *obs.Metrics
 	DefaultImage               string
 	AllowedProfiles            []domain.Profile
 	AllowedTiers               []domain.CapabilityTier
@@ -92,6 +94,7 @@ type Lifecycle struct {
 	daemonInfo     execenv.DaemonInfo
 	clock          kernel.Clock
 	log            *slog.Logger
+	metrics        *obs.Metrics
 
 	defaultImage    string
 	allowedProfiles []domain.Profile
@@ -120,6 +123,7 @@ func NewLifecycle(cfg LifecycleConfig) *Lifecycle {
 		daemonInfo:      cfg.Driver.DaemonInfo,
 		clock:           cfg.Clock,
 		log:             cfg.Log,
+		metrics:         cfg.Metrics,
 		defaultImage:    cfg.DefaultImage,
 		allowedProfiles: slices.Clone(cfg.AllowedProfiles),
 		allowedTiers:    slices.Clone(cfg.AllowedTiers),
@@ -235,13 +239,21 @@ type OpenedWorld struct {
 // operations. It builds execenv.Spec strictly from the persisted
 // environment_worlds row, coordinates fences deterministically, and acquires
 // any requested hold before opening the container.
-func (l *Lifecycle) AcquireAndOpen(ctx context.Context, req AcquireReq) (OpenedWorld, error) {
+func (l *Lifecycle) AcquireAndOpen(ctx context.Context, req AcquireReq) (out OpenedWorld, err error) {
 	if l.provider == nil {
 		if req.Boundary.IsIsolated() {
 			return OpenedWorld{}, domain.ErrIsolationRequiresSandbox
 		}
 		return OpenedWorld{}, ErrNoSandbox
 	}
+	start := l.clock.Now()
+	op := ""
+	defer func() {
+		if op == "" || errors.Is(err, domain.ErrWorldBusy) || errors.Is(err, domain.ErrWorldReclaimed) {
+			return
+		}
+		l.observeOp(op, start, err)
+	}()
 
 	// Verify daemon identity and isolation policy.
 	daemonSt, err := l.EnsureDaemonBound(ctx)
@@ -276,12 +288,24 @@ func (l *Lifecycle) AcquireAndOpen(ctx context.Context, req AcquireReq) (OpenedW
 		return OpenedWorld{}, domain.ErrWorldSleeping
 	}
 
-	// If we are the creator (creating_by == holder), ensure container and clear creating fence first.
 	holder := l.holderID()
+	switch {
+	case created || row.CreatingBy == holder:
+		op = "create"
+	case row.Stopped():
+		op = "wake"
+	}
+
+	// If we are the creator (creating_by == holder), ensure container and clear creating fence first.
 	if row.CreatingBy == holder {
 		creating := row
 		row, err = l.finishCreation(ctx, creating, holder, daemonSt.ID)
 		if err != nil {
+			// Record creation latency before best-effort cleanup so discard does not inflate it.
+			if op != "" {
+				l.observeOp(op, start, err)
+				op = ""
+			}
 			if created {
 				l.discardUnprovisioned(ctx, creating)
 			}
@@ -339,6 +363,21 @@ func (l *Lifecycle) AcquireAndOpen(ctx context.Context, req AcquireReq) (OpenedW
 		return OpenedWorld{}, err
 	}
 	return OpenedWorld{World: w, Row: row, Created: created, Release: release}, nil
+}
+
+func (l *Lifecycle) observeOp(op string, start time.Time, err error) {
+	if l.metrics == nil || l.plan.Provider == "" || start.IsZero() {
+		return
+	}
+	outcome := "ok"
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			outcome = "canceled"
+		} else {
+			outcome = "error"
+		}
+	}
+	l.metrics.ObserveSandboxOp(l.plan.Provider, op, outcome, l.clock.Now().Sub(start))
 }
 
 func (l *Lifecycle) resolveOrCreateRow(ctx context.Context, req AcquireReq, daemonSt execenv.DaemonStatus) (domain.World, bool, error) {
@@ -470,7 +509,7 @@ func (l *Lifecycle) detachedTimeout(ctx context.Context, d time.Duration) (conte
 func (l *Lifecycle) discardUnprovisioned(ctx context.Context, row domain.World) {
 	cctx, cancel := l.detachedTimeout(ctx, l.stopGrace+10*time.Second)
 	defer cancel()
-	if err := l.reclaimWorld(cctx, row.ID, l.clock.Now(), true); err != nil {
+	if err := l.reclaimWorldInternal(cctx, row.ID, l.clock.Now(), true, false); err != nil {
 		l.log.WarnContext(cctx, "environment: discard world after failed first provisioning failed",
 			"world_id", row.ID, "err", err)
 	}

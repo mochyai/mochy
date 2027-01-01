@@ -130,6 +130,7 @@ func deferredStop() toolrt.Outcome {
 type AwaitPayload struct {
 	Scope       toolrt.AwaitScope `json:"scope"`
 	Deferred    tool.Deferred     `json:"deferred"`
+	Tree        kernel.TreeID     `json:"tree,omitempty"`
 	TraceParent string            `json:"traceparent,omitempty"`
 }
 

@@ -265,6 +265,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 			Credit:                   s.Model.Ledger.Credit, Debit: s.Model.Ledger.Debit,
 			Sender: server, Queue: s.Queue, Kinds: s.Kinds,
 			TrustedProxies: opt.TrustedProxies,
+			Metrics:        metrics, Tracer: tracer,
 		})
 		if err != nil {
 			return nil, err
@@ -284,7 +285,7 @@ func buildStack(ctx context.Context, db store.DB, keys Keys, plan hostdomain.Dep
 	if s.Worlds, err = newExecRegistry(s.Machine.Provider.Driver(), cat, plan); err != nil {
 		return nil, err
 	}
-	if err = s.buildEnvironment(db, plan); err != nil {
+	if err = s.buildEnvironment(db, plan, metrics); err != nil {
 		return nil, err
 	}
 	if s.web, err = toolsdata.New(db, keys.KeyID, keys.WebCred); err != nil {
@@ -343,7 +344,7 @@ func askPolicy(t hostdomain.Timings) inboxdomain.AwayPolicy {
 
 // buildEnvironment wires Lifecycle, Previews, and OriginResolver on db and the
 // plan's sandbox/preview policy.
-func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan) error {
+func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan, metrics *obs.Metrics) error {
 	worldsRepo := environmentdata.NewWorldsRepo(db)
 	providerStateRepo := environmentdata.NewProviderStateRepo(db)
 	previewsRepo := environmentdata.NewPreviewsRepo(db)
@@ -363,6 +364,7 @@ func (s *stack) buildEnvironment(db store.DB, plan hostdomain.DeploymentPlan) er
 	s.sandbox = envapp.SandboxPlan{Gate: s.extension.SandboxGate, Provider: string(plan.Sandbox), Auth: plan.Authenticates()}
 	s.Lifecycle = envapp.NewLifecycle(envapp.LifecycleConfig{
 		Plan:                       s.sandbox,
+		Metrics:                    metrics,
 		DB:                         db,
 		Worlds:                     worldsRepo,
 		ProviderState:              providerStateRepo,

@@ -72,6 +72,19 @@ func (c *counterVec) add(n int64, vals ...string) {
 	}
 }
 
+// CounterVec is a labeled monotonic counter registered on a Metrics registry.
+// Every method is safe on a nil receiver.
+type CounterVec struct {
+	v counterVec
+}
+
+// Add increments the counter series for labelValues by n when n > 0.
+func (c *CounterVec) Add(n int64, labelValues ...string) {
+	if c != nil {
+		c.v.add(n, labelValues...)
+	}
+}
+
 type gaugeVec struct{ intVec }
 
 func newGaugeVec(name, help string, labels ...string) gaugeVec {

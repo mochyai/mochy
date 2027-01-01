@@ -10,6 +10,7 @@ import (
 	"github.com/mochyai/mochy/internal/kernel"
 	modelapp "github.com/mochyai/mochy/internal/model/app"
 	modeldomain "github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/obs"
 	"github.com/mochyai/mochy/internal/store"
 	usageapp "github.com/mochyai/mochy/internal/usage/app"
 	workapp "github.com/mochyai/mochy/internal/work/app"
@@ -37,6 +38,8 @@ type ExtensionDeps struct {
 	Queue                    *workapp.Queue
 	Kinds                    *workapp.Registry
 	TrustedProxies           httpkit.TrustedProxies
+	Metrics                  *obs.Metrics
+	Tracer                   *obs.Tracer
 }
 type ExtensionRuntime struct {
 	Extensions        []string

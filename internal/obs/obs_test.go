@@ -448,3 +448,97 @@ func TestMetricsConcurrentRace(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerTreeCorrelationAndSlot(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	log := slog.New(obs.NewLogHandler(slog.NewJSONHandler(&buf, nil)))
+
+	ctx, slot := obs.WithOwnerSlot(context.Background())
+	inner := obs.WithTree(obs.WithOwner(ctx, "u_opaque_1"), "t_tree_9")
+	if got := slot.Get(); got != "u_opaque_1" {
+		t.Fatalf("slot.Get() = %q, want u_opaque_1", got)
+	}
+	c := obs.CorrelationOf(inner)
+	if c.OwnerID != "u_opaque_1" || c.TreeID != "t_tree_9" {
+		t.Fatalf("CorrelationOf = %+v", c)
+	}
+
+	// Outer ctx carrying only OwnerSlot resolves backfilled owner_id via
+	// CorrelationOf and slog, and keeps the first-recorded identity even if an
+	// inner call scopes its child context to another owner.
+	if got := obs.CorrelationOf(ctx).OwnerID; got != "u_opaque_1" {
+		t.Fatalf("outer CorrelationOf.OwnerID = %q, want u_opaque_1", got)
+	}
+	nested := obs.WithOwner(inner, "u_opaque_2")
+	if got := slot.Get(); got != "u_opaque_1" {
+		t.Fatalf("slot.Get() after nested WithOwner = %q, want u_opaque_1", got)
+	}
+	if got := obs.CorrelationOf(ctx).OwnerID; got != "u_opaque_1" {
+		t.Fatalf("outer CorrelationOf.OwnerID after nested = %q, want u_opaque_1", got)
+	}
+	if got := obs.CorrelationOf(nested).OwnerID; got != "u_opaque_2" {
+		t.Fatalf("nested CorrelationOf.OwnerID = %q, want u_opaque_2", got)
+	}
+
+	log.InfoContext(ctx, "outer")
+	if !strings.Contains(buf.String(), `"owner_id":"u_opaque_1"`) {
+		t.Fatalf("missing backfilled owner_id in outer log: %s", buf.String())
+	}
+	buf.Reset()
+
+	log.InfoContext(inner, "inside")
+	if !strings.Contains(buf.String(), `"owner_id":"u_opaque_1"`) || !strings.Contains(buf.String(), `"tree_id":"t_tree_9"`) {
+		t.Fatalf("missing owner_id/tree_id in log: %s", buf.String())
+	}
+
+	// Explicit attrs are not duplicated.
+	buf.Reset()
+	log.InfoContext(inner, "dedup", "owner_id", "explicit", "tree_id", "explicit-tree")
+	if strings.Count(buf.String(), `"owner_id"`) != 1 || strings.Count(buf.String(), `"tree_id"`) != 1 {
+		t.Fatalf("duplicate owner_id/tree_id in log: %s", buf.String())
+	}
+}
+
+func TestSpanContextUnsampledAndSandboxAndExtensionMetrics(t *testing.T) {
+	t.Parallel()
+	sc := obs.SpanContext{
+		TraceID: "4bf92f3577b34da6a3ce929d0e0e4736",
+		SpanID:  "00f067aa0ba902b7",
+		Flags:   obs.TraceFlagSampled,
+	}
+	u := sc.Unsampled()
+	if u.Sampled() || u.TraceID != sc.TraceID || u.SpanID != sc.SpanID || !u.Valid() {
+		t.Fatalf("Unsampled() = %+v", u)
+	}
+
+	var nilMetrics *obs.Metrics
+	var nilCounter *obs.CounterVec
+	if c := nilMetrics.RegisterCounterVec("ignored", "help", "k"); c != nil {
+		t.Fatalf("nil Metrics.RegisterCounterVec = %v, want nil", c)
+	}
+	nilCounter.Add(1, "v")
+	nilMetrics.ObserveSandboxOp("docker", "create", "ok", time.Second)
+
+	m := obs.NewMetrics(obs.Config{Version: "dev", Form: "cloud", Engine: "pg"})
+	m.ObserveSandboxOp("docker", "create", "ok", 250*time.Millisecond)
+	m.ObserveSandboxOp("docker", "wake", "error", 2*time.Second)
+	ext := m.RegisterCounterVec("mochy_ext_events_total", "Extension events.", "kind", "outcome")
+	ext.Add(3, "webhook", "ok")
+	ext.Add(1, "webhook", "error")
+
+	var buf bytes.Buffer
+	m.WritePrometheus(&buf)
+	out := buf.String()
+	for _, want := range []string{
+		`mochy_sandbox_op_duration_seconds_count{provider="docker",op="create",outcome="ok"} 1`,
+		`mochy_sandbox_op_duration_seconds_count{provider="docker",op="wake",outcome="error"} 1`,
+		`# TYPE mochy_ext_events_total counter`,
+		`mochy_ext_events_total{kind="webhook",outcome="ok"} 3`,
+		`mochy_ext_events_total{kind="webhook",outcome="error"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in prometheus output:\n%s", want, out)
+		}
+	}
+}

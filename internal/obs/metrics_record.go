@@ -187,3 +187,10 @@ func (m *Metrics) IncTraceSpansDropped(n int64) {
 		m.traceDropped.Add(n)
 	}
 }
+
+func (m *Metrics) ObserveSandboxOp(provider, op, outcome string, dur time.Duration) {
+	if m == nil || provider == "" || op == "" {
+		return
+	}
+	m.sandboxDuration.observe(dur.Seconds(), provider, op, outcome)
+}

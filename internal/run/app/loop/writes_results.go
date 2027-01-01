@@ -257,6 +257,7 @@ func (c *Writes) background(ctx context.Context, t *roundTx, r ResultWrite) erro
 	p, err := toolsapp.EncodeAwait(toolsapp.AwaitPayload{
 		Deferred:    *r.Deferred,
 		Scope:       toolrt.AwaitScope{Owner: t.w.Owner, Run: t.w.Ref.Run, RunExec: t.w.Exec, Exec: r.Exec},
+		Tree:        kernel.TreeID(obs.CorrelationOf(ctx).TreeID),
 		TraceParent: obs.TraceParentOf(ctx),
 	})
 	if err != nil {

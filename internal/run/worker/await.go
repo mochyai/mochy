@@ -8,6 +8,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/kernel"
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
+	"github.com/mochyai/mochy/internal/obs"
 	"github.com/mochyai/mochy/internal/store"
 	toolsapp "github.com/mochyai/mochy/internal/tools/app"
 	toolsdomain "github.com/mochyai/mochy/internal/tools/domain"
@@ -80,6 +81,7 @@ func AwaitHandler(a Awaits) func(ctx context.Context, payload []byte, lease kern
 		if err != nil {
 			return err
 		}
+		ctx = obs.WithRun(obs.WithTree(obs.WithOwner(ctx, string(p.Scope.Owner)), string(p.Tree)), string(p.Scope.Run))
 		return a.Run(ctx, p, lease, yield)
 	}
 }
