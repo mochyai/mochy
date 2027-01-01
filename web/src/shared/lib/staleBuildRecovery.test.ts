@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { installStaleBuildRecovery, isChunkLoadError } from '@/shared/lib/staleBuildRecovery'
+import {
+  forceRefreshToLatest,
+  installStaleBuildRecovery,
+  isChunkLoadError,
+} from '@/shared/lib/staleBuildRecovery'
 
 describe('isChunkLoadError', () => {
   it.each([
@@ -74,6 +78,25 @@ describe('installStaleBuildRecovery', () => {
   })
 })
 
+describe('forceRefreshToLatest', () => {
+  afterEach(() => {
+    delete window.__forceRefresh
+  })
+
+  it('委托给 index.html 暴露的 __forceRefresh', () => {
+    const force = vi.fn()
+    window.__forceRefresh = force
+    forceRefreshToLatest()
+    expect(force).toHaveBeenCalledTimes(1)
+  })
+
+  it('缺少 __forceRefresh 时回退到 location.reload', () => {
+    const reload = vi.fn()
+    forceRefreshToLatest({ location: { reload } } as unknown as Window)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+})
+
 // The inline <script id="stale-build-recovery"> in index.html runs before any bundle,
 // so it's tested as shipped: extract its source and run it against fake globals.
 describe('index.html 内联 stale-build 恢复脚本', () => {
@@ -87,11 +110,35 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
   type Listener = (e: { target: unknown }) => void
   type Probe = (url: string, init: RequestInit) => Promise<{ ok: boolean }>
   const online: Probe = () => Promise.resolve({ ok: true })
-  const boot = (opts: { storage?: Storage; sw?: unknown; fetch?: Probe | null } = {}) => {
-    const win: { __recoverStaleBuild?: () => boolean } = {}
-    const location = { reload: vi.fn() }
+  const boot = (
+    opts: {
+      storage?: Storage
+      sw?: unknown
+      fetch?: Probe | null
+      location?: {
+        reload: ReturnType<typeof vi.fn>
+        replace?: ReturnType<typeof vi.fn>
+        pathname?: string
+        search?: string
+        hash?: string
+      }
+      history?: { state: unknown; replaceState: ReturnType<typeof vi.fn> }
+      caches?: { keys: () => Promise<string[]>; delete: (k: string) => Promise<boolean> }
+      onLine?: boolean
+    } = {}
+  ) => {
+    const win: {
+      __recoverStaleBuild?: () => boolean
+      __forceRefresh?: () => void
+      history?: { state: unknown; replaceState: ReturnType<typeof vi.fn> }
+      caches?: { keys: () => Promise<string[]>; delete: (k: string) => Promise<boolean> }
+    } = {}
+    if (opts.history) win.history = opts.history
+    if (opts.caches) win.caches = opts.caches
+    const location = opts.location ?? { reload: vi.fn() }
     const unregister = vi.fn(() => Promise.resolve(true))
     const navigator = {
+      ...(opts.onLine !== undefined ? { onLine: opts.onLine } : {}),
       serviceWorker:
         'sw' in opts
           ? opts.sw
@@ -121,12 +168,19 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
     return {
       fetch,
       recover: () => win.__recoverStaleBuild!(),
+      forceRefresh: () => win.__forceRefresh!(),
       fail: (target: unknown) => onError({ target }),
       reload: location.reload,
+      replace: location.replace,
       unregister,
     }
   }
   const settle = () => new Promise((r) => setTimeout(r, 0))
+  const useAllFakeTimers = () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(1_000_000)
+  }
 
   beforeEach(() => {
     sessionStorage.clear()
@@ -283,5 +337,271 @@ describe('index.html 内联 stale-build 恢复脚本', () => {
     env.recover()
     await settle()
     expect(env.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('启动时同步剥离 URL 中的 __reload 参数，保留路径、其他参数和 hash', () => {
+    const replaceState = vi.fn()
+    boot({
+      location: {
+        pathname: '/chat/c/123',
+        search: '?foo=1&__reload=999&bar=2',
+        hash: '#bottom',
+        reload: vi.fn(),
+        replace: vi.fn(),
+      },
+      history: { state: { keep: true }, replaceState },
+    })
+    expect(replaceState).toHaveBeenCalledWith({ keep: true }, '', '/chat/c/123?foo=1&bar=2#bottom')
+
+    const cleanReplaceState = vi.fn()
+    boot({
+      location: {
+        pathname: '/chat/c/123',
+        search: '?foo=1',
+        hash: '',
+        reload: vi.fn(),
+        replace: vi.fn(),
+      },
+      history: { state: null, replaceState: cleanReplaceState },
+    })
+    expect(cleanReplaceState).not.toHaveBeenCalled()
+  })
+
+  it('支持 location.replace 时用同路径 ?__reload 绕开 SW 预缓存壳（含空问号边界）', async () => {
+    const replace = vi.fn()
+    const reload = vi.fn()
+    const env = boot({
+      location: { pathname: '/chat/c/abc', search: '?a=1', hash: '#h', replace, reload },
+    })
+    env.fail({ src: 'https://h/assets/index-OLD.js' })
+    await settle()
+    expect(replace).toHaveBeenCalledWith('/chat/c/abc?a=1&__reload=1000000#h')
+    expect(reload).not.toHaveBeenCalled()
+
+    const bareReplace = vi.fn()
+    const bareEnv = boot({
+      location: { pathname: '/chat', search: '?', hash: '', replace: bareReplace, reload: vi.fn() },
+    })
+    bareEnv.forceRefresh()
+    await settle()
+    expect(bareReplace).toHaveBeenCalledWith('/chat?__reload=1000000')
+  })
+
+  it('__forceRefresh 正常注销 SW、清缓存并带 __reload 刷新；SW/缓存都卡死时 1.5s 兜底刷新', async () => {
+    useAllFakeTimers()
+
+    const del = vi.fn(() => Promise.resolve(true))
+    const replace = vi.fn()
+    const okEnv = boot({
+      location: { pathname: '/chat/settings', search: '', hash: '', replace, reload: vi.fn() },
+      caches: { keys: () => Promise.resolve(['workbox-precache', 'lazy-assets']), delete: del },
+    })
+    okEnv.forceRefresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(okEnv.unregister).toHaveBeenCalledTimes(2)
+    expect(del).toHaveBeenCalledWith('workbox-precache')
+    expect(del).toHaveBeenCalledWith('lazy-assets')
+    expect(replace).toHaveBeenCalledWith('/chat/settings?__reload=1000000')
+
+    const stuckReplace = vi.fn()
+    const stuckEnv = boot({
+      location: { pathname: '/chat', search: '', hash: '', replace: stuckReplace, reload: vi.fn() },
+      sw: { getRegistrations: () => new Promise(() => {}) },
+      caches: {
+        keys: () => new Promise<string[]>(() => {}),
+        delete: vi.fn(() => new Promise<boolean>(() => {})),
+      },
+    })
+    stuckEnv.forceRefresh()
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(stuckReplace).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(stuckReplace).toHaveBeenCalledWith('/chat?__reload=1001500')
+  })
+
+  it('第二级清理时 SW 卡死不阻塞：并行清缓存并在 1.5s 后强制刷新', async () => {
+    useAllFakeTimers()
+
+    const first = boot()
+    first.recover()
+    await vi.advanceTimersByTimeAsync(0)
+
+    const del = vi.fn(() => Promise.resolve(true))
+    const replace = vi.fn()
+    const second = boot({
+      location: { pathname: '/chat', search: '', hash: '', replace, reload: vi.fn() },
+      sw: { getRegistrations: () => new Promise(() => {}) },
+      caches: { keys: () => Promise.resolve(['workbox-precache']), delete: del },
+    })
+    second.recover()
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(del).toHaveBeenCalledWith('workbox-precache')
+    expect(replace).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(replace).toHaveBeenCalledWith('/chat?__reload=1001500')
+  })
+
+  it('黑洞弱网（HEAD 探测超时 3s，但本地 SW 正常返回）：不刷新、不消耗预算', async () => {
+    useAllFakeTimers()
+
+    const replace = vi.fn()
+    const env = boot({
+      onLine: true,
+      location: { pathname: '/chat', search: '', hash: '', replace, reload: vi.fn() },
+      fetch: () => new Promise(() => {}),
+      sw: {
+        controller: {},
+        getRegistrations: () => Promise.resolve([]),
+      },
+    })
+    expect(env.recover()).toBe(true)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(replace).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('eino_flow_ui:stale_build_recovery')).toBeNull()
+  })
+
+  it('慢探测在 3.0s–3.8s 间返回 200 OK 时不会被提前丢弃', async () => {
+    useAllFakeTimers()
+
+    let resolveFetch!: (res: { ok: boolean }) => void
+    const replace = vi.fn()
+    const env = boot({
+      onLine: true,
+      location: { pathname: '/chat/c/5', search: '', hash: '', replace, reload: vi.fn() },
+      fetch: () =>
+        new Promise<{ ok: boolean }>((r) => {
+          resolveFetch = r
+        }),
+      sw: {
+        controller: {},
+        getRegistrations: () => new Promise(() => {}),
+      },
+    })
+    env.recover()
+    await vi.advanceTimersByTimeAsync(3200)
+    expect(replace).not.toHaveBeenCalled()
+
+    resolveFetch({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(replace).toHaveBeenCalledWith('/chat/c/5?__reload=1003200')
+  })
+
+  it('Safari SW 守护进程死锁（HEAD 超时 3s 且 getRegistrations 也卡住）：第 1 级带 __reload 刷新，第 2 级并行清缓存并限时刷新', async () => {
+    useAllFakeTimers()
+
+    const replace1 = vi.fn()
+    const first = boot({
+      onLine: true,
+      location: { pathname: '/chat/c/9', search: '', hash: '', replace: replace1, reload: vi.fn() },
+      fetch: () => new Promise(() => {}),
+      sw: {
+        controller: {},
+        getRegistrations: () => new Promise(() => {}),
+      },
+    })
+    expect(first.recover()).toBe(true)
+    await vi.advanceTimersByTimeAsync(3799)
+    expect(replace1).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(replace1).toHaveBeenCalledWith('/chat/c/9?__reload=1003800')
+    expect(JSON.parse(sessionStorage.getItem('eino_flow_ui:stale_build_recovery') ?? '{}').n).toBe(
+      1
+    )
+
+    const del = vi.fn(() => Promise.resolve(true))
+    const replace2 = vi.fn()
+    const second = boot({
+      onLine: true,
+      location: { pathname: '/chat/c/9', search: '', hash: '', replace: replace2, reload: vi.fn() },
+      fetch: () => new Promise(() => {}),
+      sw: {
+        controller: {},
+        getRegistrations: () => new Promise(() => {}),
+      },
+      caches: { keys: () => Promise.resolve(['workbox-precache']), delete: del },
+    })
+    expect(second.recover()).toBe(true)
+    await vi.advanceTimersByTimeAsync(3800)
+    expect(del).toHaveBeenCalledWith('workbox-precache')
+    expect(replace2).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(replace2).toHaveBeenCalledWith('/chat/c/9?__reload=1009100')
+    expect(JSON.parse(sessionStorage.getItem('eino_flow_ui:stale_build_recovery') ?? '{}').n).toBe(
+      2
+    )
+  })
+
+  it('读取 serviceWorker 或 caches 同步抛 SecurityError 时仍能完成强制刷新并释放恢复锁', async () => {
+    useAllFakeTimers()
+
+    const forceReplace = vi.fn()
+    const winWithThrowingCaches: { __forceRefresh?: () => void } = {}
+    Object.defineProperty(winWithThrowingCaches, 'caches', {
+      get() {
+        throw new Error('SecurityError')
+      },
+    })
+    const navWithThrowingSw = {}
+    Object.defineProperty(navWithThrowingSw, 'serviceWorker', {
+      get() {
+        throw new Error('SecurityError')
+      },
+    })
+    let fetchCalls = 0
+    const fetchMock = vi.fn(() => {
+      fetchCalls++
+      return fetchCalls === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true })
+    })
+    const recoverReplace = vi.fn()
+
+    new Function(
+      'window',
+      'location',
+      'navigator',
+      'sessionStorage',
+      'addEventListener',
+      'fetch',
+      source
+    )(
+      winWithThrowingCaches,
+      { pathname: '/chat/settings', search: '', hash: '', replace: forceReplace, reload: vi.fn() },
+      navWithThrowingSw,
+      sessionStorage,
+      () => {},
+      fetchMock
+    )
+    expect(() => winWithThrowingCaches.__forceRefresh!()).not.toThrow()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(forceReplace).toHaveBeenCalledWith('/chat/settings?__reload=1000000')
+
+    const recoverWin: { __recoverStaleBuild?: () => boolean } = {}
+    new Function(
+      'window',
+      'location',
+      'navigator',
+      'sessionStorage',
+      'addEventListener',
+      'fetch',
+      source
+    )(
+      recoverWin,
+      { pathname: '/chat', search: '', hash: '', replace: recoverReplace, reload: vi.fn() },
+      navWithThrowingSw,
+      sessionStorage,
+      () => {},
+      fetchMock
+    )
+    expect(recoverWin.__recoverStaleBuild!()).toBe(true)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(recoverReplace).not.toHaveBeenCalled()
+
+    // Lock must have been released after the SecurityError on probe timeout.
+    expect(recoverWin.__recoverStaleBuild!()).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(recoverReplace).toHaveBeenCalledWith('/chat?__reload=1003000')
   })
 })

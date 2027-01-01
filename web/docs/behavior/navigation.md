@@ -150,7 +150,7 @@
 
 ### 预缓存只放启动图，`/api/` 与 `/dl/` 跳转不走缓存壳
 
-预缓存只放入口、`ChatLayout` 的静态依赖、它懒加载的面板，以及启动时动态加载的 SW 注册模块；其余 `/assets` 走运行时 CacheFirst 缓存 `lazy-assets`。新增启动关键路由组件要并进 `collectBootAssets` 的根，根的数量对不上时构建直接失败。`navigateFallbackDenylist: [/^\/api\//, /^\/dl\//]`，同源服务端整页跳转（`/api/`）与安装包/脚本下载路径（`/dl/`）直连网络，不回退到缓存壳。SW 只在生产构建里注册。
+预缓存只放入口、`ChatLayout` 的静态依赖、它懒加载的面板，以及启动时动态加载的 SW 注册模块；其余 `/assets` 走运行时 CacheFirst 缓存 `lazy-assets`。新增启动关键路由组件要并进 `collectBootAssets` 的根，根的数量对不上时构建直接失败。`navigateFallbackDenylist: [/^\/api\//, /^\/dl\//, /[?&]__reload=/]`，同源服务端整页跳转（`/api/`）、安装包/脚本下载路径（`/dl/`）与带 `__reload` 标记的强制刷新都直连网络，不回退到缓存壳。SW 只在生产构建里注册。
 
 - 为什么：Workbox 串行安装预缓存，懒 chunk 每次部署都换哈希，全量预缓存等于每次部署后几十个串行下载。不排除 `/api/` 和 `/dl/` 的话，SW 会把登录跳转或同源安装包下载拦截成前端壳（下载直接落入前端 404）。漏掉 SW 注册模块，部署后第一次启动会走失效构建自救而不是正常更新。
 - 代码：`vite.config.ts` 的 `collectBootAssets`、`BOOT_ROUTE_COMPONENT`、`BOOT_DYNAMIC_CHUNKS`、`preloadBootRoute`、`VitePWA` 的 `workbox` 配置；`src/main.ts` 的 `virtual:pwa-register`
@@ -164,13 +164,13 @@
 - 代码：`src/main.ts` 的 `onNeedReload`；`src/shared/services/serviceWorkerUpdate.ts` 的 `reloadWhenIdle`；`src/features/chat/stores/chatStore.ts` 的 `isStreaming`、`unadmittedSends`；`useChat.ts` 中 `executeStream` 的 `adopt`
 - 测试：`src/shared/services/serviceWorkerUpdate.test.ts`「reloads immediately when idle」「keeps the update pending while an executor serves another tab」；`src/features/chat/stores/chatStore.test.ts`「a send not admitted yet counts as streaming」；`src/features/chat/composables/useChat.drafts.test.ts`「counts as streaming from the send to its run’s end, with no idle moment at the 202」
 
-### 失效构建自救：先探测源站，最多刷新两次
+### 失效构建自救：先探测源站，清理设超时，最多刷新两次
 
-`index.html` 内联脚本捕获 `/assets/*.js|css` 加载失败；懒 chunk 失败（`vite:preloadError`、路由组件 chunk 错误）也转交给它。60 秒窗口内第一次失败刷新，第二次先注销 SW 再刷新，第三次放弃；同一页的多路上报只算一次。标了 `data-optional` 的资源（Windows 的中文字体样式表）失败不触发：它可有可无，失败时页面照常用下去。刷新前先 `HEAD /index.html?stale-probe=<时间戳>`（no-store），源站 2xx 才刷新，离线或源站异常时不刷新也不消耗次数。没有 sessionStorage 时不自动刷新。
+`index.html` 内联脚本捕获 `/assets/*.js|css` 加载失败；懒 chunk 失败（`vite:preloadError`、路由组件 chunk 错误）也转交给它。60 秒窗口内第一次失败用同路径 `?__reload=<时间戳>` 跳过 SW 导航缓存壳直连网络刷新（保留 `/chat/*` 前缀避免 iOS 主屏弹出地址栏，并在新页启动前同步清除该参数）；第二次并行注销 SW 与清理 Cache Storage（最多等 1.5 秒兜底，防止 Safari SW 进程卡死导致永远无法刷新）后再刷新；第三次放弃；同一页的多路上报只算一次。设置页底部的手动强制刷新复用同一套 1.5 秒超时清理与 `?__reload` 刷新逻辑。标了 `data-optional` 的资源（Windows 的中文字体样式表）失败不触发：它可有可无，失败时页面照常用下去。刷新前先 `HEAD /index.html?stale-probe=<时间戳>`（no-store，3 秒超时），源站 2xx 才刷新，离线或源站异常时不刷新也不消耗次数；若 3 秒超时且在线、受 SW 控制时连本地 `sw.getRegistrations()` 也卡住超过 800ms，则判为 SW 守护进程死锁，直接触发带 `?__reload` 的刷新脱困。没有 sessionStorage 时不自动刷新。
 
-- 为什么：旧预缓存里的 index.html 引用的入口已被源站删掉时，打包代码根本跑不起来，只有内联脚本能救。Vite 对任何失败的动态 import（即使被 catch）都会派发 `vite:preloadError`，不先探测的话离线会刷新加注销 SW，把离线应用弄没。
-- 代码：`index.html` 的 `<script id="stale-build-recovery">`；`src/shared/lib/staleBuildRecovery.ts` 的 `installStaleBuildRecovery`、`isChunkLoadError`
-- 测试：`src/shared/lib/staleBuildRecovery.test.ts`「reload 后仍失败（SW 预缓存的 HTML 本身就是旧的）：注销 SW 再 reload」「窗口内第三次失败放弃，避免源站故障时无限刷新」「离线（探测请求失败）：不刷新、不消耗预算，恢复联网后照常从第一级开始」「标了 data-optional 的构建产物失败不触发（可有可无的资源，如 Windows 中文字体）」
+- 为什么：旧预缓存里的 index.html 引用的入口已被源站删掉时，打包代码根本跑不起来，只有内联脚本能救。Vite 对任何失败的动态 import（即使被 catch）都会派发 `vite:preloadError`，不先探测的话离线会刷新加注销 SW，把离线应用弄没。Safari/WebKit 偶发 SW 线程卡死时，`getRegistrations()`、`unregister()`、`caches.keys()` 和受控页的 `HEAD` 探测都可能无限挂起，必须并行清理、限时兜底并通过 `?__reload` 绕开预缓存壳。
+- 代码：`index.html` 的 `<script id="stale-build-recovery">`（`__recoverStaleBuild`、`__forceRefresh`）；`src/shared/lib/staleBuildRecovery.ts` 的 `installStaleBuildRecovery`、`isChunkLoadError`、`forceRefreshToLatest`；`src/components/chat/SettingsList.vue` 的 `forceRefresh`
+- 测试：`src/shared/lib/staleBuildRecovery.test.ts`、`src/components/chat/SettingsList.test.ts`
 
 ### 主屏 web app 的根盒高度用 `100lvh`
 

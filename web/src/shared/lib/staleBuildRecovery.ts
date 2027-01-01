@@ -5,6 +5,9 @@ declare global {
     // Defined by the inline #stale-build-recovery script in index.html (it must run
     // before any bundled JS). Returns true if a recovery reload was started.
     __recoverStaleBuild?: () => boolean
+    // Defined by the same inline script: tears down SWs + Cache Storage in parallel
+    // (bounded to 1.5s) and navigates via a cache-busting ?__reload= URL.
+    __forceRefresh?: () => void
   }
 }
 
@@ -15,6 +18,16 @@ const CHUNK_LOAD_ERROR =
 
 export const isChunkLoadError = (err: unknown): boolean =>
   err instanceof Error && CHUNK_LOAD_ERROR.test(err.message)
+
+// Delegate manual force-refresh to the single implementation in index.html so the
+// bounded SW/Cache teardown and ?__reload= navigation never drift from automatic recovery.
+export const forceRefreshToLatest = (target: Window = window): void => {
+  if (typeof target.__forceRefresh === 'function') {
+    target.__forceRefresh()
+    return
+  }
+  target.location.reload()
+}
 
 // A route component that fails to load leaves <router-view> empty forever (bare
 // background, no UI). Hand those failures to the index.html recovery routine, which
