@@ -65,4 +65,16 @@ func TestEphemeralSleepAndAutoReclaimDrivenByPersistent(t *testing.T) {
 	if reclaimed.CanAutoReclaim() {
 		t.Fatalf("reclaimed world CanAutoReclaim = true, want false")
 	}
+
+	// Zero-value LifecycleConfig defaults both persistent and ephemeral sleep to 10m.
+	defLC := app.NewLifecycle(app.LifecycleConfig{})
+	if got := defLC.IdleSleepAfter(personalPersistent); got != 10*time.Minute {
+		t.Fatalf("default persistent IdleSleepAfter = %v, want 10m", got)
+	}
+	if got := defLC.IdleSleepAfter(personalEphemeral); got != 10*time.Minute {
+		t.Fatalf("default ephemeral IdleSleepAfter = %v, want 10m", got)
+	}
+	if got := defLC.IdleSleepAfter(isolatedEphemeral); got != 10*time.Minute {
+		t.Fatalf("default isolated IdleSleepAfter = %v, want 10m", got)
+	}
 }

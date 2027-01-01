@@ -196,6 +196,7 @@ func (p *Provider) startTTY(ctx context.Context, conn sandboxConn, pr procs, key
 	p.ttys[ttyKey{conn.sandboxID, r}] = tp
 	p.mu.Unlock()
 	go tp.pump()
+	p.startStreamKeepAlive(streamCtx, conn.sandboxID)
 	return nil
 }
 

@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	defaultIdleSleep         = 30 * time.Minute
-	defaultIsolatedIdleSleep = 15 * time.Minute
+	defaultIdleSleep         = 10 * time.Minute
+	defaultIsolatedIdleSleep = 10 * time.Minute
 	defaultIsolatedReclaim   = 7 * 24 * time.Hour
 	defaultStopGrace         = 15 * time.Second
 	fenceWaitPoll            = 250 * time.Millisecond
@@ -170,9 +170,9 @@ func (l *Lifecycle) Provider() execenv.Provisioner { return l.provider }
 // Plan returns the sandbox plan.
 func (l *Lifecycle) Plan() SandboxPlan { return l.plan }
 
-// IdleSleepAfter returns the configured idle hibernation window for w.
-// Non-persistent (ephemeral) worlds use the shorter ephemeral sleep window;
-// persistent workspaces use the longer persistent sleep window.
+// IdleSleepAfter returns the configured idle hibernation window for w:
+// isoIdleSleep for non-persistent (ephemeral) worlds, idleSleep for persistent
+// workspaces.
 func (l *Lifecycle) IdleSleepAfter(w domain.World) time.Duration {
 	if !w.Persistent {
 		return l.isoIdleSleep

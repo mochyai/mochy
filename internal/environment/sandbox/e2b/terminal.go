@@ -94,6 +94,7 @@ func (p *Provider) attachTerminal(ctx context.Context, conn sandboxConn, t exece
 	}
 	go func() {
 		defer close(term.done)
+		defer cancel()
 		defer stream.Close()
 		defer func() {
 			if r := recover(); r != nil {
@@ -113,7 +114,6 @@ func (p *Provider) attachTerminal(ctx context.Context, conn sandboxConn, t exece
 				return
 			}
 			if ev.Data != nil {
-				p.touchTTL(streamCtx, conn.sandboxID)
 				var raw []byte
 				var derr error
 				if ev.Data.PTY != "" {
@@ -137,6 +137,7 @@ func (p *Provider) attachTerminal(ctx context.Context, conn sandboxConn, t exece
 			}
 		}
 	}()
+	p.startStreamKeepAlive(streamCtx, conn.sandboxID)
 	return term, nil
 }
 
