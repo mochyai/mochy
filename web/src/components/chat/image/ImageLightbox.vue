@@ -417,7 +417,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .lightbox-backdrop {
   position: fixed;
-  inset: 0;
+  /* Teleported outside #app: yield the desktop window strip just like #app and boot splash. */
+  inset: var(--desktop-top-strip, 0px) 0 0 0;
   z-index: 200;
   display: flex;
   flex-direction: column;

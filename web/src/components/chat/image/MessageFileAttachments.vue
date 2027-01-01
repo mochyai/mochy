@@ -180,7 +180,10 @@ onBeforeUnmount(clearRegistered)
           </div>
         </div>
       </div>
-      <p v-if="errorByKey.get(itemKey(item, index))" class="mt-0.5 px-1 text-meta text-danger-ink">
+      <p
+        v-if="errorByKey.get(itemKey(item, index))"
+        class="chat-file-error mt-0.5 px-1 text-meta text-danger-ink"
+      >
         {{ errorByKey.get(itemKey(item, index)) }}
       </p>
     </li>
@@ -201,20 +204,28 @@ onBeforeUnmount(clearRegistered)
 .chat-file-list.is-end {
   align-items: flex-end;
 }
+.chat-file-list > li {
+  max-width: 100%;
+}
 .chat-file-card {
   position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
-  width: fit-content;
-  min-width: min(204px, 100%);
-  max-width: min(268px, 100%);
+  /* Keep % out of max-width under .images-container (width: fit-content): Blink
+     treats any max-width containing % as none during intrinsic max-content sizing,
+     expanding the message-menu surface to the unwrapped filename width. */
+  min-width: min(204px, 80cqw);
+  max-width: 268px;
   padding: 10px 16px 10px 10px;
   border-radius: var(--radius-lg);
   border: 0;
   transition:
     background-color var(--motion-fade-duration) var(--motion-fade),
     box-shadow var(--motion-fade-duration) var(--motion-fade);
+}
+.chat-file-error {
+  max-width: 268px;
 }
 .chat-file-card.is-clickable {
   cursor: pointer;

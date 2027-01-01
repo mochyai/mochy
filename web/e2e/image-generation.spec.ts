@@ -1067,3 +1067,62 @@ test('a quote queued during a run keeps its quote when delivered', async ({ page
       .getByTestId('sent-quote-strip')
   ).toBeVisible()
 })
+
+test('ImageLightbox yields to the desktop top window strip and reclaims it in fullscreen', async ({
+  page,
+}) => {
+  const { histories } = await installImageFixtures(page)
+  const imageRow = nativeAssistantRow('tree-a', 10, '', {
+    parentNo: 0,
+    model: 'gpt-image',
+    mode: 'chat',
+    parts: [
+      {
+        t: 'image',
+        key: 'images/generated/desktop-strip-0.png',
+        url: PNG_RED,
+        mime: 'image/png',
+        ref: 'attachment:/desktop-strip/0',
+        origin_key: 'key:images/generated/desktop-strip-0.png',
+      },
+    ],
+  })
+  imageRow.node.id = 'desktop-strip'
+  histories.set('tree-a', [imageRow])
+
+  await page.goto('/chat/c/tree-a')
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-mochy-desktop', 'true')
+    document.documentElement.setAttribute('data-mochy-fullscreen', 'false')
+  })
+
+  const images = page.getByTestId('chat-image-list').first()
+  await expect(images.locator('img')).toHaveCount(1)
+  await images.getByRole('button', { name: /^查看/ }).first().press('Enter')
+
+  const lightbox = page.getByTestId('image-lightbox')
+  await expect(lightbox).toBeVisible()
+  await lightbox.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+
+  const viewportHeight = page.viewportSize()!.height
+  const lightboxBox = (await lightbox.boundingBox())!
+  expect(Math.round(lightboxBox.y)).toBe(28)
+  expect(Math.round(lightboxBox.height)).toBe(viewportHeight - 28)
+
+  const closeBtn = page.getByTestId('lightbox-close')
+  const closeBox = (await closeBtn.boundingBox())!
+  expect(Math.round(closeBox.y)).toBeGreaterThanOrEqual(40)
+
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-mochy-fullscreen', 'true')
+  })
+  await expect.poll(async () => Math.round((await lightbox.boundingBox())!.y)).toBe(0)
+  expect(Math.round((await lightbox.boundingBox())!.height)).toBe(viewportHeight)
+
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-mochy-fullscreen', 'false')
+  })
+  await expect.poll(async () => Math.round((await lightbox.boundingBox())!.y)).toBe(28)
+  await closeBtn.click()
+  await expect(lightbox).toBeHidden()
+})
