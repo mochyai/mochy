@@ -1,18 +1,25 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	egressdomain "github.com/mochyai/mochy/internal/egress/domain"
 	"github.com/mochyai/mochy/internal/kernel"
+	"github.com/mochyai/mochy/internal/kernel/wallclock"
 	"github.com/mochyai/mochy/internal/model/app"
+	"github.com/mochyai/mochy/internal/model/app/credtest"
+	modelsql "github.com/mochyai/mochy/internal/model/data/sql"
 	"github.com/mochyai/mochy/internal/model/domain"
+	"github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/storetest/matrix"
 )
 
 // unreachedRepo panics if the use case reaches storage.
@@ -195,4 +202,131 @@ func TestRemoteModelsShape(t *testing.T) {
 	if c := f.reader.last(); c.method != "Probe" || c.scope != scope || c.arg != domain.ChannelID("ch_1") {
 		t.Fatalf("call %+v", c)
 	}
+}
+
+func TestModelPriorityOrdersOfficialAndPersonalChannels(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []store.Migrations{modelsql.Migrations()}, func(t *testing.T, db store.DB) {
+		chans, cat, routes := modelsql.NewChannels(db), modelsql.NewCatalog(db), modelsql.NewRoutes(db)
+		settingsRepo := modelsql.NewSettings(db)
+		sealed := credtest.NewMemory()
+		creds := app.NewCredentials(sealed, envCreds{}, nil, sealed)
+
+		deploy := app.NewDeployment("", nil, nil, []app.SystemChannel{
+			{
+				ID:      "official",
+				Name:    "Official",
+				Label:   "Official",
+				BaseURL: "https://official.example/v1",
+				Format:  domain.FormatGoogle,
+				Key:     kernel.NewSecret("sk-official-1234"),
+				Models:  []app.SystemListing{{Model: "m1", Upstream: "upstream-m1"}},
+			},
+		})
+		sysChans, err := app.NewSystemChannels(deploy.Channels, []byte("test-hash-key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := []app.Option{
+			app.WithDefaults(app.NewDefaults(deploy.Defaults, settingsRepo)),
+			app.WithSystem(sysChans),
+			app.WithClock(wallclock.Clock{}),
+		}
+		h := newTestMux(Services{
+			Channels:       app.NewChannels(chans, creds, nil, opts...),
+			Catalog:        app.NewCatalog(cat, chans, routes, opts...),
+			Router:         app.NewRouter(routes, routes, readySender{}, nil, creds, nil, app.UsageLog{}, true, opts...),
+			Settings:       app.NewSettings(settingsRepo, opts...),
+			OfficialModels: deploy.OfficialModels,
+		})
+
+		createPersonal := func(key string) channelJSON {
+			w := do(t, h, alice, "POST", "/channels", fmt.Sprintf(
+				`{"client_key":%q,"name":%q,"base_url":"https://%s.example","formats":["google"],"location":{"kind":"server"},"key":{"plain":"sk-%s-1234"}}`,
+				key, "Personal "+key, key, key))
+			if w.Code != http.StatusCreated {
+				t.Fatalf("POST /channels %s = %d %s", key, w.Code, w.Body)
+			}
+			return jsonOf[channelJSON](t, w)
+		}
+		chA := createPersonal("personal-a")
+		chB := createPersonal("personal-b")
+
+		// Look up the materialized catalog model m1 (created by deployment defaults).
+		w := do(t, h, alice, "GET", "/models", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /models = %d %s", w.Code, w.Body)
+		}
+		var m modelJSON
+		for _, entry := range jsonOf[[]modelEntryJSON](t, w) {
+			if entry.Key == "m1" {
+				m = entry.modelJSON
+				break
+			}
+		}
+		if m.ID == "" {
+			t.Fatalf("m1 not found in GET /models: %s", w.Body)
+		}
+		for _, ch := range []channelJSON{chA, chB} {
+			w = do(t, h, alice, "POST", "/catalog/"+string(m.ID)+"/bind",
+				fmt.Sprintf(`{"version":%d,"channel":%q,"upstream":"m1"}`, m.Version, ch.ID))
+			if w.Code != http.StatusOK {
+				t.Fatalf("bind %s = %d %s", ch.Key, w.Code, w.Body)
+			}
+			m = jsonOf[modelJSON](t, w)
+		}
+
+		// Global order places the official deployment channel first.
+		w = do(t, h, alice, "POST", "/channels/reorder", `{"ids":["managed:official","personal-a","personal-b"]}`)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("POST /channels/reorder = %d %s", w.Code, w.Body)
+		}
+		hopKeys := func() []string {
+			w := do(t, h, alice, "GET", "/models/m1/route-preview", "")
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET route-preview = %d %s", w.Code, w.Body)
+			}
+			var keys []string
+			for _, hop := range jsonOf[previewJSON](t, w).Hops {
+				keys = append(keys, hop.Key)
+			}
+			return keys
+		}
+		if got, want := hopKeys(), []string{"managed:official", "personal-a", "personal-b"}; !slices.Equal(got, want) {
+			t.Fatalf("global route-preview hops = %v, want %v", got, want)
+		}
+
+		// Enable per-model priority putting personal-b ahead of managed:official.
+		w = do(t, h, alice, "PATCH", "/catalog/"+string(m.ID), fmt.Sprintf(
+			`{"version":%d,"priority":{"enabled":true,"order":[{"channel":"personal-b","upstream":"m1"},{"channel":"managed:official","upstream":"m1"},{"channel":"personal-a","upstream":"m1"}]}}`,
+			m.Version))
+		if w.Code != http.StatusOK {
+			t.Fatalf("PATCH /catalog priority = %d %s", w.Code, w.Body)
+		}
+
+		// GET /models round-trips priority with client keys intact.
+		w = do(t, h, alice, "GET", "/models", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /models = %d %s", w.Code, w.Body)
+		}
+		var gotOrder []string
+		for _, entry := range jsonOf[[]modelEntryJSON](t, w) {
+			if entry.Key == "m1" {
+				if !entry.Priority.Enabled {
+					t.Fatalf("GET /models m1 priority disabled: %+v", entry.Priority)
+				}
+				for _, ref := range entry.Priority.Order {
+					gotOrder = append(gotOrder, cmp.Or(ref.Key, string(ref.Channel)))
+				}
+			}
+		}
+		if want := []string{"personal-b", "managed:official", "personal-a"}; !slices.Equal(gotOrder, want) {
+			t.Fatalf("GET /models priority order = %v, want %v", gotOrder, want)
+		}
+
+		// Route preview reflects per-model priority ahead of the globally first official channel.
+		if got, want := hopKeys(), []string{"personal-b", "managed:official", "personal-a"}; !slices.Equal(got, want) {
+			t.Fatalf("priority route-preview hops = %v, want %v", got, want)
+		}
+	})
 }

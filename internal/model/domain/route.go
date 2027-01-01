@@ -101,13 +101,13 @@ type Route struct {
 	Thinking   kernel.ThinkingLevel
 }
 
-// ResolveWithGroups orders the usable bindings of m in TryOrder under the
-// owner's channel order, with system (the deployment's bindings of the model)
-// merged in by WithSystem and each published group treated as one candidate:
-// the top of the list is the user's first choice, where every chain starts
-// (StartChain). chans holds the channels found, system channels included; a
-// missing one is skipped. ready is keyed by Location; an absent entry is not
-// ready. RoutePreview and Bind share this function.
+// ResolveWithGroups orders the usable bindings of m together with system (the
+// deployment's bindings of the model) in TryOrder under the owner's channel
+// order and the model's priority, with each published group treated as one
+// candidate: the top of the list is the user's first choice, where every chain
+// starts (StartChain). chans holds the channels found, system channels
+// included; a missing one is skipped. ready is keyed by Location; an absent
+// entry is not ready. RoutePreview and Bind share this function.
 func ResolveWithGroups(b ModelBundle, m *CatalogModel, chans map[ChannelID]*Channel, order []ChannelID, system []ModelBinding,
 	ready map[Location]Readiness, owner kernel.OwnerID, want kernel.ThinkingLevel,
 	groups map[BindingRef]*SourceRoute, userPolicy RoutingPolicy) (Route, error) {
@@ -134,7 +134,7 @@ func resolveWithGroups(bundle ModelBundle, m *CatalogModel, chans map[ChannelID]
 	}
 	r := Route{Thinking: thinking}
 	hasSearchable := false
-	for _, b := range WithSystem(m.TryOrder(order), system, order) {
+	for _, b := range m.TryOrder(order, system...) {
 		var c Candidate
 		var reason SkipReason
 		if group := groups[b.Ref()]; group != nil {
