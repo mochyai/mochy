@@ -60,6 +60,21 @@ func TestLifecycleRecordsSandboxOpMetrics(t *testing.T) {
 		RequireFirewallForIsolated: true,
 	})
 
+	var initBuf bytes.Buffer
+	metrics.WritePrometheus(&initBuf)
+	initOut := initBuf.String()
+	for _, want := range []string{
+		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="create",outcome="ok"} 0`,
+		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="create",outcome="error"} 0`,
+		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="wake",outcome="ok"} 0`,
+		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="wake",outcome="error"} 0`,
+		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="preflight",outcome="error"} 0`,
+	} {
+		if !strings.Contains(initOut, want) {
+			t.Fatalf("missing zero-initialized metric %q after NewLifecycle:\n%s", want, initOut)
+		}
+	}
+
 	alice := kernel.Principal{Owner: "alice"}
 
 	// 1. Create world -> single op="create", outcome="ok" (not double-counted by internal Ensure).
@@ -147,9 +162,28 @@ func TestLifecycleRecordsSandboxOpMetrics(t *testing.T) {
 		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="wake",outcome="ok"} 1`,
 		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="reclaim",outcome="error"} 1`,
 		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="reclaim",outcome="ok"} 1`,
+		`mochy_sandbox_op_duration_seconds_count{provider="fake",op="preflight",outcome="error"} 0`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing metric %q in output:\n%s", want, out)
 		}
+	}
+
+	// 7. Preflight isolation failure records op="preflight", outcome="error".
+	sbBackend.SetDaemonStatus(execenv.DaemonStatus{
+		ID:                "daemon-obs",
+		IsolationVerified: false,
+		IsolationError:    "firewall unavailable",
+	})
+	if _, err := lc.CreateUserWorld(t.Context(), alice, app.CreateWorldReq{
+		Trust:      domain.TrustIsolated,
+		Persistent: false,
+	}); !errors.Is(err, app.ErrIsolationUnavailable) {
+		t.Fatalf("expected ErrIsolationUnavailable, got %v", err)
+	}
+	var preBuf bytes.Buffer
+	metrics.WritePrometheus(&preBuf)
+	if !strings.Contains(preBuf.String(), `mochy_sandbox_op_duration_seconds_count{provider="fake",op="preflight",outcome="error"} 1`) {
+		t.Fatalf("missing preflight error metric:\n%s", preBuf.String())
 	}
 }

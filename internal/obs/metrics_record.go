@@ -188,6 +188,13 @@ func (m *Metrics) IncTraceSpansDropped(n int64) {
 	}
 }
 
+func (m *Metrics) InitSandboxOp(provider, op, outcome string) {
+	if m == nil || provider == "" || op == "" || outcome == "" {
+		return
+	}
+	m.sandboxDuration.init(provider, op, outcome)
+}
+
 func (m *Metrics) ObserveSandboxOp(provider, op, outcome string, dur time.Duration) {
 	if m == nil || provider == "" || op == "" {
 		return

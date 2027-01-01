@@ -154,6 +154,13 @@ func NewLifecycle(cfg LifecycleConfig) *Lifecycle {
 	if l.stopGrace <= 0 {
 		l.stopGrace = defaultStopGrace
 	}
+	if l.metrics != nil && l.plan.Provider != "" {
+		for _, op := range []string{"create", "wake"} {
+			l.metrics.InitSandboxOp(l.plan.Provider, op, "ok")
+			l.metrics.InitSandboxOp(l.plan.Provider, op, "error")
+		}
+		l.metrics.InitSandboxOp(l.plan.Provider, "preflight", "error")
+	}
 	return l
 }
 
@@ -258,10 +265,13 @@ func (l *Lifecycle) AcquireAndOpen(ctx context.Context, req AcquireReq) (out Ope
 	// Verify daemon identity and isolation policy.
 	daemonSt, err := l.EnsureDaemonBound(ctx)
 	if err != nil {
+		l.observeOp("preflight", start, err)
 		return OpenedWorld{}, err
 	}
 	if req.Boundary.IsIsolated() && l.requireFirewall && l.daemonInfo != nil && !daemonSt.IsolationVerified {
-		return OpenedWorld{}, fmt.Errorf("%w: %s", ErrIsolationUnavailable, daemonSt.IsolationError)
+		err = fmt.Errorf("%w: %s", ErrIsolationUnavailable, daemonSt.IsolationError)
+		l.observeOp("preflight", start, err)
+		return OpenedWorld{}, err
 	}
 
 	row, created, err := l.resolveOrCreateRow(ctx, req, daemonSt)
@@ -269,7 +279,9 @@ func (l *Lifecycle) AcquireAndOpen(ctx context.Context, req AcquireReq) (out Ope
 		return OpenedWorld{}, err
 	}
 	if row.Trust == domain.TrustIsolated && l.requireFirewall && l.daemonInfo != nil && !daemonSt.IsolationVerified {
-		return OpenedWorld{}, fmt.Errorf("%w: %s", ErrIsolationUnavailable, daemonSt.IsolationError)
+		err = fmt.Errorf("%w: %s", ErrIsolationUnavailable, daemonSt.IsolationError)
+		l.observeOp("preflight", start, err)
+		return OpenedWorld{}, err
 	}
 	if row.Reclaimed() {
 		return OpenedWorld{}, domain.ErrWorldReclaimed

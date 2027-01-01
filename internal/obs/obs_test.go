@@ -518,12 +518,16 @@ func TestSpanContextUnsampledAndSandboxAndExtensionMetrics(t *testing.T) {
 		t.Fatalf("nil Metrics.RegisterCounterVec = %v, want nil", c)
 	}
 	nilCounter.Add(1, "v")
+	nilCounter.Init("v")
+	nilMetrics.InitSandboxOp("docker", "create", "error")
 	nilMetrics.ObserveSandboxOp("docker", "create", "ok", time.Second)
 
 	m := obs.NewMetrics(obs.Config{Version: "dev", Form: "cloud", Engine: "pg"})
+	m.InitSandboxOp("docker", "create", "error")
 	m.ObserveSandboxOp("docker", "create", "ok", 250*time.Millisecond)
 	m.ObserveSandboxOp("docker", "wake", "error", 2*time.Second)
 	ext := m.RegisterCounterVec("mochy_ext_events_total", "Extension events.", "kind", "outcome")
+	ext.Init("webhook", "pending")
 	ext.Add(3, "webhook", "ok")
 	ext.Add(1, "webhook", "error")
 
@@ -531,9 +535,11 @@ func TestSpanContextUnsampledAndSandboxAndExtensionMetrics(t *testing.T) {
 	m.WritePrometheus(&buf)
 	out := buf.String()
 	for _, want := range []string{
+		`mochy_sandbox_op_duration_seconds_count{provider="docker",op="create",outcome="error"} 0`,
 		`mochy_sandbox_op_duration_seconds_count{provider="docker",op="create",outcome="ok"} 1`,
 		`mochy_sandbox_op_duration_seconds_count{provider="docker",op="wake",outcome="error"} 1`,
 		`# TYPE mochy_ext_events_total counter`,
+		`mochy_ext_events_total{kind="webhook",outcome="pending"} 0`,
 		`mochy_ext_events_total{kind="webhook",outcome="ok"} 3`,
 		`mochy_ext_events_total{kind="webhook",outcome="error"} 1`,
 	} {

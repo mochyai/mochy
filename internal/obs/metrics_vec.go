@@ -85,6 +85,14 @@ func (c *CounterVec) Add(n int64, labelValues ...string) {
 	}
 }
 
+// Init ensures the counter series for labelValues exists starting at zero so
+// Prometheus increase/rate calculations observe the first 0 -> 1 transition.
+func (c *CounterVec) Init(labelValues ...string) {
+	if c != nil {
+		c.v.addDelta(0, labelValues...)
+	}
+}
+
 type gaugeVec struct{ intVec }
 
 func newGaugeVec(name, help string, labels ...string) gaugeVec {
@@ -117,17 +125,25 @@ func newHistogramVec(name, help string, bounds []float64, labels ...string) hist
 	return histogramVec{name: name, help: help, labels: labels, bounds: bounds, boundStrs: bs}
 }
 
-func (h *histogramVec) observe(v float64, vals ...string) {
-	if math.IsNaN(v) {
-		return
-	}
-	v = max(v, 0)
+func (h *histogramVec) getSeries(vals ...string) *histogramSeries {
 	k := formatLabels(h.labels, vals)
 	raw, ok := h.series.Load(k)
 	if !ok {
 		raw, _ = h.series.LoadOrStore(k, &histogramSeries{buckets: make([]atomic.Uint64, len(h.bounds)+1)})
 	}
-	s := raw.(*histogramSeries)
+	return raw.(*histogramSeries)
+}
+
+func (h *histogramVec) init(vals ...string) {
+	h.getSeries(vals...)
+}
+
+func (h *histogramVec) observe(v float64, vals ...string) {
+	if math.IsNaN(v) {
+		return
+	}
+	v = max(v, 0)
+	s := h.getSeries(vals...)
 	idx := 0
 	for idx < len(h.bounds) && v > h.bounds[idx] {
 		idx++
