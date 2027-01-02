@@ -403,8 +403,13 @@ func (s *stack) capabilities(ctx context.Context, plan hostdomain.DeploymentPlan
 			isoAvail = true
 		}
 	}
+	var blobPublicOrigin string
+	if s.Files != nil && s.Files.Blob.Store != nil {
+		blobPublicOrigin = s.Files.Blob.Store.Capabilities().PublicOrigin
+	}
 	return hostdomain.DeriveCapabilities(plan, hostdomain.Optional{
 		WebSearch:          opt.Web.Search != nil,
+		BlobPublicOrigin:   blobPublicOrigin,
 		CloudSpace:         !opt.DisableCloudSpace,
 		Extensions:         s.extension.Extensions,
 		Memory:             s.Memory != nil,

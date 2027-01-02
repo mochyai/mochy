@@ -207,17 +207,44 @@ func TestPlanBlobProvider(t *testing.T) {
 	}
 }
 
-// Only S3 can declare signed URLs reachable, directly or via a proxy.
+// Only S3 can declare signed URLs reachable, directly or via a proxy, and
+// capabilities derive the exact public origin clients will reach.
 func TestBlobPublicURL(t *testing.T) {
 	for _, tt := range []struct {
-		name string
-		cfg  RawConfig
-		want bool
+		name       string
+		cfg        RawConfig
+		optOrigin  string
+		wantPublic bool
+		wantOrigin string
 	}{
-		{"localfs", RawConfig{BlobDir: "/b", PresignEndpoint: "https://ignored"}, false},
-		{"s3 without a presign endpoint", RawConfig{BlobURL: "s3://bkt"}, false},
-		{"s3 with a presign endpoint", RawConfig{BlobURL: "s3://bkt", PresignEndpoint: "https://oss.example.com"}, true},
-		{"s3 with a proxy", RawConfig{BlobURL: "s3://bkt", PresignPublicOrigin: "https://files.example.com"}, true},
+		{
+			name:       "localfs ignores supplied origin",
+			cfg:        RawConfig{BlobDir: "/b", PresignEndpoint: "https://ignored.example.com"},
+			optOrigin:  "https://ignored.example.com",
+			wantPublic: false,
+			wantOrigin: "",
+		},
+		{
+			name:       "s3 without presign suppresses origin",
+			cfg:        RawConfig{BlobURL: "s3://bkt"},
+			optOrigin:  "https://ignored.example.com",
+			wantPublic: false,
+			wantOrigin: "",
+		},
+		{
+			name:       "s3 with presign endpoint passes through store origin",
+			cfg:        RawConfig{BlobURL: "s3://bkt", PresignEndpoint: "https://s3.example.com"},
+			optOrigin:  "https://bkt.s3.example.com",
+			wantPublic: true,
+			wantOrigin: "https://bkt.s3.example.com",
+		},
+		{
+			name:       "s3 with presign public origin passes through store origin",
+			cfg:        RawConfig{BlobURL: "s3://bkt", PresignPublicOrigin: "https://files.example.com:8443/"},
+			optOrigin:  "https://files.example.com:8443",
+			wantPublic: true,
+			wantOrigin: "https://files.example.com:8443",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.cfg.Form, tt.cfg.DSN, tt.cfg.Listen, tt.cfg.Timings = FormSingle, "sqlite:/s/db", "127.0.0.1:0", DefaultTimings()
@@ -225,8 +252,12 @@ func TestBlobPublicURL(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := DeriveCapabilities(p, Optional{}).BlobPublicURL; got != tt.want {
-				t.Fatalf("BlobPublicURL = %v, want %v", got, tt.want)
+			caps := DeriveCapabilities(p, Optional{BlobPublicOrigin: tt.optOrigin})
+			if caps.BlobPublicURL != tt.wantPublic {
+				t.Fatalf("BlobPublicURL = %v, want %v", caps.BlobPublicURL, tt.wantPublic)
+			}
+			if caps.BlobPublicOrigin != tt.wantOrigin {
+				t.Fatalf("BlobPublicOrigin = %q, want %q", caps.BlobPublicOrigin, tt.wantOrigin)
 			}
 		})
 	}

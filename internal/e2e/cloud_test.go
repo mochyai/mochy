@@ -5,12 +5,16 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,13 +42,18 @@ func TestCloudForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := startServer(t, "cloud", dsn, filepath.Join(dir, "state"), "--form=cloud", "-conf", conf,
-		"--blob-url", srv.URL("cloud", "mochy/"))
+		"--blob-url", srv.URL("cloud", "mochy/"), "--presign-endpoint", srv.Endpoint)
 	o := signedIn(t, idp, strings.TrimPrefix(p.client.base, "http://"), "cloud-sub")
 
-	var caps struct{ Form, Identity string }
+	var caps struct {
+		Form             string `json:"form"`
+		Identity         string `json:"identity"`
+		BlobPublicURL    bool   `json:"blob_public_url"`
+		BlobPublicOrigin string `json:"blob_public_origin"`
+	}
 	o.call(http.MethodGet, "/capabilities", nil, http.StatusOK, &caps)
-	if caps.Form != "cloud" || caps.Identity != "oidc" {
-		t.Fatalf("capabilities %+v, want cloud and oidc", caps)
+	if caps.Form != "cloud" || caps.Identity != "oidc" || !caps.BlobPublicURL || caps.BlobPublicOrigin != srv.Endpoint {
+		t.Fatalf("capabilities %+v, want cloud/oidc with blob_public_url=true and blob_public_origin=%q", caps, srv.Endpoint)
 	}
 
 	key := upload(t, o, "note.txt", "cloud bytes")
@@ -56,10 +65,124 @@ func TestCloudForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := io.ReadAll(resp.Body)
+	got, readErr := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
 	if resp.StatusCode != http.StatusOK || string(got) != "cloud bytes" || !strings.HasPrefix(signed.URL, srv.Endpoint+"/cloud/mochy/") {
 		t.Fatalf("signed GET %s = %d %q", signed.URL, resp.StatusCode, got)
+	}
+
+	// Cloud-space metadata, Range/HEAD content, native 302 direct download, and inline image presign.
+	mdBody := []byte("# Cloud E2E\nhello")
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	pngBody := pngBuf.Bytes()
+	mdMeta := uploadCloudSpace(t, o, "notes.md", "text/markdown", mdBody)
+	pngMeta := uploadCloudSpace(t, o, "pic.png", "image/png", pngBody)
+
+	var fetchedMeta struct {
+		FileID      string `json:"file_id"`
+		EntryToken  string `json:"entry_token"`
+		Size        int64  `json:"size"`
+		PreviewKind string `json:"preview_kind"`
+	}
+	o.call(http.MethodGet, "/api/cloud-space/files/"+mdMeta.FileID, nil, http.StatusOK, &fetchedMeta)
+	if fetchedMeta.FileID != mdMeta.FileID || fetchedMeta.EntryToken != mdMeta.EntryToken ||
+		fetchedMeta.Size != int64(len(mdBody)) || fetchedMeta.PreviewKind != "markdown" {
+		t.Fatalf("GET cloud-space metadata = %+v, want file_id=%q token=%q size=%d markdown",
+			fetchedMeta, mdMeta.FileID, mdMeta.EntryToken, len(mdBody))
+	}
+
+	noRedirect := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	authedReq := func(method, target, rng string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(method, o.base+target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+o.token)
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		r, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	rangeResp := authedReq(http.MethodGet, "/api/cloud-space/files/"+mdMeta.FileID+"/content", "bytes=0-4")
+	rangeBytes, err := io.ReadAll(rangeResp.Body)
+	rangeResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rangeResp.StatusCode != http.StatusPartialContent || string(rangeBytes) != "# Clo" ||
+		rangeResp.Header.Get("X-Entry-Token") != mdMeta.EntryToken ||
+		rangeResp.Header.Get("X-File-Id") != mdMeta.FileID {
+		t.Fatalf("content Range = %d %q headers=%v", rangeResp.StatusCode, rangeBytes, rangeResp.Header)
+	}
+
+	headResp := authedReq(http.MethodHead, "/api/cloud-space/files/"+mdMeta.FileID+"/content", "")
+	headBytes, err := io.ReadAll(headResp.Body)
+	headResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headResp.StatusCode != http.StatusOK || len(headBytes) != 0 ||
+		headResp.Header.Get("Content-Length") != strconv.Itoa(len(mdBody)) {
+		t.Fatalf("content HEAD = %d len=%d CL=%q", headResp.StatusCode, len(headBytes), headResp.Header.Get("Content-Length"))
+	}
+
+	dlResp := authedReq(http.MethodGet, "/api/cloud-space/files/"+mdMeta.FileID+"/download", "")
+	dlResp.Body.Close()
+	dlLoc := dlResp.Header.Get("Location")
+	if dlResp.StatusCode != http.StatusFound ||
+		dlResp.Header.Get("Cache-Control") != "private, no-store" ||
+		dlResp.Header.Get("Referrer-Policy") != "no-referrer" ||
+		!strings.HasPrefix(dlLoc, srv.Endpoint+"/") {
+		t.Fatalf("direct 302 download = %d headers=%v", dlResp.StatusCode, dlResp.Header)
+	}
+	s3DlResp, err := http.Get(dlLoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3DlBytes, err := io.ReadAll(s3DlResp.Body)
+	s3DlResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s3DlResp.StatusCode != http.StatusOK || !bytes.Equal(s3DlBytes, mdBody) ||
+		!strings.Contains(s3DlResp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("s3 download GET = %d len=%d cd=%q", s3DlResp.StatusCode, len(s3DlBytes), s3DlResp.Header.Get("Content-Disposition"))
+	}
+
+	var inlineSigned struct {
+		URL  string `json:"url"`
+		Mode string `json:"mode"`
+	}
+	o.call(http.MethodGet, "/api/cloud-space/files/"+pngMeta.FileID+"/download-url?inline=1", nil, http.StatusOK, &inlineSigned)
+	if inlineSigned.Mode != "direct" || !strings.HasPrefix(inlineSigned.URL, srv.Endpoint+"/") {
+		t.Fatalf("inline download-url = %+v, want direct under %q", inlineSigned, srv.Endpoint)
+	}
+	s3InlineResp, err := http.Get(inlineSigned.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3InlineBytes, err := io.ReadAll(s3InlineResp.Body)
+	s3InlineResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s3InlineResp.StatusCode != http.StatusOK || !bytes.Equal(s3InlineBytes, pngBody) ||
+		!strings.Contains(s3InlineResp.Header.Get("Content-Disposition"), "inline") {
+		t.Fatalf("s3 inline GET = %d len=%d cd=%q", s3InlineResp.StatusCode, len(s3InlineBytes), s3InlineResp.Header.Get("Content-Disposition"))
 	}
 
 	// The models list is one request, without the run's retries.
@@ -137,4 +260,52 @@ func upload(t *testing.T, c *client, name, data string) string {
 		t.Fatalf("upload = %d %s", resp.StatusCode, b)
 	}
 	return out.S3Key
+}
+
+type cloudSpaceUploadMeta struct {
+	ID         string `json:"id"`
+	FileID     string `json:"file_id"`
+	EntryToken string `json:"entry_token"`
+}
+
+func uploadCloudSpace(t *testing.T, c *client, name, contentType string, data []byte) cloudSpaceUploadMeta {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", `form-data; name="file"; filename="`+name+`"`)
+	hdr.Set("Content-Type", contentType)
+	fw, err := mw.CreatePart(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.WriteField("path", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, c.base+"/api/cloud-space/files", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out cloudSpaceUploadMeta
+	if resp.StatusCode != http.StatusCreated || json.Unmarshal(b, &out) != nil || out.FileID == "" {
+		t.Fatalf("cloud-space upload %s = %d %s", name, resp.StatusCode, b)
+	}
+	return out
 }

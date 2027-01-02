@@ -107,6 +107,9 @@ func TestCapabilitiesDocument(t *testing.T) {
 			if _, present := got["extensions"]; present {
 				t.Fatalf("unexpected extensions: %v", got)
 			}
+			if _, present := got["blob_public_origin"]; present {
+				t.Fatalf("unexpected blob_public_origin: %v", got)
+			}
 			if sb, _ := got["sandboxes"].([]any); len(sb) != 1 || sb[0] != "vm" {
 				t.Fatalf("sandboxes %v", got["sandboxes"])
 			}
@@ -254,5 +257,87 @@ func TestPreviewHostDispatchedBeforeCorsAndAPI(t *testing.T) {
 	h.ServeHTTP(mainRec, mainReq)
 	if previewCalled || mainRec.Code != http.StatusOK {
 		t.Fatalf("main host = previewCalled:%v code:%d", previewCalled, mainRec.Code)
+	}
+}
+
+func TestCapabilitiesBlobPublicOrigin(t *testing.T) {
+	cases := []struct {
+		name       string
+		cfg        domain.RawConfig
+		optOrigin  string
+		wantPublic bool
+		wantOrigin string
+	}{
+		{
+			name:       "localfs omits origin",
+			cfg:        domain.RawConfig{BlobDir: "/b"},
+			optOrigin:  "https://ignored.example.com",
+			wantPublic: false,
+			wantOrigin: "",
+		},
+		{
+			name:       "s3 without presign omits origin",
+			cfg:        domain.RawConfig{BlobURL: "s3://bkt"},
+			optOrigin:  "https://ignored.example.com",
+			wantPublic: false,
+			wantOrigin: "",
+		},
+		{
+			name:       "s3 presign endpoint exposes origin",
+			cfg:        domain.RawConfig{BlobURL: "s3://bkt", PresignEndpoint: "https://s3.example.com"},
+			optOrigin:  "https://bkt.s3.example.com",
+			wantPublic: true,
+			wantOrigin: "https://bkt.s3.example.com",
+		},
+		{
+			name:       "s3 presign public origin exposes origin",
+			cfg:        domain.RawConfig{BlobURL: "s3://bkt", PresignPublicOrigin: "https://files.example.com"},
+			optOrigin:  "https://files.example.com",
+			wantPublic: true,
+			wantOrigin: "https://files.example.com",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.cfg.Form = domain.FormSingle
+			tc.cfg.DSN = "sqlite:/s/db"
+			tc.cfg.Listen = "127.0.0.1:0"
+			tc.cfg.Timings = domain.DefaultTimings()
+			plan, err := domain.Plan(domain.BinaryServer, tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := New(Config{
+				Ready: func() app.Readiness { return app.Readiness{Ready: true, State: "serving"} },
+				Caps: func() domain.Capabilities {
+					return domain.DeriveCapabilities(plan, domain.Optional{BlobPublicOrigin: tc.optOrigin})
+				},
+				Identity: provider{},
+				Rest:     tag("rest"),
+				Stream:   tag("stream"),
+			})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got["blob_public_url"] != tc.wantPublic {
+				t.Fatalf("blob_public_url = %v, want %v", got["blob_public_url"], tc.wantPublic)
+			}
+			rawOrigin, present := got["blob_public_origin"]
+			if tc.wantOrigin == "" {
+				if present {
+					t.Fatalf("blob_public_origin = %v, want omitted", rawOrigin)
+				}
+				return
+			}
+			if rawOrigin != tc.wantOrigin {
+				t.Fatalf("blob_public_origin = %v (present=%v), want %q", rawOrigin, present, tc.wantOrigin)
+			}
+		})
 	}
 }

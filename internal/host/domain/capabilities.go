@@ -5,6 +5,7 @@ import "slices"
 // Optional says which optional backends and runtime isolation facts are active.
 type Optional struct {
 	WebSearch          bool
+	BlobPublicOrigin   string
 	CloudSpace         bool
 	Extensions         []string
 	Memory             bool
@@ -27,7 +28,8 @@ type Capabilities struct {
 	IsolationAvailable bool
 	StrongIsolation    bool
 	WebSearch          bool
-	BlobPublicURL      bool // blob signed URLs reachable from the public internet
+	BlobPublicURL      bool   // blob signed URLs reachable from the public internet
+	BlobPublicOrigin   string // origin of public signed blob URLs when BlobPublicURL is true
 	CloudSpace         bool
 	Extensions         []string
 	Memory             bool // the memory service runs, so its sections and readiness are served
@@ -54,6 +56,11 @@ func DeriveCapabilities(plan DeploymentPlan, opt Optional) Capabilities {
 	}
 	isolationAvail := plan.Sandbox != "" && opt.IsolationAvailable
 	strongIso := isolationAvail && opt.StrongIsolation
+	blobPublicURL := plan.Blob == BlobS3 && (plan.Cfg.PresignEndpoint != "" || plan.Cfg.PresignPublicOrigin != "")
+	var blobPublicOrigin string
+	if blobPublicURL {
+		blobPublicOrigin = opt.BlobPublicOrigin
+	}
 	return Capabilities{
 		Form:               plan.Form,
 		Identity:           string(plan.Identity),
@@ -64,7 +71,8 @@ func DeriveCapabilities(plan DeploymentPlan, opt Optional) Capabilities {
 		IsolationAvailable: isolationAvail,
 		StrongIsolation:    strongIso,
 		WebSearch:          opt.WebSearch,
-		BlobPublicURL:      plan.Blob == BlobS3 && (plan.Cfg.PresignEndpoint != "" || plan.Cfg.PresignPublicOrigin != ""),
+		BlobPublicURL:      blobPublicURL,
+		BlobPublicOrigin:   blobPublicOrigin,
 		CloudSpace:         opt.CloudSpace,
 		Extensions:         slices.Clone(opt.Extensions),
 		Memory:             opt.Memory,

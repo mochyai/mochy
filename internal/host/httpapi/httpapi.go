@@ -140,6 +140,7 @@ type caps struct {
 	StrongIsolation    bool     `json:"strong_isolation"`
 	WebSearch          bool     `json:"web_search"`
 	BlobPublicURL      bool     `json:"blob_public_url"`
+	BlobPublicOrigin   string   `json:"blob_public_origin,omitempty"`
 	CloudSpace         bool     `json:"cloud_space"`
 	Memory             bool     `json:"memory"`
 	MachinesEnabled    bool     `json:"machines_enabled"`
@@ -178,6 +179,7 @@ func capsView(c domain.Capabilities) caps {
 		StrongIsolation:    c.StrongIsolation,
 		WebSearch:          c.WebSearch,
 		BlobPublicURL:      c.BlobPublicURL,
+		BlobPublicOrigin:   c.BlobPublicOrigin,
 		CloudSpace:         c.CloudSpace,
 		Memory:             c.Memory,
 		MachinesEnabled:    c.MachinesEnabled,
