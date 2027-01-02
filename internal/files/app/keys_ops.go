@@ -106,6 +106,27 @@ func (k *Keys) Sign(ctx context.Context, owner kernel.OwnerID, key string) (Sign
 	return s, nil
 }
 
+// SignBatch signs a set of owner attachment keys in one read snapshot for all
+// cache misses, falling back to single-key auto-commit only for keys whose
+// upload is still pending.
+func (k *Keys) SignBatch(ctx context.Context, owner kernel.OwnerID, keys []string) (map[string]Signed, map[string]error) {
+	out, errs := k.keyURL.DoBatch(ctx, owner, keys)
+	for key, err := range errs {
+		if errors.Is(err, domain.ErrObjectNotReady) {
+			s, serr := k.Sign(ctx, owner, key)
+			if serr == nil {
+				out[key] = s
+				delete(errs, key)
+			} else {
+				errs[key] = serr
+			}
+			continue
+		}
+		errs[key] = forbidden(err)
+	}
+	return out, errs
+}
+
 // Allowed reports whether owner may name key in a message.
 func (k *Keys) Allowed(ctx context.Context, owner kernel.OwnerID, key string) (bool, error) {
 	_, err := k.access(ctx, owner, key)

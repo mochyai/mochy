@@ -39,7 +39,7 @@ type resolvedAttachmentJSON struct {
 	Deleted   bool   `json:"deleted,omitempty"`
 }
 
-func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, a app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool) resolvedAttachmentJSON {
+func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, a app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool, pre *presignedImages) resolvedAttachmentJSON {
 	attBranch := a.SourceBranch
 	if attBranch == "" {
 		attBranch = fallbackBranch
@@ -58,7 +58,7 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBr
 			Size:      a.File.Size,
 			SpacePath: a.SpacePath,
 		}
-		if a.Deleted || deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(a.File.FileID), key: a.File.Key}] {
+		if a.Deleted || deleted[refCheckKeyOf(refID, a.File.FileID, a.File.Key)] {
 			out.Deleted = true
 			return out
 		}
@@ -66,7 +66,7 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBr
 			out.Kind = "image"
 			out.Mime = mt
 			out.OriginKey = a.File.Key
-			p := h.preview(ctx, owner, a.File.Key, inlineRemaining)
+			p := h.preview(ctx, owner, a.File.Key, inlineRemaining, pre)
 			out.URL = p.url
 			out.Data = p.data
 			out.ExpiresIn = p.expiresIn
@@ -83,12 +83,12 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBr
 		SourceRef: a.Image.SourceRef.Format(),
 		OriginKey: a.OriginKey,
 	}
-	if a.Deleted || deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(a.Image.FileID), key: a.Image.Key}] {
+	if a.Deleted || deleted[refCheckKeyOf(refID, a.Image.FileID, a.Image.Key)] {
 		out.Deleted = true
 		out.Data = ""
 		return out
 	}
-	p := h.preview(ctx, owner, a.Image.Key, inlineRemaining)
+	p := h.preview(ctx, owner, a.Image.Key, inlineRemaining, pre)
 	out.URL = p.url
 	out.Data = p.data
 	out.ExpiresIn = p.expiresIn
@@ -97,13 +97,13 @@ func (h *handler) resolved(ctx context.Context, owner kernel.OwnerID, fallbackBr
 
 // resolvedByRef is found as a messages response shows it: keyed by the
 // reference written lower case, nil when nothing resolved.
-func (h *handler) resolvedByRef(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, found []app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool) map[string]resolvedAttachmentJSON {
+func (h *handler) resolvedByRef(ctx context.Context, owner kernel.OwnerID, fallbackBranch kernel.BranchID, found []app.ResolvedAttachment, inlineRemaining *int64, deleted map[refCheckKey]bool, pre *presignedImages) map[string]resolvedAttachmentJSON {
 	if len(found) == 0 {
 		return nil
 	}
 	out := make(map[string]resolvedAttachmentJSON, len(found))
 	for _, a := range found {
-		out[a.Ref.Format()] = h.resolved(ctx, owner, fallbackBranch, a, inlineRemaining, deleted)
+		out[a.Ref.Format()] = h.resolved(ctx, owner, fallbackBranch, a, inlineRemaining, deleted, pre)
 	}
 	return out
 }
@@ -183,7 +183,8 @@ func (h *handler) resolveAttachments(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	out := resolveResponseJSON{Resolved: h.resolvedByRef(r.Context(), o, b, found, nil, deleted)}
+	pre := h.batchSignImageKeys(r.Context(), o, collectResolvedImageKeys(b, found, deleted))
+	out := resolveResponseJSON{Resolved: h.resolvedByRef(r.Context(), o, b, found, nil, deleted, pre)}
 	if out.Resolved == nil {
 		out.Resolved = map[string]resolvedAttachmentJSON{}
 	}
