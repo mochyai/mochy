@@ -304,6 +304,63 @@ func TestSpaceDeliverablesAndUseEntryAttachments(t *testing.T) {
 			t.Fatalf("resolved attachment:/u1/0 after move = %+v, want updated path archive/final-v2.pdf", movedCard)
 		}
 
+		// Overwriting the bound space entry refreshes live Size in GET /branches/b-deliv/files.
+		updatedReportBytes := []byte("%PDF-1.4\nupdated final deliverable with a larger live byte payload")
+		if _, err := f.space.Put(ctx, "o1", movedPath, updatedReportBytes, "application/pdf", nil); err != nil {
+			t.Fatal(err)
+		}
+		filesAfterOverwrite := f.do("o1", http.MethodGet, "/branches/b-deliv/files", "")
+		if filesAfterOverwrite.Code != http.StatusOK {
+			t.Fatalf("branch files after overwrite = %d %s", filesAfterOverwrite.Code, filesAfterOverwrite.Body)
+		}
+		bfAfterOverwrite := decodeBody[struct {
+			Files []struct {
+				FileID string `json:"file_id"`
+				Path   string `json:"path"`
+				Size   int64  `json:"size"`
+			} `json:"files"`
+		}](t, filesAfterOverwrite)
+		foundUpdated := false
+		for _, bf := range bfAfterOverwrite.Files {
+			if bf.FileID == string(reportEntry.FileID) {
+				foundUpdated = true
+				if bf.Path != "archive/final-v2.pdf" || bf.Size != int64(len(updatedReportBytes)) {
+					t.Fatalf("overwritten space entry in branch files = %+v, want path=archive/final-v2.pdf size=%d", bf, len(updatedReportBytes))
+				}
+			}
+		}
+		if !foundUpdated {
+			t.Fatalf("bound space entry %s missing from branch files: %+v", reportEntry.FileID, bfAfterOverwrite.Files)
+		}
+
+		// Overwriting the bound space entry to 0 bytes refreshes live Size to 0.
+		if _, err := f.space.Put(ctx, "o1", movedPath, []byte{}, "application/pdf", nil); err != nil {
+			t.Fatal(err)
+		}
+		filesAfterZero := f.do("o1", http.MethodGet, "/branches/b-deliv/files", "")
+		if filesAfterZero.Code != http.StatusOK {
+			t.Fatalf("branch files after 0-byte overwrite = %d %s", filesAfterZero.Code, filesAfterZero.Body)
+		}
+		bfAfterZero := decodeBody[struct {
+			Files []struct {
+				FileID string `json:"file_id"`
+				Path   string `json:"path"`
+				Size   int64  `json:"size"`
+			} `json:"files"`
+		}](t, filesAfterZero)
+		foundZero := false
+		for _, bf := range bfAfterZero.Files {
+			if bf.FileID == string(reportEntry.FileID) {
+				foundZero = true
+				if bf.Path != "archive/final-v2.pdf" || bf.Size != 0 {
+					t.Fatalf("0-byte overwritten space entry in branch files = %+v, want path=archive/final-v2.pdf size=0", bf)
+				}
+			}
+		}
+		if !foundZero {
+			t.Fatalf("0-byte overwritten space entry %s missing from branch files: %+v", reportEntry.FileID, bfAfterZero.Files)
+		}
+
 		// When DisableCloudSpace is set on conversation Service, ResolveAttachments omits SpacePath.
 		disabledSvc := app.NewService(f.st.Bind, f.st).WithFiles(f.keys.Refs(), true)
 		disabledResolved, err := disabledSvc.ResolveAttachments(ctx, "o1", "b-deliv", nil)

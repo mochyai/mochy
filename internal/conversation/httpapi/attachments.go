@@ -223,22 +223,6 @@ func (h *handler) attachmentContent(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, app.ErrImageNotFound)
 		return
 	}
-	// Run revocation check via h.files.Refs() as well in case Service.WithFiles
-	// was not wired separately in standalone tests, using the canonical root
-	// node's physical branch and CheckRef so parent branch revocations
-	// propagate across forks and multi-hop SourceRef chains.
-	sourceBranch := auth.SourceBranch
-	if sourceBranch == "" {
-		sourceBranch = b
-	}
-	checkRef := auth.CheckRef
-	if checkRef.IsZero() {
-		checkRef = p.Attachment
-	}
-	if err := h.files.Refs().CheckRefLive(ctx, o, filesdomain.FormatConvRefID(sourceBranch, checkRef.Node, checkRef.Index), auth.FileID, auth.Key); err != nil {
-		h.writeError(w, r, err)
-		return
-	}
 	openKey := auth.Key
 	if auth.IsImage && auth.Image.Key != "" {
 		openKey = auth.Image.Key
@@ -247,105 +231,182 @@ func (h *handler) attachmentContent(w http.ResponseWriter, r *http.Request) {
 	attName := auth.Name
 	attMime := auth.Mime
 
-	rangeHdr := r.Header.Get("Range")
-	var (
-		sample []byte
-		reader *bufio.Reader
-		body   io.ReadCloser
-	)
-	m, body, err := h.files.OpenRange(ctx, o, openKey, 0, -1)
+	m, err := h.files.ResolveObject(ctx, o, openKey)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
-	if rangeHdr != "" || r.Method == http.MethodHead {
-		sample, err = io.ReadAll(io.LimitReader(body, 512))
-		_ = body.Close() // sample read complete before range open
+	size := m.Size
+	rangeHdr := r.Header.Get("Range")
+	headers := w.Header()
+
+	if size == 0 {
+		if isImage {
+			h.writeError(w, r, app.ErrImageNotFound)
+			return
+		}
+		setAttachmentHeaders(headers, r, m.ObjectMeta, false, attName, attMime, nil)
+		rg, rerr := filesdomain.ParseRange(rangeHdr, 0)
+		if rerr != nil {
+			headers.Set("Accept-Ranges", "bytes")
+			headers.Set("Content-Range", "bytes */0")
+			httpkit.WriteError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
+			return
+		}
+		setAttachmentTransferHeaders(headers, rg, 0)
+		w.WriteHeader(rg.Status)
+		return
+	}
+
+	rg, rerr := filesdomain.ParseRange(rangeHdr, size)
+	sniffLen := min(int64(512), size)
+	needSniff := isImage || attMime == ""
+	readSniff := func() ([]byte, error) {
+		rc, oerr := h.files.OpenResolved(ctx, m, 0, sniffLen)
+		if oerr != nil {
+			return nil, oerr
+		}
+		defer rc.Close()
+		return io.ReadAll(io.LimitReader(rc, sniffLen))
+	}
+
+	if rerr != nil {
+		if needSniff {
+			sample, serr := readSniff()
+			if serr != nil {
+				h.writeError(w, r, serr)
+				return
+			}
+			if isImage {
+				if _, ok := filesdomain.ImageMediaType(http.DetectContentType(sample)); !ok {
+					h.writeError(w, r, app.ErrImageNotFound)
+					return
+				}
+			}
+		}
+		headers.Set("Accept-Ranges", "bytes")
+		headers.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		httpkit.WriteError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
+		return
+	}
+
+	if r.Method == http.MethodHead || rg.Length == 0 {
+		var sample []byte
+		if needSniff {
+			sample, err = readSniff()
+			if err != nil {
+				h.writeError(w, r, err)
+				return
+			}
+		}
+		if !setAttachmentHeaders(headers, r, m.ObjectMeta, isImage, attName, attMime, sample) {
+			h.writeError(w, r, app.ErrImageNotFound)
+			return
+		}
+		setAttachmentTransferHeaders(headers, rg, size)
+		w.WriteHeader(rg.Status)
+		return
+	}
+
+	if rg.Offset == 0 {
+		readLen := rg.Length
+		if needSniff {
+			readLen = max(readLen, sniffLen)
+		}
+		rc, oerr := h.files.OpenResolved(ctx, m, 0, readLen)
+		if oerr != nil {
+			h.writeError(w, r, oerr)
+			return
+		}
+		defer rc.Close()
+		br := bufio.NewReader(rc)
+		var sample []byte
+		if needSniff {
+			sample, err = br.Peek(int(sniffLen))
+			if err != nil && err != io.EOF {
+				h.writeError(w, r, err)
+				return
+			}
+		}
+		if !setAttachmentHeaders(headers, r, m.ObjectMeta, isImage, attName, attMime, sample) {
+			h.writeError(w, r, app.ErrImageNotFound)
+			return
+		}
+		setAttachmentTransferHeaders(headers, rg, size)
+		w.WriteHeader(rg.Status)
+		if _, err := io.CopyN(w, br, rg.Length); err != nil {
+			h.log.WarnContext(ctx, "conversation/httpapi: attachment cut short", "err", err)
+			return
+		}
+		if rem := readLen - rg.Length; rem > 0 {
+			if _, err := io.CopyN(io.Discard, br, rem); err != nil && err != io.EOF {
+				h.log.WarnContext(ctx, "conversation/httpapi: drain attachment sample remainder", "err", err)
+			}
+		}
+		return
+	}
+
+	var sample []byte
+	if needSniff {
+		sample, err = readSniff()
 		if err != nil {
 			h.writeError(w, r, err)
 			return
 		}
-		body = nil
-	} else {
-		defer body.Close()
-		reader = bufio.NewReader(body)
-		sample, err = reader.Peek(int(min(512, m.Size)))
-		if err != nil && err != io.EOF {
-			h.writeError(w, r, err)
-			return
-		}
 	}
+	if !setAttachmentHeaders(headers, r, m.ObjectMeta, isImage, attName, attMime, sample) {
+		h.writeError(w, r, app.ErrImageNotFound)
+		return
+	}
+	rangeBody, oerr := h.files.OpenResolved(ctx, m, rg.Offset, rg.Length)
+	if oerr != nil {
+		h.writeError(w, r, oerr)
+		return
+	}
+	defer rangeBody.Close()
+	setAttachmentTransferHeaders(headers, rg, size)
+	w.WriteHeader(rg.Status)
+	if _, err := io.CopyN(w, rangeBody, rg.Length); err != nil {
+		h.log.WarnContext(ctx, "conversation/httpapi: attachment range cut short", "err", err)
+	}
+}
 
-	headers := w.Header()
+func setAttachmentHeaders(headers http.Header, r *http.Request, m filesapp.ObjectMeta, isImage bool, attName, attMime string, sample []byte) bool {
 	if isImage {
 		mt, ok := filesdomain.ImageMediaType(http.DetectContentType(sample))
 		if !ok {
-			h.writeError(w, r, app.ErrImageNotFound)
-			return
+			return false
 		}
 		headers.Set("Content-Type", mt)
 		headers.Set("Content-Disposition", "inline")
-	} else {
-		name := attName
-		if name == "" {
-			name = m.Name
-		}
-		if name == "" {
-			name = "attachment"
-		}
-		ct := safeAttachmentContentType(attMime, sample)
-		disp := "attachment"
-		if ct == "application/pdf" && (r.URL.Query().Get("inline") == "1" || r.URL.Query().Get("inline") == "true") {
-			disp = "inline"
-		}
-		headers.Set("Content-Type", ct)
-		headers.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": name}))
+		return true
 	}
+	name := attName
+	if name == "" {
+		name = m.Name
+	}
+	if name == "" {
+		name = "attachment"
+	}
+	ct := safeAttachmentContentType(attMime, sample)
+	disp := "attachment"
+	if ct == "application/pdf" && (r.URL.Query().Get("inline") == "1" || r.URL.Query().Get("inline") == "true") {
+		disp = "inline"
+	}
+	headers.Set("Content-Type", ct)
+	headers.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": name}))
+	return true
+}
 
-	rg, rerr := filesdomain.ParseRange(rangeHdr, m.Size)
-	if rerr != nil {
-		headers.Set("Accept-Ranges", "bytes")
-		headers.Set("Content-Range", fmt.Sprintf("bytes */%d", m.Size))
-		httpkit.WriteError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
-		return
-	}
+func setAttachmentTransferHeaders(headers http.Header, rg filesdomain.ByteRange, size int64) {
 	if rg.Status == http.StatusPartialContent {
-		headers.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rg.Offset, rg.Offset+rg.Length-1, m.Size))
+		headers.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rg.Offset, rg.Offset+rg.Length-1, size))
 	}
 	headers.Set("Accept-Ranges", "bytes")
 	headers.Set("Content-Length", strconv.FormatInt(rg.Length, 10))
 	headers.Set("Cache-Control", "private, no-store")
 	headers.Set("X-Content-Type-Options", "nosniff")
 	headers.Set("Content-Security-Policy", "sandbox; default-src 'none'")
-
-	if r.Method == http.MethodHead || rg.Length == 0 {
-		w.WriteHeader(rg.Status)
-		return
-	}
-	if rangeHdr != "" {
-		if rg.Offset == 0 && rg.Length <= int64(len(sample)) {
-			w.WriteHeader(rg.Status)
-			if _, err := w.Write(sample[:rg.Length]); err != nil {
-				h.log.WarnContext(ctx, "conversation/httpapi: attachment range cut short", "err", err)
-			}
-			return
-		}
-		_, rangeBody, oerr := h.files.OpenRange(ctx, o, openKey, rg.Offset, rg.Length)
-		if oerr != nil {
-			h.writeError(w, r, oerr)
-			return
-		}
-		defer rangeBody.Close()
-		w.WriteHeader(rg.Status)
-		if _, err := io.CopyN(w, rangeBody, rg.Length); err != nil {
-			h.log.WarnContext(ctx, "conversation/httpapi: attachment range cut short", "err", err)
-		}
-		return
-	}
-	w.WriteHeader(rg.Status)
-	if _, err := io.CopyN(w, reader, rg.Length); err != nil {
-		h.log.WarnContext(ctx, "conversation/httpapi: attachment cut short", "err", err)
-	}
 }
 
 func safeAttachmentContentType(declared string, sample []byte) string {

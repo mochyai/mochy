@@ -545,3 +545,126 @@ func TestAttachmentContentRangeAndInlinePDF(t *testing.T) {
 		}
 	})
 }
+
+func TestAttachmentContentBoundedRangeSingleOpen(t *testing.T) {
+	t.Parallel()
+	runMatrix(t, func(t *testing.T, db store.DB) {
+		f := newConvFixture(t, db, false, 0)
+		largePDF := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte("0123456789abcdef"), 128)...) // 2057 bytes
+		smallPDF := []byte("%PDF-1.4\n0123456789abcdef")                                           // 25 bytes
+		largeKey := f.putImage("o1", "application/pdf", largePDF)
+		smallKey := f.putImage("o1", "application/pdf", smallPDF)
+		legacyKey := f.putImage("o1", "application/pdf", largePDF)
+		noMimeKey := f.putImage("o1", "application/pdf", largePDF)
+
+		f.openTree("o1", "tree-bnd", "root-bnd")
+		f.appendEntries("root-bnd", wire.Node{ID: "n1", Role: wire.RoleUser, Parts: wire.Parts{
+			wire.File{Key: largeKey, Name: "large.pdf", Mime: "application/pdf", Size: int64(len(largePDF))},
+			wire.File{Key: smallKey, Name: "small.pdf", Mime: "application/pdf", Size: 4096}, // inflated wire.File.Size on 25B object
+			wire.File{Key: legacyKey, Name: "legacy.pdf", Mime: "application/pdf"},           // legacy Size == 0
+			wire.File{Key: noMimeKey, Name: "nomime.pdf", Mime: ""},                          // empty Mime needs sniff
+		}})
+
+		doReq := func(method, ref, rangeHeader string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, "/branches/root-bnd/attachments/content?ref="+url.QueryEscape(ref), nil)
+			req = req.WithContext(identity.WithPrincipal(req.Context(), kernel.Principal{Owner: "o1"}))
+			if rangeHeader != "" {
+				req.Header.Set("Range", rangeHeader)
+			}
+			rec := httptest.NewRecorder()
+			f.h.ServeHTTP(rec, req)
+			return rec
+		}
+
+		// 1. Declared Mime: Range bytes=0-8 opens storage ONCE with exact 9 bytes (no sniff needed).
+		f.blobs.resetGets(largeKey)
+		r08 := doReq(http.MethodGet, "attachment:/n1/0", "bytes=0-8")
+		if r08.Code != http.StatusPartialContent || !bytes.Equal(r08.Body.Bytes(), largePDF[:9]) {
+			t.Fatalf("bytes=0-8: status=%d len=%d, want 206 with 9 bytes", r08.Code, r08.Body.Len())
+		}
+		if gets := f.blobs.recordedGets(largeKey); len(gets) != 1 || gets[0].Offset != 0 || gets[0].Length != 9 {
+			t.Fatalf("bytes=0-8 recorded gets = %+v, want 1 bounded get {Offset:0 Length:9}", gets)
+		}
+
+		// 2. Declared Mime: Range bytes=0-1023 opens storage ONCE with exact 1024 bytes.
+		f.blobs.resetGets(largeKey)
+		r1k := doReq(http.MethodGet, "attachment:/n1/0", "bytes=0-1023")
+		if r1k.Code != http.StatusPartialContent || !bytes.Equal(r1k.Body.Bytes(), largePDF[:1024]) {
+			t.Fatalf("bytes=0-1023: status=%d len=%d, want 206 with 1024 bytes", r1k.Code, r1k.Body.Len())
+		}
+		if gets := f.blobs.recordedGets(largeKey); len(gets) != 1 || gets[0].Offset != 0 || gets[0].Length != 1024 {
+			t.Fatalf("bytes=0-1023 recorded gets = %+v, want 1 bounded get {Offset:0 Length:1024}", gets)
+		}
+
+		// 3. Declared Mime: Range bytes=600-699 opens storage ONCE with exact {Offset:600, Length:100}.
+		f.blobs.resetGets(largeKey)
+		rMid := doReq(http.MethodGet, "attachment:/n1/0", "bytes=600-699")
+		if rMid.Code != http.StatusPartialContent || !bytes.Equal(rMid.Body.Bytes(), largePDF[600:700]) {
+			t.Fatalf("bytes=600-699: status=%d len=%d, want 206 with 100 bytes", rMid.Code, rMid.Body.Len())
+		}
+		if gets := f.blobs.recordedGets(largeKey); len(gets) != 1 || gets[0].Offset != 600 || gets[0].Length != 100 {
+			t.Fatalf("bytes=600-699 recorded gets = %+v, want 1 bounded get {Offset:600 Length:100}", gets)
+		}
+
+		// 4. Declared Mime: HEAD and 416 perform 0 blob Gets.
+		f.blobs.resetGets(largeKey)
+		rHead := doReq(http.MethodHead, "attachment:/n1/0", "")
+		if rHead.Code != http.StatusOK || rHead.Body.Len() != 0 ||
+			rHead.Header().Get("Content-Length") != strconv.Itoa(len(largePDF)) {
+			t.Fatalf("HEAD: status=%d len=%d CL=%q", rHead.Code, rHead.Body.Len(), rHead.Header().Get("Content-Length"))
+		}
+		if gets := f.blobs.recordedGets(largeKey); len(gets) != 0 {
+			t.Fatalf("HEAD recorded gets = %+v, want 0", gets)
+		}
+		r416 := doReq(http.MethodGet, "attachment:/n1/0", "bytes=9999-10000")
+		if r416.Code != http.StatusRequestedRangeNotSatisfiable {
+			t.Fatalf("416: status=%d, want 416", r416.Code)
+		}
+		if gets := f.blobs.recordedGets(largeKey); len(gets) != 0 {
+			t.Fatalf("416 recorded gets = %+v, want 0", gets)
+		}
+
+		// 5. Inflated wire.File.Size (4096 on 25B object) uses authoritative m.Size (25), returning 206 with 9 bytes (never ErrInvalidRange).
+		f.blobs.resetGets(smallKey)
+		rSmall := doReq(http.MethodGet, "attachment:/n1/1", "bytes=0-8")
+		if rSmall.Code != http.StatusPartialContent || !bytes.Equal(rSmall.Body.Bytes(), smallPDF[:9]) ||
+			rSmall.Header().Get("Content-Range") != "bytes 0-8/25" {
+			t.Fatalf("inflated size bytes=0-8: status=%d len=%d cr=%q", rSmall.Code, rSmall.Body.Len(), rSmall.Header().Get("Content-Range"))
+		}
+		if gets := f.blobs.recordedGets(smallKey); len(gets) != 1 || gets[0].Offset != 0 || gets[0].Length != 9 {
+			t.Fatalf("inflated size recorded gets = %+v, want 1 bounded get {Offset:0 Length:9}", gets)
+		}
+
+		// 6. Legacy Size==0 attachment plans exact bounded spans on bytes=0-8, bytes=600-699, HEAD, and 416 (never Length:-1).
+		f.blobs.resetGets(legacyKey)
+		if r := doReq(http.MethodGet, "attachment:/n1/2", "bytes=0-8"); r.Code != http.StatusPartialContent || !bytes.Equal(r.Body.Bytes(), largePDF[:9]) {
+			t.Fatalf("legacy bytes=0-8 = %d len=%d", r.Code, r.Body.Len())
+		}
+		if r := doReq(http.MethodGet, "attachment:/n1/2", "bytes=600-699"); r.Code != http.StatusPartialContent || !bytes.Equal(r.Body.Bytes(), largePDF[600:700]) {
+			t.Fatalf("legacy bytes=600-699 = %d len=%d", r.Code, r.Body.Len())
+		}
+		if r := doReq(http.MethodHead, "attachment:/n1/2", ""); r.Code != http.StatusOK || r.Header().Get("Content-Length") != strconv.Itoa(len(largePDF)) {
+			t.Fatalf("legacy HEAD = %d CL=%q", r.Code, r.Header().Get("Content-Length"))
+		}
+		if r := doReq(http.MethodGet, "attachment:/n1/2", "bytes=9999-10000"); r.Code != http.StatusRequestedRangeNotSatisfiable {
+			t.Fatalf("legacy 416 = %d", r.Code)
+		}
+		if gets := f.blobs.recordedGets(legacyKey); len(gets) != 2 ||
+			gets[0].Offset != 0 || gets[0].Length != 9 ||
+			gets[1].Offset != 600 || gets[1].Length != 100 {
+			t.Fatalf("legacy recorded gets = %+v, want [{0 9} {600 100}]", gets)
+		}
+
+		// 7. Empty Mime needs sniff: bytes=600-699 performs bounded {0, 512} sniff + {600, 100} range (never -1).
+		f.blobs.resetGets(noMimeKey)
+		rNoMime := doReq(http.MethodGet, "attachment:/n1/3", "bytes=600-699")
+		if rNoMime.Code != http.StatusPartialContent || !bytes.Equal(rNoMime.Body.Bytes(), largePDF[600:700]) {
+			t.Fatalf("empty mime bytes=600-699: status=%d len=%d", rNoMime.Code, rNoMime.Body.Len())
+		}
+		if gets := f.blobs.recordedGets(noMimeKey); len(gets) != 2 ||
+			gets[0].Offset != 0 || gets[0].Length != 512 ||
+			gets[1].Offset != 600 || gets[1].Length != 100 {
+			t.Fatalf("empty mime bytes=600-699 recorded gets = %+v, want [{0 512} {600 100}]", gets)
+		}
+	})
+}

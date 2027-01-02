@@ -229,12 +229,6 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	if h.files != nil {
-		if err := h.files.Refs().CheckRefLive(ctx, o, filesdomain.FormatConvRefID(b, parsedRef.Attachment.Node, parsedRef.Attachment.Index), auth.FileID, auth.Key); err != nil {
-			h.writeError(w, r, err)
-			return
-		}
-	}
 	var ev filesdomain.EntryView
 	if conflict == "rename" {
 		ev, err = h.space.CopyAttachmentUnique(ctx, o, auth.Key, dst, nil)
@@ -255,7 +249,7 @@ func (h *handler) saveAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	pv := filesdomain.PreviewFromName(ev.Path.Base())
 	writeJSON(w, http.StatusCreated, savedFileOutJSON{
-		ID:          base64.RawURLEncoding.EncodeToString([]byte(filesdomain.OwnerPrefix(o) + ev.Path.String())),
+		ID:          filesdomain.EncodeEntryID(o, ev.Path.String()),
 		FileID:      string(ev.FileID),
 		Name:        ev.Path.Base(),
 		Path:        ev.Path.String(),

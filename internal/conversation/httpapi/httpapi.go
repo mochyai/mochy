@@ -72,6 +72,9 @@ func Register(mux *http.ServeMux, reads *app.Service, d app.Deps, cfg Config) {
 	if maxInline <= 0 {
 		maxInline = filesapp.HistoryInlineBudget
 	}
+	if reads != nil && cfg.Files != nil {
+		reads = reads.WithFilesIfUnset(cfg.Files.Refs(), cfg.Space == nil)
+	}
 	h := &handler{
 		reads:          reads,
 		setTitle:       app.NewSetTitle(d),

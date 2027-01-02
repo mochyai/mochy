@@ -51,6 +51,15 @@ func (s *Service) WithFiles(refs *filesapp.RefService, disableCloudSpace bool) *
 	return s
 }
 
+// WithFilesIfUnset returns a shallow copy of s with refs attached when s has
+// no RefService wired yet, preserving s unchanged when refs are already wired.
+func (s *Service) WithFilesIfUnset(refs *filesapp.RefService, disableCloudSpace bool) *Service {
+	if s == nil || refs == nil || s.refs != nil {
+		return s
+	}
+	return &Service{bind: s.bind, view: s.view, refs: refs, disableCloudSpace: disableCloudSpace}
+}
+
 // Bind returns conversation's Repos in tx, publishing to facts.
 func (s *Service) Bind(tx store.Tx, facts FactSink) Repos {
 	r := s.bind(tx, facts)
