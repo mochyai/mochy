@@ -129,6 +129,7 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 			{"GET", "/api/environments/" + machine + "/files", "", 404},
 			{"GET", "/api/environments/" + machine + "/files/content?path=/private", "", 404},
 			{"POST", "/api/environments/" + machine + "/files", `{}`, 404},
+			{"POST", "/api/environments/" + machine + "/files/save-to-space", `{"path":"/private"}`, 404},
 			{"GET", "/api/environments/" + machine + "/terminal?cols=80&rows=24", "", 404},
 			{"DELETE", "/api/environments/previews/pv1", "", 404},
 			{"POST", "/api/environments/previews/pv1/open-ticket", `{}`, 404},

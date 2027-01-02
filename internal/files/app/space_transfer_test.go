@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -336,6 +337,74 @@ func TestCommitEntryUploadsParallelDeduplicatedAndCancelOnError(t *testing.T) {
 			errPlans[0].Upload.ID, errPlans[1].Upload.ID,
 		}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("CommitEntryUploads with cancelled ctx = %v, want context.Canceled", err)
+		}
+	})
+}
+
+func TestSaveReader(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		sp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, f.cfg, []byte("k"), time.Minute)
+		dir := path(t, "Downloads")
+
+		// Unique mode auto-renames collisions and stores exact bytes.
+		v1, err := sp.SaveReader(f.ctx, user.Owner, dir, "report.txt", strings.NewReader("first"), 5, 1024, "text/plain", true)
+		must(t, err)
+		v2, err := sp.SaveReader(f.ctx, user.Owner, dir, "report.txt", strings.NewReader("second"), 6, 1024, "text/plain", true)
+		must(t, err)
+		if v1.Path.String() != "Downloads/report.txt" || v2.Path.String() != "Downloads/report (1).txt" {
+			t.Fatalf("unique paths = %q, %q", v1.Path, v2.Path)
+		}
+
+		// Overwrite mode preserves FileID and bumps Version.
+		v3, err := sp.SaveReader(f.ctx, user.Owner, dir, "report.txt", strings.NewReader("replaced"), -1, 1024, "text/plain", false)
+		must(t, err)
+		if v3.FileID != v1.FileID || v3.Version != v1.Version+1 || v3.Size != 8 {
+			t.Fatalf("overwrite view = %+v, want fileID=%s version=%d size=8", v3, v1.FileID, v1.Version+1)
+		}
+
+		// Expected size mismatch returns domain.ErrVersionConflict without publishing.
+		_, err = sp.SaveReader(f.ctx, user.Owner, dir, "short.txt", strings.NewReader("tiny"), 10, 1024, "text/plain", true)
+		if !errors.Is(err, domain.ErrVersionConflict) {
+			t.Fatalf("size mismatch err = %v, want domain.ErrVersionConflict", err)
+		}
+		if _, err := sp.Stat(f.ctx, user.Owner, path(t, "Downloads/short.txt")); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("truncated file unexpectedly published: %v", err)
+		}
+
+		// Limit exceeded returns domain.ErrTooLarge without publishing.
+		_, err = sp.SaveReader(f.ctx, user.Owner, dir, "big.bin", bytes.NewReader(bytes.Repeat([]byte("x"), 21)), -1, 20, "application/octet-stream", true)
+		if !errors.Is(err, domain.ErrTooLarge) {
+			t.Fatalf("over-limit err = %v, want domain.ErrTooLarge", err)
+		}
+		if _, err := sp.Stat(f.ctx, user.Owner, path(t, "Downloads/big.bin")); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("over-limit file unexpectedly published: %v", err)
+		}
+
+		// Empty reader publishes a 0-byte entry cleanly.
+		vEmpty, err := sp.SaveReader(f.ctx, user.Owner, dir, "empty.txt", bytes.NewReader(nil), 0, 1024, "text/plain", true)
+		must(t, err)
+		if vEmpty.Size != 0 || vEmpty.Path.String() != "Downloads/empty.txt" {
+			t.Fatalf("empty view = %+v", vEmpty)
+		}
+
+		// Payload exceeding spoolMemCap (4 MiB) spills to temp file and reads back intact.
+		bigCfg, err := app.DeploymentConfig(8<<20, 15*time.Minute)
+		must(t, err)
+		bigSp := app.NewSpace(f.db, f.bind, f.blobs, f.clock, bigCfg, []byte("k"), time.Minute)
+		large := bytes.Repeat([]byte("0123456789abcdef"), (4<<20)/16+4)
+		vLarge, err := bigSp.SaveReader(f.ctx, user.Owner, dir, "spilled.bin", bytes.NewReader(large), int64(len(large)), 8<<20, "application/octet-stream", true)
+		must(t, err)
+		if vLarge.Size != int64(len(large)) {
+			t.Fatalf("spilled size = %d, want %d", vLarge.Size, len(large))
+		}
+		_, rc, err := bigSp.Read(f.ctx, user.Owner, vLarge.Path, 0, -1)
+		must(t, err)
+		got, err := io.ReadAll(rc)
+		must(t, rc.Close())
+		must(t, err)
+		if !bytes.Equal(got, large) {
+			t.Fatalf("spilled content mismatch (len=%d)", len(got))
 		}
 	})
 }

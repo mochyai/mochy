@@ -294,3 +294,45 @@ func (s *Space) PutStreamUnique(ctx context.Context, owner kernel.OwnerID, dir d
 		Check:     check,
 	}, dir, filename)
 }
+
+// SaveReader spools r up to limit bytes in one pass (staying in memory up to
+// spoolMemCap and spilling to a temporary file beyond that) and publishes it
+// into dir under filename. When expectedSize >= 0, a size mismatch returns
+// domain.ErrVersionConflict before any DB or blob write. When unique is true it
+// atomically selects the first unoccupied path under LockOwnerNamespace;
+// otherwise it overwrites any existing entry at dir/filename. Returns
+// domain.ErrTooLarge if r exceeds the effective limit.
+func (s *Space) SaveReader(ctx context.Context, owner kernel.OwnerID, dir domain.Path, filename string, r io.Reader, expectedSize, limit int64, mediaType string, unique bool) (domain.EntryView, error) {
+	maxLimit := s.cfg.limits.MaxSize(domain.UseEntry)
+	if limit <= 0 || limit > maxLimit {
+		limit = maxLimit
+	}
+	stream, err := spoolBounded(r, limit)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	defer func() {
+		_ = stream.Close() // best-effort temp file cleanup
+	}()
+	if expectedSize >= 0 && stream.Size != expectedSize {
+		return domain.EntryView{}, fmt.Errorf("%w: file size changed during read (%d != %d)", domain.ErrVersionConflict, stream.Size, expectedSize)
+	}
+	req := WriteRequest{
+		Actor:     userOf(owner),
+		measured:  stream,
+		MediaType: mediaType,
+	}
+	if unique {
+		return s.write.doUnique(ctx, req, dir, filename)
+	}
+	cleaned, err := domain.SpaceFilenameInDir(dir, filename, "")
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	target, err := joinDirFilename(dir, cleaned)
+	if err != nil {
+		return domain.EntryView{}, err
+	}
+	req.Path = target
+	return s.put.Do(ctx, req)
+}

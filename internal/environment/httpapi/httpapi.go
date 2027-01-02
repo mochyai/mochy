@@ -12,6 +12,7 @@ import (
 
 	"github.com/mochyai/mochy/internal/environment/app"
 	"github.com/mochyai/mochy/internal/environment/domain"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/httpkit"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
@@ -34,6 +35,9 @@ type UseCases struct {
 	// Environments enables the user environment listing, lifecycle, file browser,
 	// preview and upload routes when non-nil.
 	Environments *app.UserEnvironments
+	// Space enables server-side direct save from an environment into the
+	// caller's Cloud Space when non-nil alongside Environments.
+	Space *filesapp.Space
 	// Previews enables the web preview grant and open-ticket routes when non-nil.
 	Previews    *app.Previews
 	UploadLimit int64
@@ -65,6 +69,9 @@ func Register(mux *http.ServeMux, u UseCases) {
 		mux.HandleFunc("GET /environments/{id}/files", h.listFiles)
 		mux.HandleFunc("GET /environments/{id}/files/content", h.fileContent)
 		mux.HandleFunc("POST /environments/{id}/files", h.uploadFile)
+		if u.Space != nil {
+			mux.HandleFunc("POST /environments/{id}/files/save-to-space", h.saveFileToSpace)
+		}
 	}
 	if u.Previews != nil {
 		mux.HandleFunc("GET /environments/previews", h.listPreviews)

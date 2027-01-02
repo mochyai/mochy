@@ -289,6 +289,40 @@ export const saveAttachmentToCloudSpace = async (
   )
 }
 
+export interface SaveEnvironmentFileRequest {
+  path: string
+  destDir?: string
+  filename?: string
+  contentType?: string
+  conflict?: 'rename'
+}
+
+export const SERVER_SAVE_TIMEOUT_MS = 10 * 60 * 1000
+
+export const saveEnvironmentFileToCloudSpace = async (
+  envId: string,
+  request: SaveEnvironmentFileRequest,
+  signal?: AbortSignal
+): Promise<CloudFile> => {
+  const body: Record<string, string> = { path: request.path }
+  if (request.destDir) body.dest_dir = request.destDir
+  if (request.filename) body.filename = request.filename
+  if (request.contentType) body.content_type = request.contentType
+  if (request.conflict) body.conflict = request.conflict
+  return requestWithPolicy(
+    async (requestSignal) => {
+      const response = await chatApiClient.post<CloudFile>(
+        `/api/environments/${encodeURIComponent(envId)}/files/save-to-space`,
+        body,
+        { signal: requestSignal }
+      )
+      return response.data
+    },
+    { retryCount: 0, timeoutMs: SERVER_SAVE_TIMEOUT_MS },
+    signal
+  )
+}
+
 /** Max decoded space-relative paths per resolve-paths request (mirrors backend limit). */
 export const RESOLVE_CLOUD_SPACE_PATHS_BATCH = 64
 

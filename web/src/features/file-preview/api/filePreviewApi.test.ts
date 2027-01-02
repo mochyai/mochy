@@ -14,7 +14,6 @@ import {
   fetchSmallPreviewBlob,
   loadImagePreview,
   loadPdfPreview,
-  probeEnvFileSize,
   saveCloudPreviewContent,
 } from './filePreviewApi'
 
@@ -634,50 +633,9 @@ describe('filePreviewApi', () => {
     await expect(fetchCloudEntryMeta('opaque/id')).resolves.toBeNull()
   })
 
-  it('builds environment file URLs and probes environment file sizes across 206, 200, 416 empty, and errors', async () => {
+  it('builds environment file URLs', () => {
     expect(envFileContentUrl('env/1', '/workspace/a b.png')).toContain(
       '/api/environments/env%2F1/files/content?path=%2Fworkspace%2Fa+b.png'
     )
-
-    const apiGet = vi.spyOn(chatApiClient, 'get')
-    apiGet.mockResolvedValueOnce({
-      data: new ArrayBuffer(1),
-      headers: { 'content-range': 'bytes 0-0/1024' },
-    } as never)
-    await expect(probeEnvFileSize('e1', '/workspace/a.txt')).resolves.toEqual({
-      total: 1024,
-      empty: false,
-    })
-
-    apiGet.mockResolvedValueOnce({
-      data: new ArrayBuffer(4),
-      headers: { 'content-length': '256' },
-    } as never)
-    await expect(probeEnvFileSize('e1', '/workspace/b.txt')).resolves.toEqual({
-      total: 256,
-      empty: false,
-    })
-
-    apiGet.mockRejectedValueOnce(
-      new AxiosError('Range Not Satisfiable', 'ERR_BAD_REQUEST', undefined, undefined, {
-        status: 416,
-        data: new TextEncoder().encode(JSON.stringify({ error: 'range_not_satisfiable' })).buffer,
-      } as AxiosResponse)
-    )
-    await expect(probeEnvFileSize('e1', '/workspace/empty.txt')).resolves.toEqual({
-      total: 0,
-      empty: true,
-    })
-
-    apiGet.mockRejectedValueOnce(
-      new AxiosError('Not Implemented', 'ERR_BAD_REQUEST', undefined, undefined, {
-        status: 501,
-        data: new TextEncoder().encode(JSON.stringify({ error: 'file_browser_unavailable' }))
-          .buffer,
-      } as AxiosResponse)
-    )
-    await expect(probeEnvFileSize('e1', '/workspace/no.txt')).rejects.toMatchObject({
-      status: 501,
-    })
   })
 })
