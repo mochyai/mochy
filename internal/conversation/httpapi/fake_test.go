@@ -127,6 +127,10 @@ func (r branches) Point(context.Context, kernel.NodeID) (app.NodePoint, error) {
 	return app.NodePoint{}, nil
 }
 
+func (r branches) ReadNodesByID(context.Context, []domain.PrefixRef, []kernel.NodeID) ([]domain.AncestorNode, error) {
+	return nil, nil
+}
+
 type metas struct {
 	app.MetaRepo
 	f *fake
@@ -138,6 +142,16 @@ func (r metas) Get(_ context.Context, b kernel.BranchID) (domain.BranchMeta, err
 		return domain.BranchMeta{}, domain.ErrBranchDeleted
 	}
 	return domain.RestoreMeta(s), nil
+}
+
+func (r metas) Titles(_ context.Context, ids []kernel.BranchID) (map[kernel.BranchID]string, error) {
+	out := make(map[kernel.BranchID]string, len(ids))
+	for _, b := range ids {
+		if s, ok := r.f.metas[b]; ok && s.Title != nil {
+			out[b] = s.Title.Text
+		}
+	}
+	return out, nil
 }
 
 func (r metas) Save(context.Context, domain.BranchMeta) error {

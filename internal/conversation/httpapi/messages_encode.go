@@ -90,7 +90,7 @@ func canonicalImageRoot(byID map[kernel.NodeID]orderedNode, nodeID kernel.NodeID
 	if rootBranch != "" && rootRef.Valid() {
 		refID = filesdomain.FormatConvRefID(rootBranch, rootRef.Node, rootRef.Index)
 	}
-	return refCheckKey{refID: refID, fileID: filesdomain.FileID(rootImg.FileID), key: rootImg.Key}, true
+	return refCheckKeyOf(refID, rootImg.FileID, rootImg.Key), true
 }
 
 // encodeBranchWindow encodes a bounded BranchWindow using its fetched visible
@@ -135,6 +135,10 @@ func (h *handler) encodeResolvedRows(
 	deleted map[refCheckKey]bool,
 	originForRow func(domain.Row) func(resourceuri.AttachmentRef) (string, bool),
 ) []rowJSON {
+	var pre *presignedImages
+	if h.files != nil && h.files.PublicURLReachable() {
+		pre = h.batchSignImageKeys(ctx, owner, collectRowImageKeys(rows, reached, deleted))
+	}
 	out := make([]rowJSON, len(rows))
 	remaining := h.maxInlineBytes
 	for i, row := range rows {
@@ -146,11 +150,94 @@ func (h *handler) encodeResolvedRows(
 			CreatedAt:    formatRowTime(row.At),
 			StartsBranch: row.StartsBranch,
 			Siblings:     siblingsOf(row.Siblings),
-			Node:         h.encodeNode(ctx, owner, srcBranch, row.Node, &remaining, originForRow(row), deleted),
+			Node:         h.encodeNode(ctx, owner, srcBranch, row.Node, &remaining, originForRow(row), deleted, pre),
 		}
-		out[i].Node.View.ResolvedAttachments = h.resolvedByRef(ctx, owner, srcBranch, reached[i], &remaining, deleted)
+		out[i].Node.View.ResolvedAttachments = h.resolvedByRef(ctx, owner, srcBranch, reached[i], &remaining, deleted, pre)
 	}
 	return out
+}
+
+type presignedImages struct {
+	urls map[string]filesapp.Signed
+	errs map[string]error
+}
+
+func (h *handler) batchSignImageKeys(ctx context.Context, owner kernel.OwnerID, keys []string) *presignedImages {
+	if h.files == nil || len(keys) == 0 {
+		return nil
+	}
+	urls, errs := h.files.SignBatch(ctx, owner, keys)
+	return &presignedImages{urls: urls, errs: errs}
+}
+
+func collectRowImageKeys(rows []domain.Row, reached [][]app.ResolvedAttachment, deleted map[refCheckKey]bool) []string {
+	var keys []string
+	add := func(k string) {
+		if k != "" {
+			keys = append(keys, k)
+		}
+	}
+	for i, row := range rows {
+		srcBranch := physicalBranch(row)
+		attach := wire.AttachmentIndices(row.Node.Parts)
+		for pi, p := range row.Node.Parts {
+			pt, ok := p.(wire.Image)
+			if !ok || pt.Key == "" {
+				continue
+			}
+			refID := ""
+			if attach[pi] >= 0 && srcBranch != "" {
+				refID = filesdomain.FormatConvRefID(srcBranch, row.Node.ID, attach[pi])
+			}
+			if deleted[refCheckKeyOf(refID, pt.FileID, pt.Key)] {
+				continue
+			}
+			add(pt.Key)
+		}
+		if i < len(reached) {
+			appendResolvedImageKeys(srcBranch, reached[i], deleted, add)
+		}
+	}
+	return keys
+}
+
+func collectResolvedImageKeys(fallbackBranch kernel.BranchID, found []app.ResolvedAttachment, deleted map[refCheckKey]bool) []string {
+	var keys []string
+	appendResolvedImageKeys(fallbackBranch, found, deleted, func(k string) {
+		if k != "" {
+			keys = append(keys, k)
+		}
+	})
+	return keys
+}
+
+func appendResolvedImageKeys(fallbackBranch kernel.BranchID, found []app.ResolvedAttachment, deleted map[refCheckKey]bool, add func(string)) {
+	for _, a := range found {
+		if a.Deleted {
+			continue
+		}
+		attBranch := a.SourceBranch
+		if attBranch == "" {
+			attBranch = fallbackBranch
+		}
+		refID := ""
+		if attBranch != "" && a.Ref.Valid() {
+			refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
+		}
+		if a.IsFile {
+			if a.File.Key == "" || deleted[refCheckKeyOf(refID, a.File.FileID, a.File.Key)] {
+				continue
+			}
+			if _, isImg := filesdomain.ImageMediaType(a.File.Mime); isImg {
+				add(a.File.Key)
+			}
+			continue
+		}
+		if a.Image.Key == "" || deleted[refCheckKeyOf(refID, a.Image.FileID, a.Image.Key)] {
+			continue
+		}
+		add(a.Image.Key)
+	}
 }
 
 func physicalBranch(row domain.Row) kernel.BranchID {
@@ -164,6 +251,10 @@ type refCheckKey struct {
 	refID  string
 	fileID filesdomain.FileID
 	key    string
+}
+
+func refCheckKeyOf(refID, fileID, key string) refCheckKey {
+	return refCheckKey{refID: refID, fileID: filesdomain.FileID(fileID), key: key}
 }
 
 func (h *handler) batchCheckRowAttachments(ctx context.Context, owner kernel.OwnerID, rows []domain.Row, reached [][]app.ResolvedAttachment, byID map[kernel.NodeID]orderedNode, enforceOrd bool) (map[refCheckKey]bool, error) {
@@ -208,10 +299,10 @@ func (h *handler) batchCheckRowAttachments(ctx context.Context, owner kernel.Own
 			}
 			switch pt := p.(type) {
 			case wire.Image:
-				own := refCheckKey{refID: refID, fileID: filesdomain.FileID(pt.FileID), key: pt.Key}
+				own := refCheckKeyOf(refID, pt.FileID, pt.Key)
 				addWithRoot(own, row.Node.ID, attach[pi], pt)
 			case wire.File:
-				add(refCheckKey{refID: refID, fileID: filesdomain.FileID(pt.FileID), key: pt.Key})
+				add(refCheckKeyOf(refID, pt.FileID, pt.Key))
 			}
 		}
 		if i < len(reached) {
@@ -227,7 +318,7 @@ func (h *handler) batchCheckRowAttachments(ctx context.Context, owner kernel.Own
 				if attBranch != "" && a.Ref.Valid() {
 					refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
 				}
-				own := refCheckKey{refID: refID, fileID: filesdomain.FileID(a.Image.FileID), key: a.Image.Key}
+				own := refCheckKeyOf(refID, a.Image.FileID, a.Image.Key)
 				addWithRoot(own, a.Ref.Node, a.Ref.Index, a.Image)
 			}
 		}
@@ -267,7 +358,7 @@ func (h *handler) batchCheckItems(ctx context.Context, owner kernel.OwnerID, ite
 // encodeNode is n as history shows it; origin finds the originals of its
 // scaled copies among the rows shown with it.
 func (h *handler) encodeNode(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, n wire.Node, inlineRemaining *int64,
-	origin func(resourceuri.AttachmentRef) (string, bool), deleted map[refCheckKey]bool) messageNodeJSON {
+	origin func(resourceuri.AttachmentRef) (string, bool), deleted map[refCheckKey]bool, pre *presignedImages) messageNodeJSON {
 	var parts []messagePartJSON
 	if len(n.Parts) > 0 {
 		parts = make([]messagePartJSON, 0, len(n.Parts))
@@ -280,7 +371,7 @@ func (h *handler) encodeNode(ctx context.Context, owner kernel.OwnerID, branch k
 			if attach[i] >= 0 && branch != "" {
 				refID = filesdomain.FormatConvRefID(branch, n.ID, attach[i])
 			}
-			out := h.encodePart(ctx, owner, refID, p, inlineRemaining, deleted)
+			out := h.encodePart(ctx, owner, refID, p, inlineRemaining, deleted, pre)
 			switch pt := p.(type) {
 			case wire.Image:
 				imageRefs(&out, n.ID, attach[i], pt, origin)
@@ -338,7 +429,7 @@ func viewOf(n wire.Node) nodeViewJSON {
 // encodePart projects p onto its public HTTP shape, attaching an image's
 // preview or revocation state. Part is a closed union: unknown types log a
 // warning and render as an empty part.
-func (h *handler) encodePart(ctx context.Context, owner kernel.OwnerID, refID string, p wire.Part, inlineRemaining *int64, deleted map[refCheckKey]bool) messagePartJSON {
+func (h *handler) encodePart(ctx context.Context, owner kernel.OwnerID, refID string, p wire.Part, inlineRemaining *int64, deleted map[refCheckKey]bool, pre *presignedImages) messagePartJSON {
 	switch pt := p.(type) {
 	case wire.Text:
 		return messagePartJSON{T: "text", Text: pt.Text}
@@ -346,16 +437,16 @@ func (h *handler) encodePart(ctx context.Context, owner kernel.OwnerID, refID st
 		return messagePartJSON{T: "reasoning", Text: pt.Text}
 	case wire.Image:
 		out := messagePartJSON{T: "image", Key: pt.Key, FileID: pt.FileID, Size: pt.Size, Mime: pt.Mime, Data: pt.Data}
-		if pt.Key != "" && deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(pt.FileID), key: pt.Key}] {
+		if pt.Key != "" && deleted[refCheckKeyOf(refID, pt.FileID, pt.Key)] {
 			out.Deleted = true
 			out.Data = ""
 			return out
 		}
-		h.previewImage(ctx, owner, &out, inlineRemaining)
+		h.previewImage(ctx, owner, &out, inlineRemaining, pre)
 		return out
 	case wire.File:
 		out := messagePartJSON{T: "file", Key: pt.Key, FileID: pt.FileID, Name: pt.Name, Mime: pt.Mime, Size: pt.Size}
-		if pt.Key != "" && deleted[refCheckKey{refID: refID, fileID: filesdomain.FileID(pt.FileID), key: pt.Key}] {
+		if pt.Key != "" && deleted[refCheckKeyOf(refID, pt.FileID, pt.Key)] {
 			out.Deleted = true
 		}
 		return out
@@ -370,11 +461,11 @@ func (h *handler) encodePart(ctx context.Context, owner kernel.OwnerID, refID st
 }
 
 // previewImage keeps the durable blob key and attaches its preview.
-func (h *handler) previewImage(ctx context.Context, owner kernel.OwnerID, out *messagePartJSON, inlineRemaining *int64) {
+func (h *handler) previewImage(ctx context.Context, owner kernel.OwnerID, out *messagePartJSON, inlineRemaining *int64, pre *presignedImages) {
 	if out.Key == "" || h.files == nil {
 		return
 	}
-	p := h.preview(ctx, owner, out.Key, inlineRemaining)
+	p := h.preview(ctx, owner, out.Key, inlineRemaining, pre)
 	out.Data, out.URL = p.data, p.url
 }
 
@@ -390,9 +481,18 @@ type preview struct {
 // budget (nil: inline nothing), and signs a GET URL otherwise. An unreadable
 // or over-budget image falls back to a signed URL; an unsignable image has
 // neither.
-func (h *handler) preview(ctx context.Context, owner kernel.OwnerID, key string, inlineRemaining *int64) preview {
+func (h *handler) preview(ctx context.Context, owner kernel.OwnerID, key string, inlineRemaining *int64, pre *presignedImages) preview {
 	if key == "" || h.files == nil {
 		return preview{}
+	}
+	if pre != nil {
+		if signed, ok := pre.urls[key]; ok {
+			return h.signedPreview(signed)
+		}
+		if err, ok := pre.errs[key]; ok {
+			h.log.WarnContext(ctx, "conversation/httpapi: sign image", "key", key, "err", err)
+			return preview{}
+		}
 	}
 	if inlineRemaining != nil && *inlineRemaining > 0 {
 		data, err := h.files.HistoryBytesBounded(ctx, owner, key, *inlineRemaining)
@@ -408,6 +508,10 @@ func (h *handler) preview(ctx context.Context, owner kernel.OwnerID, key string,
 		h.log.WarnContext(ctx, "conversation/httpapi: sign image", "key", key, "err", err)
 		return preview{}
 	}
+	return h.signedPreview(signed)
+}
+
+func (h *handler) signedPreview(signed filesapp.Signed) preview {
 	p := preview{url: signed.URL}
 	if h.clock != nil && !signed.ExpiresAt.IsZero() {
 		left := int(max(0, signed.ExpiresAt.Sub(h.clock.Now()).Seconds()))

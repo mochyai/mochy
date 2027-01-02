@@ -33,6 +33,14 @@ func NewKeyURL(t store.Transactor, bind Binder, b Blobs, c Clock) *KeyURL {
 	return &KeyURL{access: NewKeyAccess(t, bind), blobs: b, clock: c, cache: newURLCache(KeyURLTTL, maxCachedURLs)}
 }
 
+func signOptsForMeta(m ObjectMeta) blob.SignOpts {
+	opts := blob.SignOpts{Method: http.MethodGet, TTL: KeyURLTTL, Filename: m.Name}
+	if m.ID != "" {
+		opts.ContentType = m.MediaType
+	}
+	return opts
+}
+
 func (u *KeyURL) Do(ctx context.Context, owner kernel.OwnerID, key string) (Signed, error) {
 	now := u.clock.Now()
 	ck := string(owner) + "\x00" + key
@@ -43,21 +51,62 @@ func (u *KeyURL) Do(ctx context.Context, owner kernel.OwnerID, key string) (Sign
 	if err != nil {
 		return Signed{}, err
 	}
-	contentType := ""
-	if m.ID != "" {
-		contentType = m.MediaType
-	}
-	s, err := u.blobs.SignedURL(ctx, key, blob.SignOpts{
-		Method:      http.MethodGet,
-		TTL:         KeyURLTTL,
-		ContentType: contentType,
-		Filename:    m.Name,
-	})
+	s, err := u.blobs.SignedURL(ctx, key, signOptsForMeta(m))
 	if err != nil {
 		return Signed{}, err
 	}
 	u.cache.put(ck, s, now)
 	return s, nil
+}
+
+// DoBatch signs a batch of owner attachment keys: cache hits return directly,
+// all cache misses resolve in one KeyAccess.DoBatch DB snapshot, and each
+// authorized key is signed in memory and stored in the URL cache.
+func (u *KeyURL) DoBatch(ctx context.Context, owner kernel.OwnerID, keys []string) (map[string]Signed, map[string]error) {
+	out := make(map[string]Signed, len(keys))
+	errs := make(map[string]error)
+	if len(keys) == 0 {
+		return out, errs
+	}
+	now := u.clock.Now()
+	seen := make(map[string]struct{}, len(keys))
+	misses := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		ck := string(owner) + "\x00" + key
+		if s, ok := u.cache.get(ck, now); ok {
+			out[key] = s
+			continue
+		}
+		misses = append(misses, key)
+	}
+	if len(misses) == 0 {
+		return out, errs
+	}
+	metas, aerrs := u.access.DoBatch(ctx, owner, misses)
+	for key, err := range aerrs {
+		errs[key] = err
+	}
+	for _, key := range misses {
+		if _, failed := errs[key]; failed {
+			continue
+		}
+		m, ok := metas[key]
+		if !ok {
+			continue
+		}
+		s, err := u.blobs.SignedURL(ctx, key, signOptsForMeta(m))
+		if err != nil {
+			errs[key] = err
+			continue
+		}
+		u.cache.put(string(owner)+"\x00"+key, s, now)
+		out[key] = s
+	}
+	return out, errs
 }
 
 // urlCache keeps signed URLs until 80% of their effective lifetime (bounded

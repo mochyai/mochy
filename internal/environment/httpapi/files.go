@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bufio"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -137,8 +138,9 @@ func decodeCursor(c string) (int, error) {
 
 // fileContent serves an environment file for inline preview or download: its
 // content type is sniffed from the first 512 bytes, single byte ranges are
-// supported, SVG is served as text/plain, and changes between sniff and stream
-// fail with 409 file_changed.
+// supported, SVG is served as text/plain, HEAD and offset-0 GETs open the file
+// once, and non-zero offset ranges seek directly without discarding from 0
+// (failing with 409 file_changed if the file moves between sniff and range).
 func (h handler) fileContent(w http.ResponseWriter, r *http.Request) {
 	p, ok := principal(w, r)
 	if !ok {
@@ -150,7 +152,44 @@ func (h handler) fileContent(w http.ResponseWriter, r *http.Request) {
 		h.fileError(w, r, err)
 		return
 	}
-	first, err := b.OpenFile(r.Context(), requested)
+	rangeHeader := r.Header.Get("Range")
+	download := r.URL.Query().Get("download") == "1"
+	isHead := r.Method == http.MethodHead
+
+	if !isHead {
+		if singleOpen, openLen := filesdomain.ZeroOffsetOpenLen(rangeHeader); singleOpen {
+			f, err := b.OpenFileRange(r.Context(), requested, 0, openLen)
+			if err != nil {
+				h.fileError(w, r, err)
+				return
+			}
+			defer func() {
+				if cerr := f.Close(); cerr != nil {
+					h.logger().WarnContext(r.Context(), "environment: close file content", "err", cerr)
+				}
+			}()
+			br := bufio.NewReaderSize(f, max(sniffBytes, 4096))
+			sample, readErr := br.Peek(sniffBytes)
+			if readErr != nil && !errors.Is(readErr, io.EOF) {
+				h.logger().ErrorContext(r.Context(), "environment: inspect file content", "read_err", readErr)
+				writeError(w, http.StatusInternalServerError, "file_read_failed", "failed to inspect file content")
+				return
+			}
+			pv := filesdomain.SniffPreview(f.Entry.Name, sample)
+			rg, ok := validateFileContent(w, pv, rangeHeader, f.Entry.Size, download)
+			if !ok {
+				return
+			}
+			writeFileContentHeaders(w, pv, rg, f.Entry.Size, f.Entry.Name, download)
+			w.WriteHeader(rg.Status)
+			if _, err := io.CopyN(w, br, rg.Length); err != nil {
+				h.logger().WarnContext(r.Context(), "environment: file content cut short", "err", err)
+			}
+			return
+		}
+	}
+
+	first, err := b.OpenFileRange(r.Context(), requested, 0, sniffBytes)
 	if err != nil {
 		h.fileError(w, r, err)
 		return
@@ -162,47 +201,64 @@ func (h handler) fileContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pv := filesdomain.SniffPreview(first.Entry.Name, sample)
-	download := r.URL.Query().Get("download") == "1"
-	if !pv.Previewable && !download {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported_preview_type", "file type cannot be previewed")
+	size := first.Entry.Size
+	rg, ok := validateFileContent(w, pv, rangeHeader, size, download)
+	if !ok {
 		return
 	}
-	size := first.Entry.Size
-	rg, err := filesdomain.ParseRange(r.Header.Get("Range"), size)
+	if isHead {
+		writeFileContentHeaders(w, pv, rg, size, first.Entry.Name, download)
+		w.WriteHeader(rg.Status)
+		return
+	}
+	f, err := b.OpenFileRange(r.Context(), requested, rg.Offset, rg.Length)
+	if err != nil {
+		h.fileError(w, r, err)
+		return
+	}
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			h.logger().WarnContext(r.Context(), "environment: close file content", "err", cerr)
+		}
+	}()
+	if f.Entry.Size != size || !f.Entry.ModTime.Equal(first.Entry.ModTime) {
+		writeError(w, http.StatusConflict, "file_changed", "file changed while preparing preview; retry the request")
+		return
+	}
+	writeFileContentHeaders(w, pv, rg, size, f.Entry.Name, download)
+	w.WriteHeader(rg.Status)
+	if _, err := io.CopyN(w, f, rg.Length); err != nil {
+		h.logger().WarnContext(r.Context(), "environment: file content cut short", "err", err)
+	}
+}
+
+func validateFileContent(w http.ResponseWriter, pv filesdomain.Preview, rangeHeader string, size int64, download bool) (filesdomain.ByteRange, bool) {
+	if !pv.Previewable && !download {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_preview_type", "file type cannot be previewed")
+		return filesdomain.ByteRange{}, false
+	}
+	rg, err := filesdomain.ParseRange(rangeHeader, size)
 	if err != nil {
 		w.Header().Set("Accept-Ranges", "bytes")
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 		writeError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
-		return
+		return filesdomain.ByteRange{}, false
 	}
 	if !download {
 		media := pv.Kind == filesdomain.PreviewImage || pv.Kind == filesdomain.PreviewPDF
 		if media && size > filesdomain.MaxMediaPreviewBytes {
 			writeError(w, http.StatusRequestEntityTooLarge, "preview_too_large", "media preview exceeds 50 MiB")
-			return
+			return filesdomain.ByteRange{}, false
 		}
 		if !media && rg.Length > filesdomain.MaxTextPreviewBytes {
 			writeError(w, http.StatusRequestEntityTooLarge, "preview_too_large", "text preview range exceeds 2 MiB")
-			return
+			return filesdomain.ByteRange{}, false
 		}
 	}
-	f, err := b.OpenFile(r.Context(), requested)
-	if err != nil {
-		h.fileError(w, r, err)
-		return
-	}
-	defer f.Close()
-	if f.Entry.Size != size || !f.Entry.ModTime.Equal(first.Entry.ModTime) {
-		writeError(w, http.StatusConflict, "file_changed", "file changed while preparing preview; retry the request")
-		return
-	}
-	if rg.Offset > 0 {
-		if _, err := io.CopyN(io.Discard, f, rg.Offset); err != nil {
-			h.logger().ErrorContext(r.Context(), "environment: seek file content", "err", err)
-			writeError(w, http.StatusInternalServerError, "file_read_failed", "file changed while reading")
-			return
-		}
-	}
+	return rg, true
+}
+
+func writeFileContentHeaders(w http.ResponseWriter, pv filesdomain.Preview, rg filesdomain.ByteRange, size int64, name string, download bool) {
 	contentType := pv.ContentType
 	if pv.Kind == filesdomain.PreviewUnsupported {
 		contentType = "application/octet-stream"
@@ -217,14 +273,10 @@ func (h handler) fileContent(w http.ResponseWriter, r *http.Request) {
 	}
 	hdr.Set("Content-Type", contentType)
 	hdr.Set("Content-Length", strconv.FormatInt(rg.Length, 10))
-	hdr.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": f.Entry.Name}))
+	hdr.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
 	hdr.Set("Accept-Ranges", "bytes")
 	hdr.Set("Cache-Control", "private, no-store")
 	hdr.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(rg.Status)
-	if _, err := io.CopyN(w, f, rg.Length); err != nil {
-		h.logger().WarnContext(r.Context(), "environment: file content cut short", "err", err)
-	}
 }
 
 func (h handler) fileError(w http.ResponseWriter, r *http.Request, err error) {
@@ -242,6 +294,8 @@ func (h handler) fileError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusNotFound, "file_not_found", "file not found")
 	case errors.Is(err, execenv.ErrNotRegular):
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_file_node", err.Error())
+	case errors.Is(err, execenv.ErrVersionConflict):
+		writeError(w, http.StatusConflict, "file_changed", "file changed while accessing preview; retry the request")
 	case errors.Is(err, app.ErrSandboxNotRunning):
 		writeError(w, http.StatusConflict, "container_not_running", "container is not running")
 	case errors.Is(err, execenv.ErrOffline):

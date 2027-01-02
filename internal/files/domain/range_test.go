@@ -36,3 +36,29 @@ func TestParseSingleRange(t *testing.T) {
 		})
 	}
 }
+
+func TestZeroOffsetOpenLen(t *testing.T) {
+	for _, tt := range []struct {
+		header string
+		wantOK bool
+		wantLn int64
+	}{
+		{header: "", wantOK: true, wantLn: -1},
+		{header: "bytes=0-", wantOK: true, wantLn: -1},
+		{header: "bytes=0-0", wantOK: true, wantLn: int64(SniffBytes)},
+		{header: "bytes=0-1023", wantOK: true, wantLn: 1024},
+		{header: "bytes=0-9223372036854775807", wantOK: true, wantLn: -1},
+		{header: "bytes=1-10", wantOK: false, wantLn: 0},
+		{header: "bytes=-10", wantOK: false, wantLn: 0},
+		{header: "bytes=0-1,2-3", wantOK: false, wantLn: 0},
+		{header: "items=0-1", wantOK: false, wantLn: 0},
+		{header: "bytes=0--1", wantOK: false, wantLn: 0},
+	} {
+		t.Run(tt.header, func(t *testing.T) {
+			ok, ln := ZeroOffsetOpenLen(tt.header)
+			if ok != tt.wantOK || ln != tt.wantLn {
+				t.Fatalf("ZeroOffsetOpenLen(%q) = (%v, %d), want (%v, %d)", tt.header, ok, ln, tt.wantOK, tt.wantLn)
+			}
+		})
+	}
+}

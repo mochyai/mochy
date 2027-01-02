@@ -114,20 +114,29 @@ func (s *Service) HistoryAt(sn store.Snapshot) ReadHistory {
 	return NewReadHistory(s.view.ReadBind(sn).Branches())
 }
 
-// BranchTitle returns the branch's current title text, or "" when unset or
-// unavailable.
-func (s *Service) BranchTitle(ctx context.Context, b kernel.BranchID) string {
-	var title string
-	_ = s.View(ctx, func(ctx context.Context, r Reads) error { // best-effort read-only title lookup
-		meta, err := r.Metas().Get(ctx, b)
-		if err == nil {
-			if t := meta.Title(); t != nil {
-				title = t.Text
-			}
+// BranchTitles returns the current title text for each branch in ids that has
+// one set, in a single read snapshot. Missing or unset titles are omitted.
+func (s *Service) BranchTitles(ctx context.Context, ids []kernel.BranchID) (map[kernel.BranchID]string, error) {
+	if len(ids) == 0 {
+		return map[kernel.BranchID]string{}, nil
+	}
+	var out map[kernel.BranchID]string
+	err := s.View(ctx, func(ctx context.Context, r Reads) error {
+		out = nil
+		titles, err := r.Metas().Titles(ctx, ids)
+		if err != nil {
+			return err
 		}
+		out = titles
 		return nil
 	})
-	return title
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return map[kernel.BranchID]string{}, nil
+	}
+	return out, nil
 }
 
 // ReadMessages folds b from the root in one read snapshot.

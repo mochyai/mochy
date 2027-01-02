@@ -14,7 +14,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sandbox-helper <grep|dial|ls|probe-net> [args...]")
+		fmt.Fprintln(os.Stderr, "usage: sandbox-helper <grep|dial|ls|slice|probe-net> [args...]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -28,6 +28,8 @@ func main() {
 		err = runDial(ctx, os.Args[2:], os.Stdin, os.Stdout)
 	case "ls":
 		err = runLS(os.Args[2:], os.Stdout)
+	case "slice":
+		err = runSlice(os.Args[2:], os.Stdout)
 	case "probe-net":
 		err = runProbeNet(ctx, os.Args[2:], os.Stdout)
 	default:

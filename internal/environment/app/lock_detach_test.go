@@ -333,6 +333,9 @@ func (browserTestWorld) ListFiles(context.Context, string, int) ([]execenv.Brows
 func (browserTestWorld) OpenFile(context.Context, string) (execenv.BrowseFile, error) {
 	return execenv.BrowseFile{}, execenv.ErrNotFound
 }
+func (browserTestWorld) OpenFileRange(context.Context, string, int64, int64) (execenv.BrowseFile, error) {
+	return execenv.BrowseFile{}, execenv.ErrNotFound
+}
 
 func TestCallWorldExtensionsFailClosedAfterDetachWithSiblingMounted(t *testing.T) {
 	t.Parallel()

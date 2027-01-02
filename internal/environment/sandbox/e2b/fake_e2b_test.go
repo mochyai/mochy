@@ -49,6 +49,7 @@ type mockE2BServer struct {
 	failTimeout   atomic.Bool
 	emptyToken    atomic.Bool
 	earlyDialExit atomic.Bool
+	fileGetCalls  atomic.Int64
 
 	mu               sync.Mutex
 	seq              int
@@ -555,6 +556,7 @@ func (m *mockE2BServer) handleEnvd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *mockE2BServer) handleEnvdGetFile(w http.ResponseWriter, r *http.Request, sb *mockSandbox) {
+	m.fileGetCalls.Add(1)
 	p := sb.rewritePath(r.URL.Query().Get("path"))
 	data, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {

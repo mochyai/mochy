@@ -494,9 +494,12 @@ func (r *RefService) RemoveTreeSessionFoldersInTx(ctx context.Context, tx store.
 // BranchAttachmentQuery identifies one attachment part collected from a branch
 // for batched revocation and Cloud Space metadata resolution.
 type BranchAttachmentQuery struct {
-	RefID  string
-	FileID domain.FileID
-	Key    string
+	RefID      string
+	FileID     domain.FileID
+	Key        string
+	RootRefID  string
+	RootFileID domain.FileID
+	RootKey    string
 }
 
 // BranchAttachmentStatus reports whether an attachment is deleted/revoked and,
@@ -509,38 +512,49 @@ type BranchAttachmentStatus struct {
 }
 
 // ResolveBranchAttachments resolves deletion/revocation status and current
-// Cloud Space paths for all queries in ONE transaction using batched IN queries
-// instead of per-item transactions.
-func (r *RefService) ResolveBranchAttachments(ctx context.Context, owner kernel.OwnerID, queries []BranchAttachmentQuery, includeSpace bool) (map[string]BranchAttachmentStatus, error) {
+// Cloud Space paths for all queries in ONE read snapshot using batched IN
+// queries with zero per-item object lookups, returning a slice parallel to
+// queries.
+func (r *RefService) ResolveBranchAttachments(ctx context.Context, owner kernel.OwnerID, queries []BranchAttachmentQuery, includeSpace bool) ([]BranchAttachmentStatus, error) {
 	if r == nil || len(queries) == 0 {
-		return map[string]BranchAttachmentStatus{}, nil
+		return make([]BranchAttachmentStatus, len(queries)), nil
 	}
-	refIDSet := make(map[string]bool, len(queries))
-	refIDs := make([]string, 0, len(queries))
-	fileIDSet := make(map[domain.FileID]bool, len(queries))
-	fileIDs := make([]domain.FileID, 0, len(queries))
-	for _, q := range queries {
-		if q.RefID != "" && !refIDSet[q.RefID] {
-			refIDSet[q.RefID] = true
-			refIDs = append(refIDs, q.RefID)
+	checkItems := make([]RefCheckItem, 0, len(queries))
+	itemIdx := make(map[RefCheckItem]int, len(queries))
+	addCheck := func(it RefCheckItem) int {
+		if idx, ok := itemIdx[it]; ok {
+			return idx
 		}
-		if domain.IsFileID(string(q.FileID)) && !fileIDSet[q.FileID] {
-			fileIDSet[q.FileID] = true
-			fileIDs = append(fileIDs, q.FileID)
+		idx := len(checkItems)
+		itemIdx[it] = idx
+		checkItems = append(checkItems, it)
+		return idx
+	}
+	ownIdx := make([]int, len(queries))
+	rootIdx := make([]int, len(queries))
+	fileIDSet := make(map[domain.FileID]struct{}, len(queries))
+	var fileIDs []domain.FileID
+	for i, q := range queries {
+		own := RefCheckItem{RefID: q.RefID, FileID: q.FileID, Key: q.Key}
+		ownIdx[i] = addCheck(own)
+		rootIdx[i] = -1
+		if q.RootRefID != "" || q.RootFileID != "" || q.RootKey != "" {
+			root := RefCheckItem{RefID: q.RootRefID, FileID: q.RootFileID, Key: q.RootKey}
+			if root != own {
+				rootIdx[i] = addCheck(root)
+			}
+		}
+		if includeSpace && domain.IsFileID(string(q.FileID)) {
+			if _, seen := fileIDSet[q.FileID]; !seen {
+				fileIDSet[q.FileID] = struct{}{}
+				fileIDs = append(fileIDs, q.FileID)
+			}
 		}
 	}
-	var result map[string]BranchAttachmentStatus
+	var result []BranchAttachmentStatus
 	err := r.tx.read(ctx, func(st Store) error {
 		result = nil
-		refs, err := st.ReferencesByRefIDs(owner, refIDs)
-		if err != nil {
-			return err
-		}
-		byRefID := make(map[string]domain.FileReference, len(refs))
-		for _, ref := range refs {
-			byRefID[ref.RefID] = ref
-		}
-		revokedFiles, err := st.RevokedFileIDs(owner, fileIDs)
+		deleted, err := checkRefsDeletedInStore(st, owner, checkItems)
 		if err != nil {
 			return err
 		}
@@ -551,77 +565,21 @@ func (r *RefService) ResolveBranchAttachments(ctx context.Context, owner kernel.
 				return err
 			}
 		}
-
-		objIDSet := make(map[domain.ObjectID]bool)
-		objIDs := make([]domain.ObjectID, 0)
-		itemObj := make(map[string]domain.ObjectID, len(queries))
-		out := make(map[string]BranchAttachmentStatus, len(queries))
-		for _, q := range queries {
-			if ref, ok := byRefID[q.RefID]; ok {
-				if ref.Revoked() {
-					out[q.RefID] = BranchAttachmentStatus{Deleted: true}
-					continue
-				}
-				if ref.ObjectID != "" {
-					itemObj[q.RefID] = ref.ObjectID
-					if !objIDSet[ref.ObjectID] {
-						objIDSet[ref.ObjectID] = true
-						objIDs = append(objIDs, ref.ObjectID)
-					}
-				}
-			}
-			if q.FileID != "" && revokedFiles[q.FileID] {
-				out[q.RefID] = BranchAttachmentStatus{Deleted: true}
+		out := make([]BranchAttachmentStatus, len(queries))
+		for i, q := range queries {
+			if deleted[ownIdx[i]] || (rootIdx[i] >= 0 && deleted[rootIdx[i]]) {
+				out[i] = BranchAttachmentStatus{Deleted: true}
 				continue
 			}
-			if _, hasObj := itemObj[q.RefID]; !hasObj {
-				if ev, ok := entries[q.FileID]; ok && ev.ObjectID != "" {
-					itemObj[q.RefID] = ev.ObjectID
-					if !objIDSet[ev.ObjectID] {
-						objIDSet[ev.ObjectID] = true
-						objIDs = append(objIDs, ev.ObjectID)
-					}
-				} else if q.Key != "" {
-					o, found, err := lookupObjectByKey(st, owner, q.Key)
-					if err != nil {
-						return err
-					}
-					if found && !o.Live() {
-						out[q.RefID] = BranchAttachmentStatus{Deleted: true}
-						continue
-					}
-				}
-			}
-		}
-		deadObjs := make(map[domain.ObjectID]bool)
-		if len(objIDs) > 0 {
-			objs, err := st.Objects(owner, objIDs)
-			if err != nil {
-				return err
-			}
-			for _, o := range objs {
-				if !o.Live() {
-					deadObjs[o.ID()] = true
-				}
-			}
-		}
-		for _, q := range queries {
-			if cur, done := out[q.RefID]; done && cur.Deleted {
-				continue
-			}
-			if oid, ok := itemObj[q.RefID]; ok && deadObjs[oid] {
-				out[q.RefID] = BranchAttachmentStatus{Deleted: true}
-				continue
-			}
-			stOut := BranchAttachmentStatus{}
 			if includeSpace && q.FileID != "" {
 				if ev, ok := entries[q.FileID]; ok {
-					stOut.SpacePath = ev.Path.String()
-					stOut.BaseName = ev.Path.Base()
-					stOut.Size = ev.Size
+					out[i] = BranchAttachmentStatus{
+						SpacePath: ev.Path.String(),
+						BaseName:  ev.Path.Base(),
+						Size:      ev.Size,
+					}
 				}
 			}
-			out[q.RefID] = stOut
 		}
 		result = out
 		return nil

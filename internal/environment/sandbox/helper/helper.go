@@ -1,15 +1,18 @@
 package helper
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/mochyai/mochy/internal/execenv"
 	"github.com/mochyai/mochy/internal/execenv/fsearch"
@@ -27,6 +30,11 @@ const (
 	// worst-case \u00xx JSON string escaping on a 2 MiB output never truncates
 	// valid JSON.
 	MaxGrepJSONRead = MaxGrepOutput*6 + 64<<10
+	// MaxSliceBytes is the maximum byte span served via `mochy-helper slice`.
+	MaxSliceBytes = 2 << 20
+	// MaxSliceStdout bounds the host-side stdout read for `mochy-helper slice`
+	// (single-line JSON metadata header plus up to MaxSliceBytes raw bytes).
+	MaxSliceStdout = MaxSliceBytes + 4<<10
 )
 
 // StartupHookScript launches $HOME/.mochy/on-start.sh (if present and
@@ -70,6 +78,74 @@ type LSEntry struct {
 type LSResponse struct {
 	Entries   []LSEntry `json:"entries"`
 	Truncated bool      `json:"truncated,omitempty"`
+}
+
+// SliceHeader is the single-line JSON metadata header emitted by
+// `mochy-helper slice <path> <offset> <length>` immediately before the raw
+// payload bytes.
+type SliceHeader struct {
+	Size     int64 `json:"size"`
+	ModNanos int64 `json:"mod_nanos"`
+	Length   int64 `json:"length"`
+}
+
+// DecodeSlice parses stdout from `mochy-helper slice` into its metadata header
+// and raw payload slice.
+func DecodeSlice(raw []byte) (SliceHeader, []byte, error) {
+	nl := bytes.IndexByte(raw, '\n')
+	if nl < 0 {
+		return SliceHeader{}, nil, errors.New("sandbox helper slice: missing header newline")
+	}
+	var hdr SliceHeader
+	if err := json.Unmarshal(raw[:nl], &hdr); err != nil {
+		return SliceHeader{}, nil, fmt.Errorf("sandbox helper slice: decode header: %w", err)
+	}
+	body := raw[nl+1:]
+	if hdr.Size < 0 || hdr.Length < 0 || int64(len(body)) != hdr.Length {
+		return SliceHeader{}, nil, fmt.Errorf("sandbox helper slice: header length %d != payload %d", hdr.Length, len(body))
+	}
+	return hdr, body, nil
+}
+
+// BuildSliceFile decodes `mochy-helper slice` stdout, verifies the file size,
+// payload length, and coarse mtime consistency, and constructs a BrowseFile.
+// Mismatches return a wrapped execenv.ErrVersionConflict so HTTP entries
+// respond with 409 file_changed.
+func BuildSliceFile(provider string, raw []byte, clean string, stSize int64, stModTime time.Time, offset, length int64) (execenv.BrowseFile, bool, error) {
+	hdr, body, err := DecodeSlice(raw)
+	if err != nil {
+		return execenv.BrowseFile{}, false, nil
+	}
+	want := min(length, max(int64(0), stSize-offset))
+	if hdr.Size != stSize {
+		return execenv.BrowseFile{}, false, fmt.Errorf("%s: file changed while opening %s: %w", provider, clean, execenv.ErrVersionConflict)
+	}
+	if int64(len(body)) != want {
+		return execenv.BrowseFile{}, false, fmt.Errorf("%s: file changed while opening %s (got %d of %d bytes): %w", provider, clean, len(body), want, execenv.ErrVersionConflict)
+	}
+	if !stModTime.IsZero() && hdr.ModNanos != 0 && time.Unix(0, hdr.ModNanos).Unix() != stModTime.Unix() {
+		return execenv.BrowseFile{}, false, fmt.Errorf("%s: file changed while opening %s: %w", provider, clean, execenv.ErrVersionConflict)
+	}
+	modTime := stModTime
+	if modTime.IsZero() && hdr.ModNanos != 0 {
+		modTime = time.Unix(0, hdr.ModNanos).UTC()
+	}
+	return execenv.BrowseFile{
+		ReadCloser: io.NopCloser(bytes.NewReader(body)),
+		Entry: execenv.BrowseEntry{
+			Name:      path.Base(clean),
+			Path:      clean,
+			IsRegular: true,
+			Size:      hdr.Size,
+			ModTime:   modTime,
+		},
+	}, true, nil
+}
+
+// IsUnsupportedSubcommand reports whether a helper exit error indicates an
+// older binary that does not recognize the requested subcommand.
+func IsUnsupportedSubcommand(code int, stderr []byte) bool {
+	return code != 0 && strings.Contains(strings.ToLower(string(stderr)), "unknown subcommand")
 }
 
 // NormalizeArch maps known architecture strings (e.g. aarch64, x86_64) onto

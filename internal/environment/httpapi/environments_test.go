@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,21 +26,30 @@ import (
 	machinedomain "github.com/mochyai/mochy/internal/machine/domain"
 )
 
+type openRangeCall struct {
+	path   string
+	offset int64
+	length int64
+}
+
 type fakeSandboxProvider struct {
 	execenv.Provisioner
-	mu       sync.Mutex
-	worlds   map[string]execenv.Description
-	files    map[string]fakeFile
-	changeAt int
-	opens    int
-	uploads  map[string]string
-	failErr  error
+	mu        sync.Mutex
+	worlds    map[string]execenv.Description
+	files     map[string]fakeFile
+	changeAt  int
+	opens     int
+	openCalls []openRangeCall
+	uploads   map[string]string
+	failErr   error
 }
 
 type fakeFile struct {
 	data    []byte
 	size    int64 // overrides len(data) when > 0 for large-size limit checks
 	modTime time.Time
+	openErr error
+	readErr error
 }
 
 func (p *fakeSandboxProvider) Describe(_ context.Context, ref execenv.Ref) (execenv.Description, error) {
@@ -104,14 +114,22 @@ func (w fakeWorld) ListFiles(_ context.Context, dir string, _ int) ([]execenv.Br
 	return out, true, nil
 }
 
-func (w fakeWorld) OpenFile(_ context.Context, p string) (execenv.BrowseFile, error) {
+func (w fakeWorld) OpenFile(ctx context.Context, p string) (execenv.BrowseFile, error) {
+	return w.OpenFileRange(ctx, p, 0, -1)
+}
+
+func (w fakeWorld) OpenFileRange(_ context.Context, p string, offset, length int64) (execenv.BrowseFile, error) {
 	w.p.mu.Lock()
 	defer w.p.mu.Unlock()
+	w.p.openCalls = append(w.p.openCalls, openRangeCall{path: p, offset: offset, length: length})
 	f, ok := w.p.files[p]
 	if !ok {
 		return execenv.BrowseFile{}, fs.ErrNotExist
 	}
 	w.p.opens++
+	if f.openErr != nil {
+		return execenv.BrowseFile{}, f.openErr
+	}
 	data := f.data
 	size := f.size
 	if size == 0 {
@@ -121,14 +139,29 @@ func (w fakeWorld) OpenFile(_ context.Context, p string) (execenv.BrowseFile, er
 		data = append(append([]byte(nil), data...), []byte("changed")...)
 		size = int64(len(data))
 	}
+	var slice []byte
+	if offset < int64(len(data)) {
+		slice = data[offset:]
+		if length >= 0 && int64(len(slice)) > length {
+			slice = slice[:length]
+		}
+	}
 	name := p[strings.LastIndex(p, "/")+1:]
+	var rc io.ReadCloser = io.NopCloser(bytes.NewReader(slice))
+	if f.readErr != nil {
+		rc = io.NopCloser(errReader{err: f.readErr})
+	}
 	return execenv.BrowseFile{
-		ReadCloser: io.NopCloser(bytes.NewReader(data)),
+		ReadCloser: rc,
 		Entry: execenv.BrowseEntry{
 			Name: name, Path: p, IsRegular: true, Size: size, ModTime: f.modTime,
 		},
 	}, nil
 }
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 type fakeFS struct {
 	execenv.FS
@@ -220,9 +253,9 @@ func envFixture(t *testing.T) (*fakeSandboxProvider, http.Handler) {
 	return fp, h
 }
 
-func envGet(t *testing.T, h http.Handler, path string, hdr ...string) *httptest.ResponseRecorder {
+func envReq(t *testing.T, h http.Handler, method, path string, hdr ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r := httptest.NewRequest(method, path, nil)
 	r = r.WithContext(identity.WithPrincipal(r.Context(), kernel.Principal{Owner: me}))
 	for i := 0; i+1 < len(hdr); i += 2 {
 		r.Header.Set(hdr[i], hdr[i+1])
@@ -230,6 +263,11 @@ func envGet(t *testing.T, h http.Handler, path string, hdr ...string) *httptest.
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+func envGet(t *testing.T, h http.Handler, path string, hdr ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	return envReq(t, h, http.MethodGet, path, hdr...)
 }
 
 func wantResp(t *testing.T, w *httptest.ResponseRecorder, status int, sub string) {
@@ -339,7 +377,101 @@ func TestEnvironmentsFileContent(t *testing.T) {
 	wantResp(t, envGet(t, h, "/environments/c1/files/content?path=/root/missing"), http.StatusNotFound, `"error":"file_not_found"`)
 
 	fp.changeAt = fp.opens + 1
-	wantResp(t, envGet(t, h, "/environments/c1/files/content?path=/root/a.txt"), http.StatusConflict, `"error":"file_changed"`)
+	wantResp(t, envGet(t, h, "/environments/c1/files/content?path=/root/a.txt", "Range", "bytes=3-6"), http.StatusConflict, `"error":"file_changed"`)
+}
+
+func TestEnvironmentsFileContentOpenRangeCalls(t *testing.T) {
+	fp, h := envFixture(t)
+	largeText := bytes.Repeat([]byte("abcdefghij"), 500) // 5000 bytes
+	fp.files["/root/log.txt"] = fakeFile{data: largeText, modTime: time.Unix(7, 0)}
+
+	resetCalls := func() {
+		fp.mu.Lock()
+		fp.openCalls = nil
+		fp.changeAt = 0
+		fp.mu.Unlock()
+	}
+	getCalls := func() []openRangeCall {
+		fp.mu.Lock()
+		defer fp.mu.Unlock()
+		return slices.Clone(fp.openCalls)
+	}
+
+	// 1. HEAD: single bounded sniff open, full Content-Length, empty body.
+	resetCalls()
+	w := envReq(t, h, http.MethodHead, "/environments/c1/files/content?path=/root/log.txt")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Length") != "5000" || w.Body.Len() != 0 {
+		t.Fatalf("HEAD = %d len=%d hdr=%v", w.Code, w.Body.Len(), w.Header())
+	}
+	wantHead := []openRangeCall{{path: "/root/log.txt", offset: 0, length: filesdomain.SniffBytes}}
+	if got := getCalls(); !slices.Equal(got, wantHead) {
+		t.Fatalf("HEAD openCalls = %+v, want %+v", got, wantHead)
+	}
+
+	// 2. Full GET (no Range): single unbounded open (0, -1).
+	resetCalls()
+	w = envGet(t, h, "/environments/c1/files/content?path=/root/log.txt")
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), largeText) {
+		t.Fatalf("full GET = %d len=%d", w.Code, w.Body.Len())
+	}
+	wantFull := []openRangeCall{{path: "/root/log.txt", offset: 0, length: -1}}
+	if got := getCalls(); !slices.Equal(got, wantFull) {
+		t.Fatalf("full GET openCalls = %+v, want %+v", got, wantFull)
+	}
+
+	// 3. Bounded bytes=0-N (N+1 < sniffBytes): single open (0, sniffBytes).
+	resetCalls()
+	w = envGet(t, h, "/environments/c1/files/content?path=/root/log.txt", "Range", "bytes=0-19")
+	if w.Code != http.StatusPartialContent || !bytes.Equal(w.Body.Bytes(), largeText[:20]) || w.Header().Get("Content-Range") != "bytes 0-19/5000" {
+		t.Fatalf("bytes=0-19 = %d len=%d hdr=%v", w.Code, w.Body.Len(), w.Header())
+	}
+	wantSmall0 := []openRangeCall{{path: "/root/log.txt", offset: 0, length: filesdomain.SniffBytes}}
+	if got := getCalls(); !slices.Equal(got, wantSmall0) {
+		t.Fatalf("bytes=0-19 openCalls = %+v, want %+v", got, wantSmall0)
+	}
+
+	// 4. Bounded bytes=0-N (N+1 > sniffBytes): single open (0, N+1).
+	resetCalls()
+	w = envGet(t, h, "/environments/c1/files/content?path=/root/log.txt", "Range", "bytes=0-2047")
+	if w.Code != http.StatusPartialContent || !bytes.Equal(w.Body.Bytes(), largeText[:2048]) || w.Header().Get("Content-Range") != "bytes 0-2047/5000" {
+		t.Fatalf("bytes=0-2047 = %d len=%d", w.Code, w.Body.Len())
+	}
+	wantBig0 := []openRangeCall{{path: "/root/log.txt", offset: 0, length: 2048}}
+	if got := getCalls(); !slices.Equal(got, wantBig0) {
+		t.Fatalf("bytes=0-2047 openCalls = %+v, want %+v", got, wantBig0)
+	}
+
+	// 5. Open-ended bytes=0-: single unbounded open (0, -1).
+	resetCalls()
+	w = envGet(t, h, "/environments/c1/files/content?path=/root/log.txt", "Range", "bytes=0-")
+	if w.Code != http.StatusPartialContent || !bytes.Equal(w.Body.Bytes(), largeText) {
+		t.Fatalf("bytes=0- = %d len=%d", w.Code, w.Body.Len())
+	}
+	wantOpen0 := []openRangeCall{{path: "/root/log.txt", offset: 0, length: -1}}
+	if got := getCalls(); !slices.Equal(got, wantOpen0) {
+		t.Fatalf("bytes=0- openCalls = %+v, want %+v", got, wantOpen0)
+	}
+
+	// 6. Non-zero offset bytes=M-N: sniff (0, sniffBytes) then direct offset open (M, N-M+1).
+	resetCalls()
+	w = envGet(t, h, "/environments/c1/files/content?path=/root/log.txt", "Range", "bytes=2000-2999")
+	if w.Code != http.StatusPartialContent || !bytes.Equal(w.Body.Bytes(), largeText[2000:3000]) || w.Header().Get("Content-Range") != "bytes 2000-2999/5000" {
+		t.Fatalf("bytes=2000-2999 = %d len=%d hdr=%v", w.Code, w.Body.Len(), w.Header())
+	}
+	wantNonZero := []openRangeCall{
+		{path: "/root/log.txt", offset: 0, length: filesdomain.SniffBytes},
+		{path: "/root/log.txt", offset: 2000, length: 1000},
+	}
+	if got := getCalls(); !slices.Equal(got, wantNonZero) {
+		t.Fatalf("bytes=2000-2999 openCalls = %+v, want %+v", got, wantNonZero)
+	}
+
+	// 7. File changed between sniff and non-zero offset open returns 409 file_changed.
+	resetCalls()
+	fp.mu.Lock()
+	fp.changeAt = fp.opens + 1
+	fp.mu.Unlock()
+	wantResp(t, envGet(t, h, "/environments/c1/files/content?path=/root/log.txt", "Range", "bytes=2000-2999"), http.StatusConflict, `"error":"file_changed"`)
 }
 
 func envUpload(t *testing.T, h http.Handler, id, name, content string) *httptest.ResponseRecorder {

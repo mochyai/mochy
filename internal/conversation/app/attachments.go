@@ -154,10 +154,13 @@ type ResolvedAttachment struct {
 // Deleted=true; only the branch's own errors fail the call.
 func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, branch kernel.BranchID, refs []resourceuri.AttachmentRef) ([]ResolvedAttachment, error) {
 	type resolvedWithID struct {
-		att    ResolvedAttachment
-		refID  string
-		fileID filesdomain.FileID
-		key    string
+		att        ResolvedAttachment
+		ownRefID   string
+		ownFileID  filesdomain.FileID
+		ownKey     string
+		rootRefID  string
+		rootFileID filesdomain.FileID
+		rootKey    string
 	}
 	var found []resolvedWithID
 	err := s.view.View(ctx, func(ctx context.Context, r Reads) error {
@@ -166,8 +169,11 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 		if err != nil {
 			return err
 		}
+		if err := p.prefetchNodes(ctx, refs); err != nil {
+			return err
+		}
 		for _, ref := range refs {
-			att, refID, fid, key, err := p.resolveAnyAttachment(ctx, ref)
+			att, ownRefID, ownFID, ownKey, rootRefID, rootFID, rootKey, err := p.resolveAnyAttachment(ctx, ref)
 			if errors.Is(err, ErrImageNotFound) {
 				continue
 			}
@@ -175,10 +181,13 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 				return err
 			}
 			found = append(found, resolvedWithID{
-				att:    att,
-				refID:  refID,
-				fileID: fid,
-				key:    key,
+				att:        att,
+				ownRefID:   ownRefID,
+				ownFileID:  ownFID,
+				ownKey:     ownKey,
+				rootRefID:  rootRefID,
+				rootFileID: rootFID,
+				rootKey:    rootKey,
 			})
 		}
 		return nil
@@ -186,14 +195,17 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 	if err != nil {
 		return nil, err
 	}
-	var statuses map[string]filesapp.BranchAttachmentStatus
+	var statuses []filesapp.BranchAttachmentStatus
 	if s.refs != nil && len(found) > 0 {
 		queries := make([]filesapp.BranchAttachmentQuery, 0, len(found))
 		for _, item := range found {
 			queries = append(queries, filesapp.BranchAttachmentQuery{
-				RefID:  item.refID,
-				FileID: item.fileID,
-				Key:    item.key,
+				RefID:      item.ownRefID,
+				FileID:     item.ownFileID,
+				Key:        item.ownKey,
+				RootRefID:  item.rootRefID,
+				RootFileID: item.rootFileID,
+				RootKey:    item.rootKey,
 			})
 		}
 		statuses, err = s.refs.ResolveBranchAttachments(ctx, owner, queries, !s.disableCloudSpace)
@@ -202,8 +214,9 @@ func (s *Service) ResolveAttachments(ctx context.Context, owner kernel.OwnerID, 
 		}
 	}
 	out := make([]ResolvedAttachment, 0, len(found))
-	for _, item := range found {
-		if st, ok := statuses[item.refID]; ok {
+	for i, item := range found {
+		if i < len(statuses) {
+			st := statuses[i]
 			if st.Deleted {
 				item.att.Deleted = true
 			} else if st.SpacePath != "" {
@@ -534,36 +547,43 @@ func (p *pathNodes) refIDFor(ref resourceuri.AttachmentRef) string {
 }
 
 // resolveAnyAttachment resolves either a stored image or a stored file
-// attachment at ref on the branch path, returning its canonical ref_id, file_id
-// and blob key for batched revocation and File Space metadata checks.
-func (p *pathNodes) resolveAnyAttachment(ctx context.Context, ref resourceuri.AttachmentRef) (ResolvedAttachment, string, filesdomain.FileID, string, error) {
+// attachment at ref on the branch path, returning own and optional canonical
+// root ref_id/file_id/key tuples for batched revocation and File Space checks.
+func (p *pathNodes) resolveAnyAttachment(ctx context.Context, ref resourceuri.AttachmentRef) (ResolvedAttachment, string, filesdomain.FileID, string, string, filesdomain.FileID, string, error) {
 	if !ref.Valid() {
-		return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+		return ResolvedAttachment{}, "", "", "", "", "", "", ErrImageNotFound
 	}
 	n, err := p.node(ctx, ref.Node)
 	if err != nil {
-		return ResolvedAttachment{}, "", "", "", err
+		return ResolvedAttachment{}, "", "", "", "", "", "", err
 	}
 	if n == nil {
-		return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+		return ResolvedAttachment{}, "", "", "", "", "", "", ErrImageNotFound
 	}
 	part, _ := wire.AttachmentAt(n.Parts, ref.Index)
 	switch v := part.(type) {
 	case wire.File:
 		if v.Key == "" {
-			return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+			return ResolvedAttachment{}, "", "", "", "", "", "", ErrImageNotFound
 		}
 		return ResolvedAttachment{
 			Ref:          ref,
 			SourceBranch: p.branches[ref.Node],
 			IsFile:       true,
 			File:         v,
-		}, p.refIDFor(ref), filesdomain.FileID(v.FileID), v.Key, nil
+		}, p.refIDFor(ref), filesdomain.FileID(v.FileID), v.Key, "", "", "", nil
 	case wire.Image:
 		if v.Key == "" {
-			return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+			return ResolvedAttachment{}, "", "", "", "", "", "", ErrImageNotFound
 		}
 		root, checkRef, _ := p.resolveImageRoot(ctx, ref, v, false) // strict=false never returns an error
+		var rootRefID, rootKey string
+		var rootFileID filesdomain.FileID
+		if checkRef != ref {
+			rootRefID = p.refIDFor(checkRef)
+			rootFileID = filesdomain.FileID(root.FileID)
+			rootKey = root.Key
+		}
 		if v.FileID == "" {
 			v.FileID = root.FileID
 		}
@@ -576,16 +596,16 @@ func (p *pathNodes) resolveAnyAttachment(ctx context.Context, ref resourceuri.At
 			return o.Key, err == nil
 		})
 		if lookupErr != nil {
-			return ResolvedAttachment{}, "", "", "", lookupErr
+			return ResolvedAttachment{}, "", "", "", "", "", "", lookupErr
 		}
 		return ResolvedAttachment{
 			Ref:          ref,
 			SourceBranch: p.branches[ref.Node],
 			Image:        v,
 			OriginKey:    origin,
-		}, p.refIDFor(checkRef), filesdomain.FileID(v.FileID), v.Key, nil
+		}, p.refIDFor(ref), filesdomain.FileID(v.FileID), v.Key, rootRefID, rootFileID, rootKey, nil
 	}
-	return ResolvedAttachment{}, "", "", "", ErrImageNotFound
+	return ResolvedAttachment{}, "", "", "", "", "", "", ErrImageNotFound
 }
 
 // authorizedAttachment resolves any stored image or file attachment on the path
@@ -669,6 +689,61 @@ func storedImage(parts wire.Parts, idx int) (wire.Image, error) {
 		}
 	}
 	return wire.Image{}, ErrImageNotFound
+}
+
+// prefetchNodes batch-loads the nodes named by refs (and up to 4 hops of
+// wire.Image.SourceRef ancestors) via ReadNodesByID, marking every queried ID
+// as nil first so missing or off-path nodes never fall back to per-node Point.
+func (p *pathNodes) prefetchNodes(ctx context.Context, refs []resourceuri.AttachmentRef) error {
+	var frontier []kernel.NodeID
+	seen := make(map[kernel.NodeID]struct{}, len(refs))
+	enqueue := func(id kernel.NodeID) {
+		if id == "" {
+			return
+		}
+		if _, cached := p.nodes[id]; cached {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		frontier = append(frontier, id)
+	}
+	for _, ref := range refs {
+		if ref.Valid() {
+			enqueue(ref.Node)
+		}
+	}
+	const maxHops = 4
+	for hop := 0; hop <= maxHops && len(frontier) > 0; hop++ {
+		batch := frontier
+		frontier = nil
+		for _, id := range batch {
+			p.nodes[id] = nil
+		}
+		fetched, err := p.br.ReadNodesByID(ctx, p.path, batch)
+		if err != nil {
+			return err
+		}
+		for i := range fetched {
+			n := fetched[i].Node
+			if _, ok := p.path.Ord(fetched[i].Ref); !ok {
+				continue
+			}
+			p.nodes[n.ID] = &n
+			p.branches[n.ID] = fetched[i].Ref.Branch
+			if hop == maxHops {
+				continue
+			}
+			for _, part := range n.Parts {
+				if img, ok := part.(wire.Image); ok && !img.SourceRef.IsZero() {
+					enqueue(img.SourceRef.Node)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // node is node id when it is on the path, nil when it is not.

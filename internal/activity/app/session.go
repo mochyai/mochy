@@ -117,11 +117,23 @@ func (u GetSessions) Recent(sn store.Snapshot, owner kernel.OwnerID, live []kern
 type BranchAccess struct {
 	db       store.DB
 	sessions GetSessions
+	existing func(store.Snapshot, kernel.OwnerID, []kernel.BranchID) (map[kernel.BranchID]bool, error)
 }
 
 // NewBranchAccess builds a BranchAccess backed by db and sessions.
 func NewBranchAccess(db store.DB, sessions GetSessions) *BranchAccess {
 	return &BranchAccess{db: db, sessions: sessions}
+}
+
+// WithExisting attaches a dedicated batched branch-existence query so
+// FilterExisting skips JSON projection, timestamp parsing, and sorting.
+func (a *BranchAccess) WithExisting(fn func(store.Snapshot, kernel.OwnerID, []kernel.BranchID) (map[kernel.BranchID]bool, error)) *BranchAccess {
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	cp.existing = fn
+	return &cp
 }
 
 // Exists reports whether branch b exists and belongs to owner.
@@ -134,6 +146,49 @@ func (a *BranchAccess) Exists(ctx context.Context, owner kernel.OwnerID, b kerne
 		return err
 	})
 	return found, err
+}
+
+// FilterExisting returns the subset of ids that exist and belong to owner in a
+// single read snapshot.
+func (a *BranchAccess) FilterExisting(ctx context.Context, owner kernel.OwnerID, ids []kernel.BranchID) (map[kernel.BranchID]bool, error) {
+	out := make(map[kernel.BranchID]bool)
+	if a == nil || len(ids) == 0 {
+		return out, nil
+	}
+	err := a.db.Read(ctx, func(_ context.Context, sn store.Snapshot) error {
+		if a.existing != nil {
+			res, err := a.existing(sn, owner, ids)
+			if err != nil {
+				return err
+			}
+			out = res
+			return nil
+		}
+		seen := make(map[kernel.BranchID]struct{}, len(ids))
+		found := make(map[kernel.BranchID]bool, len(ids))
+		for _, id := range ids {
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			e, err := a.sessions.Branch(sn, owner, id)
+			if err != nil {
+				return err
+			}
+			if e != nil {
+				found[id] = true
+			}
+		}
+		out = found
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // TreeExists reports whether tree t has at least one visible session entry

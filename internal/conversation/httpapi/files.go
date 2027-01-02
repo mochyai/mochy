@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -146,43 +145,63 @@ func (h *handler) entryReferences(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	out := make([]entryReferenceJSON, 0, len(refs))
-	titles := make(map[kernel.BranchID]string)
-	visible := make(map[kernel.BranchID]bool)
+	if len(refs) == 0 {
+		writeJSON(w, http.StatusOK, entryReferencesResponseJSON{References: []entryReferenceJSON{}})
+		return
+	}
+	seen := make(map[kernel.BranchID]struct{}, len(refs))
+	branchIDs := make([]kernel.BranchID, 0, len(refs))
 	for _, ref := range refs {
-		vis, checked := visible[ref.BranchID]
-		if !checked {
-			if h.branches != nil {
-				okVis, verr := h.branches.Exists(r.Context(), o, ref.BranchID)
-				if verr == nil {
-					vis = okVis
-				}
-			} else {
-				vis = true
-			}
-			visible[ref.BranchID] = vis
-		}
-		if !vis {
+		if ref.BranchID == "" {
 			continue
 		}
-		title, hasTitle := titles[ref.BranchID]
-		if !hasTitle {
-			title = h.branchTitle(r.Context(), ref.BranchID)
-			titles[ref.BranchID] = title
+		if _, dup := seen[ref.BranchID]; dup {
+			continue
+		}
+		seen[ref.BranchID] = struct{}{}
+		branchIDs = append(branchIDs, ref.BranchID)
+	}
+	var visible map[kernel.BranchID]bool
+	if h.branches != nil {
+		if v, verr := h.branches.FilterExisting(r.Context(), o, branchIDs); verr == nil {
+			visible = v
+		} else {
+			h.log.WarnContext(r.Context(), "conversation/httpapi: filter visible branches", "err", verr)
+			visible = map[kernel.BranchID]bool{}
+		}
+	}
+	visibleIDs := branchIDs
+	if h.branches != nil {
+		visibleIDs = make([]kernel.BranchID, 0, len(visible))
+		for _, id := range branchIDs {
+			if visible[id] {
+				visibleIDs = append(visibleIDs, id)
+			}
+		}
+	}
+	var titles map[kernel.BranchID]string
+	if len(visibleIDs) > 0 {
+		var terr error
+		titles, terr = h.reads.BranchTitles(r.Context(), visibleIDs)
+		if terr != nil {
+			h.log.WarnContext(r.Context(), "conversation/httpapi: load branch titles", "err", terr)
+			titles = map[kernel.BranchID]string{}
+		}
+	}
+	out := make([]entryReferenceJSON, 0, len(refs))
+	for _, ref := range refs {
+		if h.branches != nil && !visible[ref.BranchID] {
+			continue
 		}
 		out = append(out, entryReferenceJSON{
 			TreeID:    ref.RefScope,
 			BranchID:  string(ref.BranchID),
-			Title:     title,
+			Title:     titles[ref.BranchID],
 			NodeID:    string(ref.NodeID),
 			CreatedAt: formatRFC3339(ref.CreatedAt),
 		})
 	}
 	writeJSON(w, http.StatusOK, entryReferencesResponseJSON{References: out})
-}
-
-func (h *handler) branchTitle(ctx context.Context, b kernel.BranchID) string {
-	return h.reads.BranchTitle(ctx, b)
 }
 
 // saveAttachment serves POST /cloud-space/save-attachment: authorizes the

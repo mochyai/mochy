@@ -32,10 +32,9 @@ const mocks = vi.hoisted(() => ({
   downloadCloudContent: vi.fn(),
   fetchAttachmentBlob: vi.fn(),
   saveAttachmentToCloudSpace: vi.fn(),
-  uploadCloudFile: vi.fn(),
+  saveEnvironmentFileToCloudSpace: vi.fn(),
   fetchCloudDownloadTarget: vi.fn(),
   fetchPreviewBlob: vi.fn(),
-  probeEnvFileSize: vi.fn(),
   openPreview: vi.fn(),
 }))
 
@@ -51,7 +50,7 @@ vi.mock('@/features/cloud-space', async (importOriginal) => {
   return {
     ...actual,
     saveAttachmentToCloudSpace: mocks.saveAttachmentToCloudSpace,
-    uploadCloudFile: mocks.uploadCloudFile,
+    saveEnvironmentFileToCloudSpace: mocks.saveEnvironmentFileToCloudSpace,
   }
 })
 vi.mock('@/features/file-preview', async (importOriginal) => {
@@ -60,7 +59,6 @@ vi.mock('@/features/file-preview', async (importOriginal) => {
     ...actual,
     fetchCloudDownloadTarget: mocks.fetchCloudDownloadTarget,
     fetchPreviewBlob: mocks.fetchPreviewBlob,
-    probeEnvFileSize: mocks.probeEnvFileSize,
   }
 })
 
@@ -480,13 +478,15 @@ describe('useFileDeliverableActions', () => {
     containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })]
     await nextTick()
     let saveSignal: AbortSignal | undefined
-    let resolveProbe!: (v: { total: number; empty: boolean }) => void
-    mocks.probeEnvFileSize.mockImplementationOnce((_e, _p, signal?: AbortSignal) => {
-      saveSignal = signal
-      return new Promise((resolve) => {
-        resolveProbe = resolve
-      })
-    })
+    let resolveSave!: (v: unknown) => void
+    mocks.saveEnvironmentFileToCloudSpace.mockImplementationOnce(
+      (_e, _req, signal?: AbortSignal) => {
+        saveSignal = signal
+        return new Promise((resolve) => {
+          resolveSave = resolve
+        })
+      }
+    )
     const saveFile: ImageAttachment = {
       ...envFile,
       name: 'abort-save.txt',
@@ -497,7 +497,16 @@ describe('useFileDeliverableActions', () => {
     containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'stopped' })]
     await nextTick()
     expect(saveSignal?.aborted).toBe(true)
-    resolveProbe({ total: 10, empty: false })
+    resolveSave({
+      id: 'aborted',
+      file_id: 'f-aborted',
+      name: 'abort-save.txt',
+      path: 'Downloads/abort-save.txt',
+      is_dir: false,
+      size: 10,
+      content_type: 'text/plain',
+      created_at: '',
+    })
     await savePromise
 
     clickSpy.mockRestore()
@@ -536,14 +545,10 @@ describe('useFileDeliverableActions', () => {
     const key = deliverableItemKey(envFile)
 
     // Caller A unmounts while Caller B is joined on the same save -> save still completes cleanly!
-    let releaseUpload!: (file: unknown) => void
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 12, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(
-      new Blob(['hello world!'], { type: 'text/markdown' })
-    )
-    mocks.uploadCloudFile.mockReturnValueOnce(
+    let releaseSave!: (file: unknown) => void
+    mocks.saveEnvironmentFileToCloudSpace.mockReturnValueOnce(
       new Promise((resolve) => {
-        releaseUpload = resolve
+        releaseSave = resolve
       })
     )
 
@@ -551,7 +556,7 @@ describe('useFileDeliverableActions', () => {
     const saveB = second.actions.saveToSpace(envFile, `${key}-joiner`)
     await flushPromises()
     first.wrapper.unmount()
-    releaseUpload({
+    releaseSave({
       id: 'saved-1',
       file_id: 'f-saved-1',
       name: 'report (1).md',
@@ -562,9 +567,18 @@ describe('useFileDeliverableActions', () => {
       created_at: '',
     })
     await Promise.all([saveA, saveB])
-    expect(mocks.uploadCloudFile).toHaveBeenCalledWith(expect.any(File), 'Downloads', {
-      conflict: 'rename',
-    })
+    expect(mocks.saveEnvironmentFileToCloudSpace).toHaveBeenCalledWith(
+      'w-1',
+      {
+        path: '/workspace/report.md',
+        destDir: 'Downloads',
+        filename: 'report.md',
+        contentType: 'text/markdown',
+        conflict: 'rename',
+      },
+      expect.any(AbortSignal)
+    )
+    expect(mocks.fetchPreviewBlob).not.toHaveBeenCalled()
     expect(second.actions.canQuote(envFile, key)).toBe(true)
 
     // Same path on a different machine (`w-2`) is NOT falsely marked saved or quotable!
@@ -576,16 +590,16 @@ describe('useFileDeliverableActions', () => {
     // Joiner on a failing save gets error cleanly without unhandled rejection.
     const failFile: ImageAttachment = { ...envFile, name: 'fail.md', envPath: '/workspace/fail.md' }
     const failKey = deliverableItemKey(failFile)
-    let rejectProbe!: (err: unknown) => void
-    mocks.probeEnvFileSize.mockReturnValueOnce(
+    let rejectSave!: (err: unknown) => void
+    mocks.saveEnvironmentFileToCloudSpace.mockReturnValueOnce(
       new Promise((_, reject) => {
-        rejectProbe = reject
+        rejectSave = reject
       })
     )
     const failA = second.actions.saveToSpace(failFile, failKey)
     const failB = second.actions.saveToSpace(failFile, `${failKey}-b`)
     await flushPromises()
-    rejectProbe(
+    rejectSave(
       new ApiClientError({ kind: 'http', status: 404, code: 'file_not_found', message: '' })
     )
     await Promise.all([failA, failB])
@@ -639,8 +653,7 @@ describe('useFileDeliverableActions', () => {
       envStatus: 'online',
     }
     const emptyKey = deliverableItemKey(envFile)
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 0, empty: true })
-    mocks.uploadCloudFile.mockResolvedValueOnce({
+    mocks.saveEnvironmentFileToCloudSpace.mockResolvedValueOnce({
       id: 'saved-empty',
       file_id: 'f-empty',
       name: 'empty.txt',
@@ -652,7 +665,7 @@ describe('useFileDeliverableActions', () => {
     })
     await actions.saveToSpace(envFile, emptyKey)
     expect(mocks.fetchPreviewBlob).not.toHaveBeenCalled()
-    expect(mocks.uploadCloudFile).toHaveBeenCalledTimes(1)
+    expect(mocks.saveEnvironmentFileToCloudSpace).toHaveBeenCalledTimes(1)
 
     const hugeByMeta: ImageAttachment = {
       ...envFile,
@@ -663,29 +676,18 @@ describe('useFileDeliverableActions', () => {
     await actions.saveToSpace(hugeByMeta, deliverableItemKey(hugeByMeta))
     expect(actions.errorByKey.get(deliverableItemKey(hugeByMeta))).toBe('文件超过保存大小限制')
 
-    const hugeByProbe: ImageAttachment = {
+    const hugeByServer: ImageAttachment = {
       ...envFile,
       name: 'probe-huge.bin',
       mimeType: 'application/octet-stream',
       envPath: '/workspace/probe-huge.bin',
     }
-    const probeKey = deliverableItemKey(hugeByProbe)
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: MAX_ENV_SAVE_BYTES + 1, empty: false })
-    await actions.saveToSpace(hugeByProbe, probeKey)
-    expect(actions.errorByKey.get(probeKey)).toBe('文件超过保存大小限制')
-
-    const hugeByBlob: ImageAttachment = {
-      ...envFile,
-      name: 'grew.bin',
-      envPath: '/workspace/grew.bin',
-    }
-    const grewKey = deliverableItemKey(hugeByBlob)
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 10, empty: false })
-    const fakeBigBlob = new Blob(['x'])
-    Object.defineProperty(fakeBigBlob, 'size', { value: MAX_ENV_SAVE_BYTES + 1 })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(fakeBigBlob)
-    await actions.saveToSpace(hugeByBlob, grewKey)
-    expect(actions.errorByKey.get(grewKey)).toBe('文件超过保存大小限制')
+    const probeKey = deliverableItemKey(hugeByServer)
+    mocks.saveEnvironmentFileToCloudSpace.mockRejectedValueOnce(
+      new ApiClientError({ kind: 'http', status: 413, code: 'file_too_large', message: '' })
+    )
+    await actions.saveToSpace(hugeByServer, probeKey)
+    expect(actions.errorByKey.get(probeKey)).toBe('文件过大，超出允许上限')
 
     mocks.fetchPreviewBlob.mockRejectedValueOnce(
       new ApiClientError({
@@ -695,7 +697,7 @@ describe('useFileDeliverableActions', () => {
         message: '',
       })
     )
-    await actions.download(hugeByProbe, probeKey)
+    await actions.download(hugeByServer, probeKey)
     expect(actions.errorByKey.get(probeKey)).toBe('当前环境不支持文件浏览')
 
     containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'stopped' })]
@@ -704,9 +706,9 @@ describe('useFileDeliverableActions', () => {
     actions.preview(envFile, emptyKey)
     expect(openSpy).not.toHaveBeenCalled()
     expect(actions.errorByKey.get(emptyKey)).toBe('所在环境已休眠')
-    await actions.download(hugeByProbe, probeKey)
+    await actions.download(hugeByServer, probeKey)
     expect(actions.errorByKey.get(probeKey)).toBe('所在环境已休眠')
-    await actions.saveToSpace(hugeByProbe, probeKey)
+    await actions.saveToSpace(hugeByServer, probeKey)
     expect(actions.errorByKey.get(probeKey)).toBe('所在环境已休眠')
 
     containerStore.containers = [makeContainer({ id: 'c-1', world_id: 'w-1', state: 'running' })]
@@ -714,7 +716,7 @@ describe('useFileDeliverableActions', () => {
     hostUi.available = true
     const binBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'application/octet-stream' })
     mocks.fetchPreviewBlob.mockResolvedValueOnce(binBlob)
-    actions.activate(hugeByProbe, probeKey)
+    actions.activate(hugeByServer, probeKey)
     await flushPromises()
     expect(mocks.saveOnHost).toHaveBeenCalledWith('probe-huge.bin', binBlob)
 
@@ -733,12 +735,12 @@ describe('useFileDeliverableActions', () => {
     handler.quote?.()
     expect(openSpy).toHaveBeenCalledTimes(1)
 
-    const unsavedEnvHandler = actions.menuHandlerOf(() => hugeByProbe)
+    const unsavedEnvHandler = actions.menuHandlerOf(() => hugeByServer)
     expect(unsavedEnvHandler.canSaveSpace?.()).toBe(true)
     mocks.fetchPreviewBlob.mockResolvedValueOnce(binBlob)
     unsavedEnvHandler.download?.()
     await flushPromises()
-    mocks.probeEnvFileSize.mockRejectedValueOnce(
+    mocks.saveEnvironmentFileToCloudSpace.mockRejectedValueOnce(
       new ApiClientError({ kind: 'http', status: 404, code: 'file_not_found', message: '' })
     )
     unsavedEnvHandler.saveSpace?.()
@@ -750,7 +752,7 @@ describe('useFileDeliverableActions', () => {
     await nextTick()
     expect(actions.canPreview(envFile, emptyKey)).toBe(false)
     expect(actions.canDownload(envFile, emptyKey)).toBe(false)
-    expect(actions.canSaveToSpace(hugeByProbe, probeKey)).toBe(false)
+    expect(actions.canSaveToSpace(hugeByServer, probeKey)).toBe(false)
     wrapper.unmount()
   })
 
@@ -974,9 +976,7 @@ describe('useFileDeliverableActions', () => {
       url: 'https://cdn.test/env-should-omit',
     }
     const envKey = deliverableItemKey(envItem, 0, 'msg-quote-env')
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 5, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['hello'], { type: 'text/plain' }))
-    mocks.uploadCloudFile.mockResolvedValueOnce({
+    mocks.saveEnvironmentFileToCloudSpace.mockResolvedValueOnce({
       id: 'enc-env-saved',
       file_id: 'f-env-saved',
       name: 'out.txt',
@@ -1025,9 +1025,7 @@ describe('useFileDeliverableActions', () => {
     expect(keyMsg1).not.toBe(keyMsg2)
 
     // Save in m-1: m-2 remains unsaved and independently savable.
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['v1'], { type: 'text/markdown' }))
-    mocks.uploadCloudFile.mockResolvedValueOnce({
+    mocks.saveEnvironmentFileToCloudSpace.mockResolvedValueOnce({
       id: 'enc-v1',
       file_id: 'f-v1',
       name: 'report.md',
@@ -1044,9 +1042,7 @@ describe('useFileDeliverableActions', () => {
     expect(actions.canQuote(envFile, keyMsg2)).toBe(false)
 
     // Save v2 in m-2 into Downloads and a third file in Downloads2 to verify folder prefix isolation.
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['v2'], { type: 'text/markdown' }))
-    mocks.uploadCloudFile.mockResolvedValueOnce({
+    mocks.saveEnvironmentFileToCloudSpace.mockResolvedValueOnce({
       id: 'enc-v2',
       file_id: 'f-v2',
       name: 'report (1).md',
@@ -1065,9 +1061,7 @@ describe('useFileDeliverableActions', () => {
       envPath: '/workspace/keep.md',
     }
     const keyKeep = deliverableItemKey(otherFile, 0, 'm-3')
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['keep'], { type: 'text/markdown' }))
-    mocks.uploadCloudFile.mockResolvedValueOnce({
+    mocks.saveEnvironmentFileToCloudSpace.mockResolvedValueOnce({
       id: 'enc-keep',
       file_id: 'f-keep',
       name: 'keep.md',
@@ -1236,9 +1230,7 @@ describe('useFileDeliverableActions', () => {
     expect(card2Handler?.canSaveSpace?.()).toBe(true)
     expect(inline2Handler?.canSaveSpace?.()).toBe(true)
 
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['ok'], { type: 'text/markdown' }))
-    mocks.uploadCloudFile.mockResolvedValueOnce({
+    mocks.saveEnvironmentFileToCloudSpace.mockResolvedValueOnce({
       id: 'enc-sum-1',
       file_id: 'f-sum-1',
       name: 'summary.md',
@@ -1290,7 +1282,7 @@ describe('useFileDeliverableActions', () => {
     const key1 = deliverableItemKey(envFile, 0, 'msg-a')
     const key2 = deliverableItemKey(envFile, 0, 'msg-b')
 
-    let resolveUpload!: (res: {
+    let resolveSave!: (res: {
       id: string
       file_id: string
       name: string
@@ -1300,19 +1292,17 @@ describe('useFileDeliverableActions', () => {
       content_type: string
       created_at: string
     }) => void
-    mocks.probeEnvFileSize.mockResolvedValueOnce({ total: 4, empty: false })
-    mocks.fetchPreviewBlob.mockResolvedValueOnce(new Blob(['data'], { type: 'text/plain' }))
-    mocks.uploadCloudFile.mockImplementationOnce(
+    mocks.saveEnvironmentFileToCloudSpace.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          resolveUpload = resolve
+          resolveSave = resolve
         })
     )
 
     const p1 = actions.saveToSpace(envFile, key1)
     await flushPromises()
     const p2 = actions.saveToSpace(envFile, key2)
-    resolveUpload({
+    resolveSave({
       id: 'enc-shared',
       file_id: 'f_shared_1',
       name: 'shared.txt',

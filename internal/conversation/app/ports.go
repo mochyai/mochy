@@ -183,6 +183,7 @@ type ImportRepo interface {
 // CAS, and reports whether it did.
 type MetaRepo interface {
 	Get(ctx context.Context, b kernel.BranchID) (domain.BranchMeta, error)
+	Titles(ctx context.Context, ids []kernel.BranchID) (map[kernel.BranchID]string, error)
 	Insert(ctx context.Context, m domain.BranchMeta) error
 	Save(ctx context.Context, m domain.BranchMeta) error
 	AutoTitle(ctx context.Context, b kernel.BranchID, t domain.Title) (bool, error)

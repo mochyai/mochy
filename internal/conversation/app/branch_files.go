@@ -132,7 +132,7 @@ func (s *Service) ListBranchFiles(ctx context.Context, owner kernel.OwnerID, b k
 		}
 	}
 
-	var statuses map[string]filesapp.BranchAttachmentStatus
+	var statuses []filesapp.BranchAttachmentStatus
 	if refs != nil && len(queries) > 0 {
 		statuses, err = refs.ResolveBranchAttachments(ctx, owner, queries, includeSpace)
 		if err != nil {
@@ -141,9 +141,10 @@ func (s *Service) ListBranchFiles(ctx context.Context, owner kernel.OwnerID, b k
 	}
 
 	out := make([]BranchFile, 0, len(items))
-	for _, it := range items {
+	for i, it := range items {
 		bf := it.file
-		if st, ok := statuses[it.refID]; ok {
+		if i < len(statuses) {
+			st := statuses[i]
 			bf.Deleted = st.Deleted
 			if !st.Deleted && st.SpacePath != "" {
 				bf.Path = st.SpacePath

@@ -16,13 +16,12 @@ import {
   cloudEntryKey,
   onCloudEntryDeleted,
   saveAttachmentToCloudSpace,
-  uploadCloudFile,
+  saveEnvironmentFileToCloudSpace,
 } from '@/features/cloud-space'
 import {
   fetchCloudDownloadTarget,
   fetchPreviewBlob,
   normalizePreviewKind,
-  probeEnvFileSize,
   useFilePreviewStore,
 } from '@/features/file-preview'
 import { bumpFileSpaceTree } from '@/components/cloud-space/fileSpaceState'
@@ -541,36 +540,17 @@ export function useFileDeliverableActions(options: {
           if (item.size !== undefined && item.size > MAX_ENV_SAVE_BYTES) {
             return { ok: false, message: t('deliverable.errSaveTooLarge') }
           }
-          const probed = await probeEnvFileSize(live.envId, live.absPath, signal)
-          if (signal.aborted) return { ok: false, aborted: true, message: '' }
-          if (probed.total > MAX_ENV_SAVE_BYTES) {
-            return { ok: false, message: t('deliverable.errSaveTooLarge') }
-          }
-          const blob = probed.empty
-            ? new Blob([], { type: item.mimeType || 'application/octet-stream' })
-            : await fetchPreviewBlob(
-                {
-                  source: 'container',
-                  id: dedupeKey,
-                  containerId: live.envId,
-                  name: baseName,
-                  path: live.absPath,
-                  size: probed.total,
-                  contentType: item.mimeType || 'application/octet-stream',
-                  previewKind: 'unsupported',
-                  previewable: false,
-                },
-                true,
-                signal
-              )
-          if (signal.aborted) return { ok: false, aborted: true, message: '' }
-          if (blob.size > MAX_ENV_SAVE_BYTES) {
-            return { ok: false, message: t('deliverable.errSaveTooLarge') }
-          }
-          const file = new File([blob], baseName, {
-            type: blob.type || item.mimeType || 'application/octet-stream',
-          })
-          const saved = await uploadCloudFile(file, 'Downloads', { conflict: 'rename' })
+          const saved = await saveEnvironmentFileToCloudSpace(
+            live.envId,
+            {
+              path: live.absPath,
+              destDir: 'Downloads',
+              filename: baseName,
+              contentType: item.mimeType || undefined,
+              conflict: 'rename',
+            },
+            signal
+          )
           if (signal.aborted) return { ok: false, aborted: true, message: '' }
           const fid = cloudEntryKey(saved)
           const savedName = saved.name || baseName

@@ -71,7 +71,7 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 }
 
 func (s *stack) branchAccess() *actapp.BranchAccess {
-	return actapp.NewBranchAccess(s.DB, actapp.NewGetSessions(s.Activity.SessionEntries))
+	return actapp.NewBranchAccess(s.DB, actapp.NewGetSessions(s.Activity.SessionEntries)).WithExisting(s.Activity.ExistingBranches)
 }
 
 func (s *stack) registerInbox(mux *http.ServeMux) {
@@ -139,6 +139,10 @@ func (s *stack) registerConversation(mux *http.ServeMux) {
 
 func (s *stack) registerEnvironment(mux *http.ServeMux) {
 	machines, access := s.Machine.Service, s.branchAccess()
+	var space *filesapp.Space
+	if !s.disableCloudSpace {
+		space = s.Files.Space
+	}
 	envhttp.Register(mux, envhttp.UseCases{
 		GetBranchEnv:  envapp.NewGetBranchEnv(s.Env, access, machines),
 		SetFocus:      envapp.NewSetFocus(s.Env, access).WithLifecycle(s.Lifecycle),
@@ -150,6 +154,7 @@ func (s *stack) registerEnvironment(mux *http.ServeMux) {
 		Default:       envapp.NewOwnerDefault(s.Env, machines, s.sandbox, s.Clock),
 		NotFound:      store.ErrNotFound,
 		Environments:  s.Environments,
+		Space:         space,
 		Previews:      s.Previews,
 		UploadLimit:   s.upload,
 		Log:           slog.Default(),

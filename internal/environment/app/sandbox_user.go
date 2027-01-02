@@ -262,6 +262,18 @@ func (h *heldBrowser) ListFiles(ctx context.Context, path string, scanLimit int)
 }
 
 func (h *heldBrowser) OpenFile(ctx context.Context, path string) (execenv.BrowseFile, error) {
+	return h.openWithHold(ctx, func() (execenv.BrowseFile, error) {
+		return h.b.OpenFile(ctx, path)
+	})
+}
+
+func (h *heldBrowser) OpenFileRange(ctx context.Context, path string, offset, length int64) (execenv.BrowseFile, error) {
+	return h.openWithHold(ctx, func() (execenv.BrowseFile, error) {
+		return h.b.OpenFileRange(ctx, path, offset, length)
+	})
+}
+
+func (h *heldBrowser) openWithHold(ctx context.Context, open func() (execenv.BrowseFile, error)) (execenv.BrowseFile, error) {
 	hold := domain.Hold{
 		WorldID:       h.worldID,
 		HoldKey:       "io:file:" + randomHex(8),
@@ -272,7 +284,7 @@ func (h *heldBrowser) OpenFile(ctx context.Context, path string) (execenv.Browse
 	if _, err := h.lc.AcquireHold(ctx, h.worldID, hold); err != nil {
 		return execenv.BrowseFile{}, err
 	}
-	f, err := h.b.OpenFile(ctx, path)
+	f, err := open()
 	if err != nil {
 		if _, rerr := h.lc.ReleaseHold(ctx, h.worldID, hold.HoldKey, hold.AttemptID); rerr != nil {
 			h.lc.log.WarnContext(context.WithoutCancel(ctx), "environment: release browser open hold failed", "world_id", h.worldID, "err", rerr)

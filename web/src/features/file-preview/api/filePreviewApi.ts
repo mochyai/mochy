@@ -263,44 +263,6 @@ export const envFileContentUrl = (envId: string, absPath: string): string =>
     previewable: false,
   })
 
-/** Sends a 1-byte Range probe (with download=1) to verify environment file size before buffering. */
-export const probeEnvFileSize = async (
-  envId: string,
-  absPath: string,
-  signal?: AbortSignal
-): Promise<{ total: number; empty: boolean }> => {
-  const file: PreviewFile = {
-    source: 'container',
-    id: `${envId}:${absPath}`,
-    containerId: envId,
-    name: absPath.split('/').pop() || 'file',
-    path: absPath,
-    size: -1,
-    contentType: 'application/octet-stream',
-    previewKind: 'unsupported',
-    previewable: false,
-  }
-  try {
-    const response: AxiosResponse<ArrayBuffer> = await chatApiClient.get<ArrayBuffer>(
-      contentPath(file),
-      {
-        signal,
-        params: contentParams(file, true),
-        responseType: 'arraybuffer',
-        headers: { Range: 'bytes=0-0' },
-      }
-    )
-    const { total } = parseContentRange(response, 0)
-    return { total, empty: total === 0 }
-  } catch (error) {
-    const normalized = normalizeApiError(error)
-    if (normalized.status === 416 || normalized.code === 'range_not_satisfiable') {
-      return { total: 0, empty: true }
-    }
-    throw normalized
-  }
-}
-
 const parseContentRange = (
   response: AxiosResponse<ArrayBuffer>,
   requestedStart: number,

@@ -20,6 +20,16 @@ func (r metas) Get(_ context.Context, b kernel.BranchID) (domain.BranchMeta, err
 	return domain.RestoreMeta(s), nil
 }
 
+func (r metas) Titles(_ context.Context, ids []kernel.BranchID) (map[kernel.BranchID]string, error) {
+	out := make(map[kernel.BranchID]string, len(ids))
+	for _, b := range ids {
+		if s, ok := r.st.metas[b]; ok && s.Title != nil {
+			out[b] = s.Title.Text
+		}
+	}
+	return out, nil
+}
+
 func (r metas) Insert(_ context.Context, m domain.BranchMeta) error {
 	if _, ok := r.st.metas[m.Branch()]; !ok {
 		r.st.metas[m.Branch()] = m.Snapshot()

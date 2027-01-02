@@ -6,15 +6,24 @@ package docker
 // resolves links one segment at a time.
 
 import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
+	"path"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	sandboxhelper "github.com/mochyai/mochy/internal/environment/sandbox/helper"
 	"github.com/mochyai/mochy/internal/environment/sandbox/posix"
@@ -175,3 +184,197 @@ type notFoundErr struct{}
 
 func (notFoundErr) Error() string { return "Could not find the file /missing in container c1" }
 func (notFoundErr) NotFound()     {}
+
+type rangeDockerAPI struct {
+	*fakeDockerAPI
+	dirs      map[string]bool
+	files     map[string][]byte
+	mtimes    map[string]time.Time
+	copyCalls int
+}
+
+func (r *rangeDockerAPI) ContainerStatPath(ctx context.Context, cid string, opts client.ContainerStatPathOptions) (client.ContainerStatPathResult, error) {
+	r.mu.Lock()
+	if r.dirs[opts.Path] {
+		r.mu.Unlock()
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(opts.Path), Mode: fs.ModeDir | 0o755}}, nil
+	}
+	if b, ok := r.files[opts.Path]; ok {
+		mt := r.mtimes[opts.Path]
+		r.mu.Unlock()
+		return client.ContainerStatPathResult{Stat: container.PathStat{Name: path.Base(opts.Path), Mode: 0o644, Size: int64(len(b)), Mtime: mt}}, nil
+	}
+	r.mu.Unlock()
+	return r.fakeDockerAPI.ContainerStatPath(ctx, cid, opts)
+}
+
+func (r *rangeDockerAPI) CopyFromContainer(_ context.Context, _ string, opts client.CopyFromContainerOptions) (client.CopyFromContainerResult, error) {
+	r.mu.Lock()
+	r.copyCalls++
+	b, ok := r.files[opts.SourcePath]
+	mt := r.mtimes[opts.SourcePath]
+	r.mu.Unlock()
+	if !ok {
+		return client.CopyFromContainerResult{}, notFoundErr{}
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	_ = tw.WriteHeader(&tar.Header{Name: path.Base(opts.SourcePath), Mode: 0o644, Size: int64(len(b)), ModTime: mt}) // in-memory buffer write
+	_, _ = tw.Write(b)                                                                                               // in-memory buffer write
+	_ = tw.Close()                                                                                                   // in-memory buffer write
+	return client.CopyFromContainerResult{Content: io.NopCloser(&buf)}, nil
+}
+
+func TestOpenFileRange_HelperFastPathAndFallback(t *testing.T) {
+	payload := bytes.Repeat([]byte("abcdefghij012345"), 4096) // 64 KiB
+	mod := time.Unix(1_700_000_000, 0).UTC()
+	api := &rangeDockerAPI{
+		fakeDockerAPI: newFakeDockerAPI(),
+		dirs:          map[string]bool{"/tmp": true},
+		files:         map[string][]byte{"/tmp/big.bin": payload},
+		mtimes:        map[string]time.Time{"/tmp/big.bin": mod},
+	}
+	cid := "cid-range-1234567890"
+	api.containers[cid] = &fakeContainer{id: cid, name: "s", status: "running", running: true, owner: "o1", image: "debian:bookworm-slim"}
+
+	var sliceCalls int
+	var failSlice bool
+	api.execHandler = func(_ string, opts client.ExecCreateOptions, _ []byte) ([]byte, []byte, int) {
+		if len(opts.Cmd) == 5 && opts.Cmd[0] == sandboxhelper.HelperBinPath && opts.Cmd[1] == "slice" {
+			sliceCalls++
+			if failSlice {
+				return nil, []byte("unknown subcommand"), 2
+			}
+			off, _ := strconv.ParseInt(opts.Cmd[3], 10, 64)
+			ln, _ := strconv.ParseInt(opts.Cmd[4], 10, 64)
+			data := api.files[opts.Cmd[2]]
+			var chunk []byte
+			if off < int64(len(data)) {
+				end := min(off+ln, int64(len(data)))
+				chunk = data[off:end]
+			}
+			hdr, _ := json.Marshal(sandboxhelper.SliceHeader{Size: int64(len(data)), ModNanos: mod.UnixNano(), Length: int64(len(chunk))})
+			return append(append(hdr, '\n'), chunk...), nil, 0
+		}
+		return nil, nil, 0
+	}
+
+	p := newProvider(api, Config{HelperDir: stageFakeHelperDir(t)}, slog.New(slog.DiscardHandler))
+	w := &world{p: p, id: cid, ref: execenv.Ref{Provider: "docker", Handle: cid}}
+
+	// 1. Bounded range with helper uses mochy-helper slice with 0 CopyFromContainer calls.
+	bf, err := w.OpenFileRange(t.Context(), "/tmp/big.bin", 1024, 515)
+	if err != nil {
+		t.Fatalf("OpenFileRange(helper): %v", err)
+	}
+	got, err := io.ReadAll(bf)
+	if cerr := bf.Close(); err != nil || cerr != nil {
+		t.Fatalf("read/close = %v / %v", err, cerr)
+	}
+	if !bytes.Equal(got, payload[1024:1539]) || bf.Entry.Size != int64(len(payload)) || !bf.Entry.ModTime.Equal(mod) {
+		t.Fatalf("helper slice mismatch: len=%d entry=%+v", len(got), bf.Entry)
+	}
+	if sliceCalls != 1 || api.copyCalls != 0 {
+		t.Fatalf("sliceCalls=%d copyCalls=%d, want 1 and 0", sliceCalls, api.copyCalls)
+	}
+
+	// 2. Full stream (length < 0) bypasses helper and streams via CopyFromContainer.
+	bfFull, err := w.OpenFileRange(t.Context(), "/tmp/big.bin", 0, -1)
+	if err != nil {
+		t.Fatalf("OpenFileRange(full): %v", err)
+	}
+	gotFull, err := io.ReadAll(bfFull)
+	if cerr := bfFull.Close(); err != nil || cerr != nil {
+		t.Fatalf("full read/close = %v / %v", err, cerr)
+	}
+	if !bytes.Equal(gotFull, payload) || sliceCalls != 1 || api.copyCalls != 1 {
+		t.Fatalf("full: len=%d sliceCalls=%d copyCalls=%d", len(gotFull), sliceCalls, api.copyCalls)
+	}
+
+	// 3. Legacy helper exit with "unknown subcommand" falls back seamlessly and caches NoSlice so subsequent reads skip exec.
+	failSlice = true
+	bfFb, err := w.OpenFileRange(t.Context(), "/tmp/big.bin", 4096, 256)
+	if err != nil {
+		t.Fatalf("OpenFileRange(fallback): %v", err)
+	}
+	gotFb, err := io.ReadAll(bfFb)
+	if cerr := bfFb.Close(); err != nil || cerr != nil {
+		t.Fatalf("fallback read/close = %v / %v", err, cerr)
+	}
+	if !bytes.Equal(gotFb, payload[4096:4352]) || sliceCalls != 2 || api.copyCalls != 2 {
+		t.Fatalf("fallback: len=%d sliceCalls=%d copyCalls=%d", len(gotFb), sliceCalls, api.copyCalls)
+	}
+	bfFb2, err := w.OpenFileRange(t.Context(), "/tmp/big.bin", 4096, 128)
+	if err != nil {
+		t.Fatalf("OpenFileRange(cached NoSlice): %v", err)
+	}
+	gotFb2, err := io.ReadAll(bfFb2)
+	if cerr := bfFb2.Close(); err != nil || cerr != nil {
+		t.Fatalf("cached NoSlice read/close = %v / %v", err, cerr)
+	}
+	if !bytes.Equal(gotFb2, payload[4096:4224]) || sliceCalls != 2 || api.copyCalls != 3 {
+		t.Fatalf("cached NoSlice: sliceCalls=%d copyCalls=%d, want 2 and 3", sliceCalls, api.copyCalls)
+	}
+
+	// 4. Helper unavailable (empty HelperDir and removed staged binary) falls back cleanly.
+	failSlice = false
+	delete(api.copiedFiles, sandboxhelper.HelperBinPath)
+	pNoHelper := newProvider(api, Config{HelperDir: t.TempDir()}, slog.New(slog.DiscardHandler))
+	wNoHelper := &world{p: pNoHelper, id: cid, ref: execenv.Ref{Provider: "docker", Handle: cid}}
+	bfNoH, err := wNoHelper.OpenFileRange(t.Context(), "/tmp/big.bin", 100, 50)
+	if err != nil {
+		t.Fatalf("OpenFileRange(no helper): %v", err)
+	}
+	gotNoH, err := io.ReadAll(bfNoH)
+	if cerr := bfNoH.Close(); err != nil || cerr != nil {
+		t.Fatalf("no helper read/close = %v / %v", err, cerr)
+	}
+	if !bytes.Equal(gotNoH, payload[100:150]) || api.copyCalls != 4 {
+		t.Fatalf("no helper: len=%d copyCalls=%d", len(gotNoH), api.copyCalls)
+	}
+
+	// 5. Zero-length and out-of-bounds reads short-circuit before calling mochy-helper slice or CopyFromContainer.
+	for _, tc := range []struct{ off, len int64 }{{0, 0}, {int64(len(payload)), 10}} {
+		bfEmpty, err := w.OpenFileRange(t.Context(), "/tmp/big.bin", tc.off, tc.len)
+		if err != nil {
+			t.Fatalf("OpenFileRange(%d, %d): %v", tc.off, tc.len, err)
+		}
+		gotEmpty, err := io.ReadAll(bfEmpty)
+		if cerr := bfEmpty.Close(); err != nil || cerr != nil {
+			t.Fatalf("empty read/close = %v / %v", err, cerr)
+		}
+		if len(gotEmpty) != 0 || bfEmpty.Entry.Size != int64(len(payload)) || !bfEmpty.Entry.ModTime.Equal(mod) {
+			t.Fatalf("empty(%d, %d): len=%d entry=%+v", tc.off, tc.len, len(gotEmpty), bfEmpty.Entry)
+		}
+	}
+	if sliceCalls != 2 || api.copyCalls != 4 {
+		t.Fatalf("short-circuit executed slice or copy: sliceCalls=%d copyCalls=%d, want 2 and 4", sliceCalls, api.copyCalls)
+	}
+
+	// 6. Concurrent replacement (zero stModTime, same size, changed ModNanos between sniff and range) is detected.
+	api.files["/tmp/zero-mod.txt"] = []byte("0123456789")
+	api.mtimes["/tmp/zero-mod.txt"] = time.Time{}
+	wFresh := &world{p: newProvider(api, Config{HelperDir: stageFakeHelperDir(t)}, slog.New(slog.DiscardHandler)), id: cid, ref: execenv.Ref{Provider: "docker", Handle: cid}}
+	origExec := api.execHandler
+	mod = time.Unix(1_700_000_001, 0).UTC()
+	bf1, err := wFresh.OpenFileRange(t.Context(), "/tmp/zero-mod.txt", 0, 4)
+	if err != nil {
+		t.Fatalf("zero-mod first open: %v", err)
+	}
+	_ = bf1.Close()
+	mod = time.Unix(1_700_000_005, 0).UTC()
+	bf2, err := wFresh.OpenFileRange(t.Context(), "/tmp/zero-mod.txt", 4, 4)
+	if err != nil {
+		t.Fatalf("zero-mod second open: %v", err)
+	}
+	_ = bf2.Close()
+	if bf1.Entry.ModTime.Equal(bf2.Entry.ModTime) {
+		t.Fatalf("zero-mod ModTime did not reflect replacement: %v == %v", bf1.Entry.ModTime, bf2.Entry.ModTime)
+	}
+	api.execHandler = origExec
+
+	// 7. Negative offset rejected.
+	if _, err := w.OpenFileRange(t.Context(), "/tmp/big.bin", -1, 10); err == nil {
+		t.Fatal("want error for negative offset")
+	}
+}

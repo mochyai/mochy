@@ -19,6 +19,7 @@ type WriteRequest struct {
 	Path      domain.Path
 	Data      []byte
 	Body      io.ReadSeeker
+	measured  *measuredStream
 	MediaType string
 	// Expected is the entry's present token; "" requires the path empty.
 	Expected domain.EntryToken
@@ -107,9 +108,21 @@ func (u *WriteEntry) stage(ctx context.Context, r WriteRequest, readExisting boo
 	if err := u.cfg.grants.CanWrite(r.Actor, r.Actor.Owner, r.Path); err != nil {
 		return nil, err
 	}
-	stream, err := measureUpload(r.Body, r.Data, u.cfg.limits.MaxSize(domain.UseEntry))
-	if err != nil {
-		return nil, err
+	maxSize := u.cfg.limits.MaxSize(domain.UseEntry)
+	var (
+		stream *measuredStream
+		err    error
+	)
+	if r.measured != nil {
+		if r.measured.Size > maxSize {
+			return nil, fmt.Errorf("%w: more than %d bytes", domain.ErrTooLarge, maxSize)
+		}
+		stream = r.measured
+	} else {
+		stream, err = measureUpload(r.Body, r.Data, maxSize)
+		if err != nil {
+			return nil, err
+		}
 	}
 	d := domain.Declared{Size: stream.Size, Hash: stream.Hash, MD5: stream.MD5, MediaType: r.MediaType}
 	o, err := domain.NewPending(r.Actor.Owner, domain.UseEntry, d, r.Path, u.clock.Now(), u.cfg.limits)
