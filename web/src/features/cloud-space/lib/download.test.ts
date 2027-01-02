@@ -30,7 +30,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const path = '/api/cloud-space/files/f%2F1/content?download=1'
+const contentPath = '/api/cloud-space/files/f%2F1/content?download=1'
+const downloadPath = '/api/cloud-space/files/f%2F1/download'
 const clickSpy = () => vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
 describe('downloadCloudFile', () => {
@@ -41,74 +42,22 @@ describe('downloadCloudFile', () => {
     expect(api.saveOnHost).not.toHaveBeenCalled()
   })
 
-  it('triggers a direct browser download when signing returns a direct URL', async () => {
-    api.getCloudFileDownloadUrl.mockResolvedValue({
-      url: 'https://storage.example.test/bucket/obj?sig=1',
-      expires_in: 300,
-      mode: 'direct',
-    })
+  it('triggers a synchronous browser navigation to /download without calling download-url', async () => {
     const click = clickSpy()
     const get = vi.spyOn(chatApiClient, 'get').mockRejectedValue(new Error('unnecessary read'))
-    await downloadCloudFile('f/1', 'report.pdf')
-    expect(api.getCloudFileDownloadUrl).toHaveBeenCalledWith('f/1')
+    const promise = downloadCloudFile('f/1', 'report.pdf')
+    // Click must fire synchronously before any microtask/await.
+    expect(click).toHaveBeenCalledOnce()
+    await promise
+    expect(api.getCloudFileDownloadUrl).not.toHaveBeenCalled()
     expect(api.openOnHost).not.toHaveBeenCalled()
     expect(get).not.toHaveBeenCalled()
-    expect(click).toHaveBeenCalledOnce()
     const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement
     expect(anchor.getAttribute('download')).toBe('report.pdf')
-    expect(anchor.href).toBe('https://storage.example.test/bucket/obj?sig=1')
+    expect(anchor.href).toBe(new URL(getRuntimeApiUrl(downloadPath), window.location.href).href)
     expect(anchor.rel).toBe('noopener noreferrer')
     expect(anchor.isConnected).toBe(false)
   })
-
-  it.each(['proxy', 'expired', 'network'])(
-    'falls back to the authenticated content stream in a browser when signing is %s',
-    async (issue) => {
-      if (issue === 'proxy') {
-        api.getCloudFileDownloadUrl.mockResolvedValue({
-          url: '/api/blob/f1?sig=1',
-          expires_in: 300,
-          mode: 'proxy',
-        })
-      } else if (issue === 'expired') {
-        api.getCloudFileDownloadUrl.mockResolvedValue({
-          url: 'https://storage.example.test/bucket/obj?sig=1',
-          expires_in: 0,
-          mode: 'direct',
-        })
-      } else {
-        api.getCloudFileDownloadUrl.mockRejectedValueOnce(new TypeError('offline'))
-      }
-      const click = clickSpy()
-      const get = vi.spyOn(chatApiClient, 'get').mockRejectedValue(new Error('unnecessary read'))
-      await downloadCloudFile('f/1', 'report.pdf')
-      expect(get).not.toHaveBeenCalled()
-      expect(click).toHaveBeenCalledOnce()
-      const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement
-      expect(anchor.getAttribute('download')).toBe('report.pdf')
-      expect(anchor.href).toBe(new URL(getRuntimeApiUrl(path), window.location.href).href)
-      expect(anchor.isConnected).toBe(false)
-    }
-  )
-
-  it.each([
-    ['unauthorized', 401],
-    ['forbidden', 403],
-    ['http', 404],
-    ['http', 410],
-  ] as const)(
-    'never falls back on HTTP %s (%d) from download-url in a browser',
-    async (kind, status) => {
-      const click = clickSpy()
-      const get = vi.spyOn(chatApiClient, 'get').mockRejectedValue(new Error('unexpected read'))
-      api.getCloudFileDownloadUrl.mockRejectedValueOnce(
-        new ApiClientError({ kind, status, message: `status ${status}` })
-      )
-      await expect(downloadCloudFile('f/1', 'report.pdf')).rejects.toThrow(`status ${status}`)
-      expect(get).not.toHaveBeenCalled()
-      expect(click).not.toHaveBeenCalled()
-    }
-  )
 
   it.each(['offline', 'expired', 'invalid'])(
     'saves on the host when signing is %s',
@@ -124,12 +73,12 @@ describe('downloadCloudFile', () => {
       const get = vi.spyOn(chatApiClient, 'get').mockResolvedValue({ data: blob })
       await downloadCloudFile('f/1', 'report.pdf')
       expect(api.openOnHost).not.toHaveBeenCalled()
-      expect(get.mock.calls).toEqual([[path, { responseType: 'blob' }]])
+      expect(get.mock.calls).toEqual([[contentPath, { responseType: 'blob' }]])
       expect(api.saveOnHost.mock.calls).toEqual([['report.pdf', blob]])
     }
   )
 
-  it('stops on cancellation or denial when asking for a signed link', async () => {
+  it('stops on cancellation or denial when asking for a signed link on host', async () => {
     hostUi.available = true
     const get = vi.spyOn(chatApiClient, 'get').mockRejectedValue(new Error('unexpected read'))
     api.getCloudFileDownloadUrl.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'))
@@ -142,18 +91,71 @@ describe('downloadCloudFile', () => {
     expect(api.openOnHost).not.toHaveBeenCalled()
   })
 
-  it('keeps header authentication on fallback reads when signing returns proxy mode', async () => {
+  it('uses direct presigned anchor download for custom Authorization header clients when target is direct', async () => {
     chatApiClient.defaults.headers.common.Authorization = 'Bearer test-api-only'
-    api.getCloudFileDownloadUrl.mockResolvedValue({
-      url: '/api/blob/f1?sig=1',
+    api.getCloudFileDownloadUrl.mockResolvedValueOnce({
+      url: 'https://storage.example.com/bucket/report.pdf?sig=1',
+      mode: 'direct',
       expires_in: 60,
-      mode: 'proxy',
     })
     const click = clickSpy()
-    const get = vi.spyOn(chatApiClient, 'get').mockRejectedValue(new Error('unavailable'))
-    await expect(downloadCloudFile('f/1', 'report.pdf')).rejects.toThrow('unavailable')
-    expect(get.mock.calls).toEqual([[path, { responseType: 'blob' }]])
-    expect(click).not.toHaveBeenCalled()
+    const get = vi.spyOn(chatApiClient, 'get').mockRejectedValue(new Error('unexpected blob read'))
+    await downloadCloudFile('f/1', 'report.pdf')
+    expect(api.getCloudFileDownloadUrl).toHaveBeenCalledWith('f/1')
+    expect(get).not.toHaveBeenCalled()
+    expect(click).toHaveBeenCalledOnce()
+    const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement
+    expect(anchor.href).toBe('https://storage.example.com/bucket/report.pdf?sig=1')
+    expect(anchor.getAttribute('download')).toBe('report.pdf')
+  })
+
+  it('falls back to authenticated blob download for custom Authorization header clients on proxy or transient sign failure, and never falls back on 401/403/404/410', async () => {
+    chatApiClient.defaults.headers.common.Authorization = 'Bearer test-api-only'
+    const blob = new Blob(['proxy-data'])
+    const click = clickSpy()
+    const prevCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+    const prevRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => 'blob:custom-auth'),
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    })
+    try {
+      const get = vi.spyOn(chatApiClient, 'get').mockResolvedValue({ data: blob })
+
+      // Proxy mode falls back to authenticated blob fetch.
+      api.getCloudFileDownloadUrl.mockResolvedValueOnce({
+        url: '/api/cloud-space/files/f%2F1/content',
+        mode: 'proxy',
+        expires_in: 60,
+      })
+      await downloadCloudFile('f/1', 'report.pdf')
+      expect(get.mock.calls).toEqual([[contentPath, { responseType: 'blob' }]])
+      expect(click).toHaveBeenCalledOnce()
+
+      // 401/403/404/410 errors rethrow without falling back to /content.
+      get.mockClear()
+      for (const err of [
+        new ApiClientError({ kind: 'unauthorized', status: 401, message: 'unauthorized' }),
+        new ApiClientError({ kind: 'forbidden', status: 403, message: 'denied' }),
+        new ApiClientError({ kind: 'http', status: 404, message: 'missing' }),
+        new ApiClientError({ kind: 'http', status: 410, message: 'gone' }),
+      ]) {
+        api.getCloudFileDownloadUrl.mockRejectedValueOnce(err)
+        await expect(downloadCloudFile('f/1', 'report.pdf')).rejects.toThrow(err.message)
+      }
+      expect(get).not.toHaveBeenCalled()
+    } finally {
+      if (prevCreate) Object.defineProperty(URL, 'createObjectURL', prevCreate)
+      else Reflect.deleteProperty(URL, 'createObjectURL')
+      if (prevRevoke) Object.defineProperty(URL, 'revokeObjectURL', prevRevoke)
+      else Reflect.deleteProperty(URL, 'revokeObjectURL')
+    }
   })
 
   it('keeps an authenticated download inside the app when opening the signed URL fails', async () => {
@@ -164,7 +166,7 @@ describe('downloadCloudFile', () => {
     api.saveOnHost.mockRejectedValue(new Error('disk full'))
     await expect(downloadCloudFile('f/1', 'notes.txt')).rejects.toThrow('disk full')
     expect(api.openOnHost.mock.calls).toEqual([[`${window.location.origin}/files/f1?sig=1`]])
-    expect(get.mock.calls).toEqual([[path, { responseType: 'blob' }]])
+    expect(get.mock.calls).toEqual([[contentPath, { responseType: 'blob' }]])
     expect(api.saveOnHost.mock.calls).toEqual([['notes.txt', blob]])
   })
 })

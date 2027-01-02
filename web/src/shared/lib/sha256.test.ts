@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sha256File, sha256Hex } from './sha256'
+import { createSha256Hasher, sha256File, sha256Hex } from './sha256'
 
 describe('sha256Hex', () => {
   it('matches standard FIPS 180-4 test vectors', () => {
@@ -29,6 +29,23 @@ describe('sha256Hex', () => {
     expect(sha256Hex('🚀🎉\nline2')).toBe(
       '5000d92461f42d8a4c22338d889498fea18af6040ffb628f5fd6704e3e30f3b2'
     )
+  })
+
+  it('streams incremental chunks across arbitrary block boundaries identically to one-shot sha256Hex', () => {
+    const encoder = new TextEncoder()
+    const payload = 'abcdefghij'.repeat(13) + 'tail'
+    const bytes = encoder.encode(payload)
+    const hasher = createSha256Hasher()
+    for (const [start, end] of [
+      [0, 3],
+      [3, 63],
+      [63, 64],
+      [64, 127],
+      [127, bytes.length],
+    ] as const) {
+      hasher.update(bytes.subarray(start, end))
+    }
+    expect(hasher.digest()).toBe(sha256Hex(payload))
   })
 })
 

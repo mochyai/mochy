@@ -117,6 +117,11 @@ export const getRuntimeApiOrigin = (): string => runtimeApiOrigin
 
 export const getRuntimeApiUrl = (path: string): string => `${runtimeApiOrigin}${path}`
 
+export const hasCustomAuthHeader = (): boolean => {
+  const { common, get } = chatApiClient.defaults.headers
+  return Object.keys({ ...common, ...get }).some((key) => key.toLowerCase() === 'authorization')
+}
+
 export const getRuntimeWebSocketUrl = (path: string): string => {
   const base = runtimeApiOrigin || window.location.origin
   const url = new URL(path, base)

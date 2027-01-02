@@ -8,12 +8,11 @@ import {
 } from '../api/cloudSpaceApi'
 import type { UploadPlanEntry, UploadPlanFile } from '../types'
 import type { UploadItem } from '../lib/collectFiles'
-import { md5Hex } from '../lib/hashFile'
+import { hashFile } from '../lib/hashFile'
 import { runPool } from '../lib/pool'
 import { normalizeApiError } from '@/shared/api/errors'
 import { uploadToPresignedUrl } from '@/shared/api/fileUploadApi'
 import { canUseProxy } from '@/shared/composables/useFileUpload'
-import { sha256File } from '@/shared/lib/sha256'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
 
 /** Parallel direct-to-storage PUTs; browsers cap ~6 connections per host. */
@@ -222,8 +221,9 @@ export function useFolderUpload(reload: () => Promise<void>) {
     await runPool(batch, HASH_CONCURRENCY, async (item, i) => {
       const target = files[i] as UploadPlanFile
       // An unreadable hash just means "always upload".
-      target.md5 = await md5Hex(item.file)
-      target.sha256 = await sha256File(item.file)
+      const { md5, sha256 } = await hashFile(item.file)
+      target.md5 = md5
+      target.sha256 = sha256
     })
     return files
   }

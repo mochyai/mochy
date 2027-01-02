@@ -13,6 +13,8 @@ import {
   Upload,
 } from '@/shared/icons'
 import { useI18n } from '@/shared/i18n'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
+import { preconnectStorageOrigin } from '@/shared/utils/signedUrl'
 import {
   cloudEntryKey,
   itemsFromDataTransfer,
@@ -87,6 +89,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const router = useRouter()
+const capabilities = useCapabilitiesStore()
+watch(
+  () => capabilities.blobPublicOrigin,
+  (origin) => preconnectStorageOrigin(origin),
+  { immediate: true }
+)
 const { store, loadFiles, reload, getReferences, clearReferences } = useCloudSpace()
 const selection = defineModel<{ directory: string; entryId: string; file: PreviewFile } | null>(
   'selection'

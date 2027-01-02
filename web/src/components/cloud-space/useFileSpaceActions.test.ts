@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import type { CloudFile, DeleteImpact } from '@/features/cloud-space'
 import { chatApiClient } from '@/shared/api/base'
 import {
-  invalidateCloudPreviewUrl,
   useFilePreviewStore,
   useInspectorPreviewStore,
   type PreviewFile,
@@ -107,7 +106,6 @@ describe('useFileSpaceActions', () => {
     spaceApi.store.currentPath = ''
     fileSpaceTreeRevision.value = 0
     fileSpaceLastBumpEvent.value = {}
-    invalidateCloudPreviewUrl()
     vi.restoreAllMocks()
   })
 
@@ -232,13 +230,14 @@ describe('useFileSpaceActions', () => {
       path: 'Documents/Drafts/nested.md',
     })
     const getSpy = vi.spyOn(chatApiClient, 'get').mockResolvedValueOnce({
+      status: 200,
       data: {
-        url: '/api/cloud-space/files/f_nested_1/content',
-        expires_in: 300,
-        mode: 'proxy',
+        id: 'b64_nested_new',
         file_id: 'f_nested_1',
         entry_token: 'obj_nested:3',
         version: 3,
+        size: 256,
+        content_type: 'text/markdown',
       },
     } as never)
     resolveCloudSpacePathsMock.mockResolvedValueOnce({

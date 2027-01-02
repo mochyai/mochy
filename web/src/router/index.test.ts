@@ -28,6 +28,7 @@ const defaultCaps = (identity = 'oidc') => ({
   strongIsolation: false,
   webSearch: false,
   blobPublicUrl: false,
+  blobPublicOrigin: '',
   cloudSpace: identity === 'oidc',
   machinesEnabled: false,
   memory: false,

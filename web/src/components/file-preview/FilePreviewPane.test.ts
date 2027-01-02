@@ -4,7 +4,7 @@ import { setLocalePreference } from '@/shared/i18n'
 import FilePreviewPane from './FilePreviewPane.vue'
 import { useFilePreviewStore } from '@/features/file-preview'
 
-const setFile = (kind: 'text' | 'markdown' | 'pdf' | 'unsupported') => {
+const setFile = (kind: 'text' | 'markdown' | 'image' | 'pdf' | 'unsupported') => {
   const store = useFilePreviewStore()
   store.currentFile = {
     source: 'cloud-space',
@@ -14,10 +14,19 @@ const setFile = (kind: 'text' | 'markdown' | 'pdf' | 'unsupported') => {
         ? 'report.docx'
         : kind === 'pdf'
           ? 'report.pdf'
-          : `source.${kind === 'markdown' ? 'md' : 'html'}`,
+          : kind === 'image'
+            ? 'photo.png'
+            : `source.${kind === 'markdown' ? 'md' : 'html'}`,
     path: 'folder/source',
     size: 20,
-    contentType: kind === 'text' ? 'text/html' : kind === 'pdf' ? 'application/pdf' : 'text/plain',
+    contentType:
+      kind === 'text'
+        ? 'text/html'
+        : kind === 'pdf'
+          ? 'application/pdf'
+          : kind === 'image'
+            ? 'image/png'
+            : 'text/plain',
     previewKind: kind,
     previewable: kind !== 'unsupported',
   }
@@ -61,6 +70,19 @@ describe('FilePreviewPane', () => {
       .filter((button) => button.text() === '下载文件')
     await downloadButtons[0]?.trigger('click')
     expect(download).toHaveBeenCalledOnce()
+  })
+
+  it('mounts direct image contentUrl for progressive decoding and wires @error to handleImageError', async () => {
+    const store = setFile('image')
+    store.contentUrl = 'https://storage.example.com/bucket/photo.png?sig=1'
+    const onError = vi.spyOn(store, 'handleImageError').mockResolvedValue()
+    const wrapper = mount(FilePreviewPane)
+
+    const img = wrapper.get('img[alt="photo.png"]')
+    expect(img.attributes('src')).toBe('https://storage.example.com/bucket/photo.png?sig=1')
+    await img.trigger('error')
+    expect(onError).toHaveBeenCalledOnce()
+    wrapper.unmount()
   })
 
   it('embeds a verified PDF without sandboxing the browser PDF viewer', () => {

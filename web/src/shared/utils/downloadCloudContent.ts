@@ -1,4 +1,4 @@
-import { chatApiClient, getRuntimeApiUrl } from '@/shared/api/base'
+import { chatApiClient, getRuntimeApiUrl, hasCustomAuthHeader } from '@/shared/api/base'
 import { normalizeApiError } from '@/shared/api/errors'
 import { openOnHost, saveOnHost } from '@/shared/api/hostUiApi'
 import { hostUi } from '@/shared/services/hostUi'
@@ -24,7 +24,19 @@ export async function downloadCloudContent(
   sign: () => Promise<SignedTransferTarget | undefined>
 ): Promise<void> {
   const host = hostUi.available
-  const path = `/api/cloud-space/files/${encodeURIComponent(id)}/content?download=1`
+  const requiresHeader = hasCustomAuthHeader()
+
+  // Standard browser session-cookie auth: click synchronously before any await
+  // so the server's 302 redirect (or streamed attachment) starts in 1 gesture.
+  if (!host && !requiresHeader) {
+    triggerAnchorDownload(
+      getRuntimeApiUrl(`/api/cloud-space/files/${encodeURIComponent(id)}/download`),
+      name
+    )
+    return
+  }
+
+  const contentPath = `/api/cloud-space/files/${encodeURIComponent(id)}/content?download=1`
 
   try {
     const target = await sign()
@@ -49,16 +61,10 @@ export async function downloadCloudContent(
     }
   }
 
-  // Fallback to authenticated API content stream when direct signing is unavailable or proxy-only.
-  const { common, get } = chatApiClient.defaults.headers
-  const requiresHeader = Object.keys({ ...common, ...get }).some(
-    (key) => key.toLowerCase() === 'authorization'
-  )
-  if (host || requiresHeader) {
-    const { data } = await chatApiClient.get<Blob>(path, { responseType: 'blob' })
-    if (host) await saveOnHost(name, data)
-    else triggerBlobDownload(data, name)
+  const { data } = await chatApiClient.get<Blob>(contentPath, { responseType: 'blob' })
+  if (host) {
+    await saveOnHost(name, data)
     return
   }
-  triggerAnchorDownload(getRuntimeApiUrl(path), name)
+  triggerBlobDownload(data, name)
 }

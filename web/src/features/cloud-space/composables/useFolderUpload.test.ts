@@ -34,7 +34,7 @@ vi.mock('@/shared/api/fileUploadApi', () => ({
 
 import { useFolderUpload, UPLOAD_CONCURRENCY } from './useFolderUpload'
 import { useCloudSpaceStore } from '../stores/cloudSpaceStore'
-import { md5Hex } from '../lib/hashFile'
+import { hashFile } from '../lib/hashFile'
 
 const item = (rel: string, content = rel, type = 'text/plain') => ({
   rel,
@@ -87,7 +87,7 @@ describe('useFolderUpload', () => {
       {
         rel: 'proj/src/中文 b.md',
         size: 1,
-        md5: await md5Hex(new Blob(['x'])),
+        md5: (await hashFile(new Blob(['x']))).md5,
         sha256: sha256Hex('x'),
         content_type: undefined,
       },

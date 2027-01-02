@@ -21,6 +21,7 @@ const server: DeploymentCapabilities = {
   strongIsolation: false,
   webSearch: true,
   blobPublicUrl: true,
+  blobPublicOrigin: 'https://storage.example.com',
   cloudSpace: true,
   memory: true,
 }
