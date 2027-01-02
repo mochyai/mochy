@@ -349,7 +349,7 @@ model 没有日志类聚合（D-model-10）。故障切换体现在 execution �
 **部署渠道（官方渠道，D-mp47-1、D-mp47-2）**：部署方用自己的 key 提供的渠道，只有一份，`SystemChannels` 启动时从配置读、只放内存。
 
 - 渠道 id 和 client key 都是 `managed:` 加配置 id。用户的渠道不能占用这个 key。
-- 它按目录模型的 client key 服务配置里列出的模型，同一个模型可以列两次（两个上游 id，各自的单价）。路由时 `resolve` 把它们作为系统绑定交给 `ResolveOrdered`，`domain.WithSystem` 按放置位置插进候选：排在第一个放置位置在它后面的用户渠道之前，没放置的排在所有用户渠道之后。
+- 它按目录模型的 client key 服务配置里列出的模型，同一个模型可以列两次（两个上游 id，各自的单价）。路由时 `resolve` 把它们作为系统绑定交给 `ResolveWithGroups`，`CatalogModel.TryOrder` 先按全局渠道顺序排好用户渠道和部署渠道（未放置的部署渠道排在最后），模型启用了自定义优先级时再按优先级列表把列出的渠道（含用户渠道与部署渠道）提前，其余按全局顺序接在后面。
 - 每个用户关于它只存放置位置（`model_channel_order`，渠道 id 就是 key）和余额（usage 的 `usage_balances`）。重排没列出它就变成未放置，重置渠道清掉它的位置。
 - 每次尝试的 `UsageBegin` 带上它的单价，有余额时带 `Metered{Grant}`；渠道配了 `user_id_field` 时，请求体第一个字段写入用户的稳定哈希（D-mp47-6）。
 - `Settings.OfficialChannels` 列出它们：label、模型、放置位置、发放额。余额是 usage 的，兼容层的列表对有余额的渠道调 usage 的 `Balance`（读时发放，读失败整个列表报错）。

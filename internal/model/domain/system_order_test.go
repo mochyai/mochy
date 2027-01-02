@@ -49,14 +49,11 @@ func systemRoute(t *testing.T, sys []ChannelID, order []ChannelID, priority []Ch
 	return ids(r.Candidates)
 }
 
-// Ports old TestRoutingOrdersOfficialChannelWhereTheUserPlacedIt: the
-// official channel goes right before the first of the user's channels
-// placed after it, and last when never placed; the user's channels keep
-// their order, a per-model priority included. The old positions a=1, b=3,
-// c=5 and the official channel's are the server's order list sorted by position.
-// Old "positions fail" ranked it last because positions were a second
-// read; the server reads the order in the route's own snapshot, so a failed read
-// fails the route, and the row here is the route with no order stored.
+// Ports old TestRoutingOrdersOfficialChannelWhereTheUserPlacedIt: without a
+// per-model priority, the official channel goes right before the first of the
+// user's channels placed after it, and last when never placed. With a
+// per-model priority enabled, listed bindings (owner or official) come first
+// in priority order and unlisted bindings follow in global order.
 func TestSystemChannelGoesWhereTheUserPlacedIt(t *testing.T) {
 	const ds = "managed:ds"
 	for _, tt := range []struct {
@@ -70,10 +67,11 @@ func TestSystemChannelGoesWhereTheUserPlacedIt(t *testing.T) {
 		{"never placed", []ChannelID{"a", "b", "c"}, nil, []ChannelID{"a", "b", "c", ds}},
 		{"placed after all", []ChannelID{"a", "b", "c", ds}, nil, []ChannelID{"a", "b", "c", ds}},
 		{"no order stored", nil, nil, []ChannelID{"a", "b", "c", ds}},
-		// Priority a, c, b: placed between a and b, it goes before c, the
-		// first ranked after it, though b is ranked after it too.
-		{"priority, first", []ChannelID{ds, "a", "b", "c"}, []ChannelID{"a", "c"}, []ChannelID{ds, "a", "c", "b"}},
-		{"priority, middle", []ChannelID{"a", ds, "b", "c"}, []ChannelID{"a", "c"}, []ChannelID{"a", ds, "c", "b"}},
+		// Priority a, c: listed bindings move ahead of unlisted ones (including
+		// a deployment channel placed first globally); unlisted bindings keep
+		// their global order.
+		{"priority, first", []ChannelID{ds, "a", "b", "c"}, []ChannelID{"a", "c"}, []ChannelID{"a", "c", ds, "b"}},
+		{"priority, middle", []ChannelID{"a", ds, "b", "c"}, []ChannelID{"a", "c"}, []ChannelID{"a", "c", ds, "b"}},
 		{"priority, never placed", []ChannelID{"a", "b", "c"}, []ChannelID{"a", "c"}, []ChannelID{"a", "c", "b", ds}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -82,6 +80,147 @@ func TestSystemChannelGoesWhereTheUserPlacedIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPerModelPriorityOrdersSystemAndOwnerChannels(t *testing.T) {
+	const sys = ChannelID("managed:sys")
+
+	t.Run("owner before system when system is first globally", func(t *testing.T) {
+		got := systemRoute(t, []ChannelID{sys}, []ChannelID{sys, "a", "b", "c"}, []ChannelID{"b", sys, "a"})
+		want := []ChannelID{"b", sys, "a", "c"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("route %v, want %v", got, want)
+		}
+	})
+
+	t.Run("system promoted to first even when unplaced globally", func(t *testing.T) {
+		got := systemRoute(t, []ChannelID{sys}, []ChannelID{"a", "b", "c"}, []ChannelID{sys, "c"})
+		want := []ChannelID{sys, "c", "a", "b"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("route %v, want %v", got, want)
+		}
+	})
+
+	t.Run("system binding matched by catalog key, empty upstream, or exact upstream", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			ref  BindingRef
+		}{
+			{"catalog key", BindingRef{Channel: sys, Upstream: "flash"}},
+			{"empty upstream", BindingRef{Channel: sys, Upstream: ""}},
+			{"exact upstream", BindingRef{Channel: sys, Upstream: "vendor-flash"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				m, err := NewCatalogModel("flash", alice, "flash", thinkingCaps)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Bind(ModelBinding{Channel: "a", Upstream: "flash"}, alice); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.Bind(ModelBinding{Channel: "b", Upstream: "flash"}, alice); err != nil {
+					t.Fatal(err)
+				}
+				m.SetPriority(Priority{
+					Enabled: true,
+					Order:   []BindingRef{{Channel: "b", Upstream: "flash"}, tc.ref},
+				})
+				got := m.TryOrder([]ChannelID{"a", sys, "b"}, ModelBinding{Channel: sys, Upstream: "vendor-flash"})
+				want := []BindingRef{
+					{Channel: "b", Upstream: "flash"},
+					{Channel: sys, Upstream: "vendor-flash"},
+					{Channel: "a", Upstream: "flash"},
+				}
+				if !slices.Equal(refs(got), want) {
+					t.Fatalf("TryOrder = %v, want %v", refs(got), want)
+				}
+			})
+		}
+	})
+
+	t.Run("dual-upstream system channel groups on catalog key and separates on explicit upstreams", func(t *testing.T) {
+		newModel := func(order []BindingRef) *CatalogModel {
+			m, err := NewCatalogModel("flash", alice, "flash", thinkingCaps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Bind(ModelBinding{Channel: "a", Upstream: "flash"}, alice); err != nil {
+				t.Fatal(err)
+			}
+			m.SetPriority(Priority{Enabled: true, Order: order})
+			return m
+		}
+		sysBindings := []ModelBinding{
+			{Channel: sys, Upstream: "up-1"},
+			{Channel: sys, Upstream: "up-2"},
+		}
+
+		// Catalog-key ref moves both system upstreams together in configured order.
+		got := newModel([]BindingRef{{Channel: sys, Upstream: "flash"}}).TryOrder([]ChannelID{"a", sys}, sysBindings...)
+		want := []BindingRef{
+			{Channel: sys, Upstream: "up-1"},
+			{Channel: sys, Upstream: "up-2"},
+			{Channel: "a", Upstream: "flash"},
+		}
+		if !slices.Equal(refs(got), want) {
+			t.Fatalf("grouped TryOrder = %v, want %v", refs(got), want)
+		}
+
+		// Explicit upstream refs order each system upstream individually.
+		got = newModel([]BindingRef{
+			{Channel: sys, Upstream: "up-2"},
+			{Channel: "a", Upstream: "flash"},
+			{Channel: sys, Upstream: "up-1"},
+		}).TryOrder([]ChannelID{"a", sys}, sysBindings...)
+		want = []BindingRef{
+			{Channel: sys, Upstream: "up-2"},
+			{Channel: "a", Upstream: "flash"},
+			{Channel: sys, Upstream: "up-1"},
+		}
+		if !slices.Equal(refs(got), want) {
+			t.Fatalf("explicit TryOrder = %v, want %v", refs(got), want)
+		}
+
+		// Explicit upstream + catalog-key fallback moves the remaining upstream ahead of a.
+		got = newModel([]BindingRef{
+			{Channel: sys, Upstream: "up-2"},
+			{Channel: sys, Upstream: "flash"},
+		}).TryOrder([]ChannelID{"a", sys}, sysBindings...)
+		want = []BindingRef{
+			{Channel: sys, Upstream: "up-2"},
+			{Channel: sys, Upstream: "up-1"},
+			{Channel: "a", Upstream: "flash"},
+		}
+		if !slices.Equal(refs(got), want) {
+			t.Fatalf("mixed TryOrder = %v, want %v", refs(got), want)
+		}
+	})
+
+	t.Run("disabled priority falls back to global order", func(t *testing.T) {
+		m, err := NewCatalogModel("flash", alice, "flash", thinkingCaps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []ChannelID{"a", "b", "c"} {
+			if err := m.Bind(ModelBinding{Channel: id, Upstream: "flash"}, alice); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.SetPriority(Priority{
+			Enabled: false,
+			Order:   []BindingRef{{Channel: "b", Upstream: "flash"}, {Channel: sys, Upstream: "flash"}},
+		})
+		got := m.TryOrder([]ChannelID{sys, "a", "b", "c"}, ModelBinding{Channel: sys, Upstream: "vendor-flash"})
+		want := []BindingRef{
+			{Channel: sys, Upstream: "vendor-flash"},
+			{Channel: "a", Upstream: "flash"},
+			{Channel: "b", Upstream: "flash"},
+			{Channel: "c", Upstream: "flash"},
+		}
+		if !slices.Equal(refs(got), want) {
+			t.Fatalf("TryOrder = %v, want %v", refs(got), want)
+		}
+	})
 }
 
 // Ports old TestRoutingOrdersOfficialChannelsByPosition: official channels
