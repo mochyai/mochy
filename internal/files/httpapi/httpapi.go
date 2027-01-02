@@ -94,6 +94,7 @@ func Register(mux *http.ServeMux, cfg Config) {
 	if d.space != nil {
 		mux.HandleFunc("GET /cloud-space/files", d.listFiles)
 		mux.HandleFunc("POST /cloud-space/files", d.uploadFile)
+		mux.HandleFunc("GET /cloud-space/files/{id}", d.getFile)
 		mux.HandleFunc("POST /cloud-space/resolve-paths", d.resolvePaths)
 		mux.HandleFunc("DELETE /cloud-space/files/{id}", d.deleteFile)
 		mux.HandleFunc("DELETE /cloud-space/entries/{id}", d.deleteFile)
@@ -101,6 +102,7 @@ func Register(mux *http.ServeMux, cfg Config) {
 		mux.HandleFunc("PUT /cloud-space/entries/{id}/content", d.updateEntryContent)
 		mux.HandleFunc("GET /cloud-space/entries/{id}/delete-impact", d.entryDeleteImpact)
 		mux.HandleFunc("GET /cloud-space/files/{id}/download-url", d.spaceDownloadURL)
+		mux.HandleFunc("GET /cloud-space/files/{id}/download", d.spaceDownload)
 		mux.HandleFunc("GET /cloud-space/files/{id}/content", d.fileContent)
 		mux.HandleFunc("POST /cloud-space/commit", d.spaceCommitUpload)
 		mux.HandleFunc("POST /cloud-space/upload-plan", d.uploadPlan)
@@ -150,10 +152,6 @@ func (d *deps) expiresIn(s app.Signed) int {
 	return int(s.ExpiresAt.Sub(d.clock.Now()) / time.Second)
 }
 
-func encodeID(key string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(key))
-}
-
 var (
 	errBadID  = errors.New("invalid file id")
 	errDenied = errors.New("access denied")
@@ -163,7 +161,7 @@ func keyOf(owner kernel.OwnerID, p string) string {
 	return domain.OwnerPrefix(owner) + p
 }
 
-// decodeKey reverses encodeID and enforces that the encoded File Space path
+// decodeKey reverses domain.EncodeEntryID and enforces that the encoded File Space path
 // belongs to owner and parses as a valid space path or directory (keeping a
 // folder's trailing '/').
 func decodeKey(owner kernel.OwnerID, id string) (string, error) {

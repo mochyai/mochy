@@ -137,11 +137,13 @@ func TestKeysReadNamedKeys(t *testing.T) {
 
 type noGetBlobs struct {
 	app.Blobs
-	gets int
+	gets    int
+	getOpts []blob.GetOpts
 }
 
 func (b *noGetBlobs) Get(ctx context.Context, key string, o blob.GetOpts) (io.ReadCloser, blob.Info, error) {
 	b.gets++
+	b.getOpts = append(b.getOpts, o)
 	return b.Blobs.Get(ctx, key, o)
 }
 
@@ -292,6 +294,75 @@ func TestKeysPutImageConcurrentSameOwner(t *testing.T) {
 		}
 		if got, mime, err := k.Read(f.ctx, user.Owner, sameKeys[0]); err != nil || string(got) != "img-identical" || mime != "image/png" {
 			t.Fatalf("Read(%q) = %q %q, %v", sameKeys[0], got, mime, err)
+		}
+	})
+}
+
+func TestKeysStatSniffIsBoundedAndSkipsZeroByte(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		cb := &noGetBlobs{Blobs: f.blobs}
+		k := app.NewKeys(f.db, f.bind, cb, false, f.clock, f.cfg)
+
+		// Large untyped legacy PNG: Stat sniffs only the first 512 bytes, never blob.Whole.Length.
+		const pngKey = "u/u1/legacy/untyped.png"
+		data := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 4096)...)
+		if _, err := f.blobs.Put(f.ctx, pngKey, bytes.NewReader(data),
+			blob.PutOpts{Size: int64(len(data)), SHA256: sha256.Sum256(data)}); err != nil {
+			t.Fatal(err)
+		}
+		m, err := k.Stat(f.ctx, user.Owner, pngKey)
+		if err != nil || m.MediaType != "image/png" || m.Size != int64(len(data)) {
+			t.Fatalf("Stat(untyped png) = %+v, %v", m, err)
+		}
+		if cb.gets != 1 || cb.getOpts[0] != (blob.GetOpts{Offset: 0, Length: 512}) {
+			t.Fatalf("Stat(untyped png) Get opts = %+v, want single bounded 0..512 read", cb.getOpts)
+		}
+
+		// Zero-byte untyped legacy object returns empty MediaType with 0 Get calls.
+		const emptyKey = "u/u1/legacy/empty.bin"
+		if _, err := f.blobs.Put(f.ctx, emptyKey, bytes.NewReader(nil),
+			blob.PutOpts{Size: 0, SHA256: sha256.Sum256(nil)}); err != nil {
+			t.Fatal(err)
+		}
+		m, err = k.Stat(f.ctx, user.Owner, emptyKey)
+		if err != nil || m.MediaType != "" || m.Size != 0 {
+			t.Fatalf("Stat(empty legacy) = %+v, %v", m, err)
+		}
+		if cb.gets != 1 {
+			t.Fatalf("Stat(empty legacy) invoked Get (total=%d), want no additional Get", cb.gets)
+		}
+	})
+}
+
+func TestKeysOpenResolvedRejectsUnresolvedHandle(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		cb := &noGetBlobs{Blobs: f.blobs}
+		k := app.NewKeys(f.db, f.bind, cb, false, f.clock, f.cfg)
+		key, err := k.PutImage(f.ctx, user.Owner, "image/png", strings.NewReader("secret"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged := app.ResolvedObject{ObjectMeta: app.ObjectMeta{Key: key, Size: 6, MediaType: "image/png"}}
+		if _, err := k.OpenResolved(f.ctx, forged, 0, 6); !errors.Is(err, domain.ErrForbiddenKey) {
+			t.Fatalf("OpenResolved(forged) = %v, want ErrForbiddenKey", err)
+		}
+		if cb.gets != 0 {
+			t.Fatalf("OpenResolved(forged) read blob %d times, want 0", cb.gets)
+		}
+		resolved, err := k.ResolveObject(f.ctx, user.Owner, key)
+		if err != nil {
+			t.Fatalf("ResolveObject: %v", err)
+		}
+		rc, err := k.OpenResolved(f.ctx, resolved, 0, 6)
+		if err != nil {
+			t.Fatalf("OpenResolved(authorized): %v", err)
+		}
+		defer rc.Close()
+		got, err := io.ReadAll(rc)
+		if err != nil || string(got) != "secret" {
+			t.Fatalf("OpenResolved read = %q, %v; want secret", got, err)
 		}
 	})
 }

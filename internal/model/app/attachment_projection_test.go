@@ -112,7 +112,7 @@ func checkProjectedBytes(t *testing.T, keys *filesapp.Keys, raw string, want []b
 	if err != nil || u.Host != "media.example" || u.Path != filesapp.ModelAttachmentPath {
 		t.Fatal("expected a projected attachment URL")
 	}
-	_, _, rc, err := keys.OpenModelAttachment(t.Context(), u.Query().Get("token"), "", false)
+	_, _, rc, err := keys.OpenModelAttachment(t.Context(), u.Query().Get("token"), "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,7 +43,16 @@ func (u *KeyURL) Do(ctx context.Context, owner kernel.OwnerID, key string) (Sign
 	if err != nil {
 		return Signed{}, err
 	}
-	s, err := u.blobs.SignedURL(ctx, key, blob.SignOpts{Method: http.MethodGet, TTL: KeyURLTTL, Filename: m.Name})
+	contentType := ""
+	if m.ID != "" {
+		contentType = m.MediaType
+	}
+	s, err := u.blobs.SignedURL(ctx, key, blob.SignOpts{
+		Method:      http.MethodGet,
+		TTL:         KeyURLTTL,
+		ContentType: contentType,
+		Filename:    m.Name,
+	})
 	if err != nil {
 		return Signed{}, err
 	}

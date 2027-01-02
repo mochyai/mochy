@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,16 +123,28 @@ func TestDirectPlanAndCommitEntryUploads(t *testing.T) {
 			t.Fatalf("replan verdict = %v, want Unchanged", replan[0].Item.Verdict)
 		}
 
-		// URL forces Attachment: true with Filename set.
+		// URL forces Attachment: true with Filename and authoritative ContentType set.
 		dbBlobs.lastOpts = nil
 		if _, _, err := sp.URL(f.ctx, user.Owner, path(t, "docs/a.txt")); err != nil {
 			t.Fatal(err)
 		}
-		if len(dbBlobs.lastOpts) != 1 || !dbBlobs.lastOpts[0].Attachment || dbBlobs.lastOpts[0].Filename != "a.txt" {
-			t.Fatalf("URL sign opts = %+v, want Attachment=true Filename=a.txt", dbBlobs.lastOpts)
+		if len(dbBlobs.lastOpts) != 1 || !dbBlobs.lastOpts[0].Attachment || dbBlobs.lastOpts[0].Filename != "a.txt" || dbBlobs.lastOpts[0].ContentType != "text/plain" {
+			t.Fatalf("URL sign opts = %+v, want Attachment=true Filename=a.txt ContentType=text/plain", dbBlobs.lastOpts)
 		}
 		if dbBlobs.lastOpts[0].Method != http.MethodGet {
 			t.Fatalf("URL method = %q, want GET", dbBlobs.lastOpts[0].Method)
+		}
+		// URLWithAttachment / URLByFileIDWithAttachment forward Attachment: false and ContentType.
+		dbBlobs.lastOpts = nil
+		if _, _, err := sp.URLWithAttachment(f.ctx, user.Owner, path(t, "docs/a.txt"), false); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := sp.URLByFileIDWithAttachment(f.ctx, user.Owner, origFileID, false); err != nil {
+			t.Fatal(err)
+		}
+		if len(dbBlobs.lastOpts) != 2 || dbBlobs.lastOpts[0].Attachment || dbBlobs.lastOpts[1].Attachment ||
+			dbBlobs.lastOpts[0].ContentType != "text/plain" || dbBlobs.lastOpts[1].ContentType != "text/plain" {
+			t.Fatalf("inline URL sign opts = %+v", dbBlobs.lastOpts)
 		}
 	})
 }
@@ -171,6 +184,158 @@ func TestPutStreamUniqueRootSubdirAndCheck(t *testing.T) {
 		must(t, err)
 		if v.Path.String() != "docs/README (2)" {
 			t.Fatalf("post-reject path = %q, want %q", v.Path, "docs/README (2)")
+		}
+	})
+}
+
+type parallelStatBlobs struct {
+	*directTestBlobs
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+	statCalls   atomic.Int32
+	entered     chan struct{}
+	release     chan struct{}
+	failKey     string
+	failWait    chan struct{}
+	canceled    atomic.Int32
+}
+
+func (b *parallelStatBlobs) Stat(ctx context.Context, key string) (blob.Info, error) {
+	b.statCalls.Add(1)
+	cur := b.inFlight.Add(1)
+	for {
+		prev := b.maxInFlight.Load()
+		if cur <= prev || b.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer b.inFlight.Add(-1)
+
+	if b.failKey != "" && key == b.failKey {
+		if b.failWait != nil {
+			select {
+			case <-b.failWait:
+			case <-ctx.Done():
+				return blob.Info{}, ctx.Err()
+			}
+		}
+		return blob.Info{}, errors.New("injected stat failure")
+	}
+	if b.entered != nil {
+		select {
+		case b.entered <- struct{}{}:
+		default:
+		}
+	}
+	if b.release != nil {
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			b.canceled.Add(1)
+			return blob.Info{}, ctx.Err()
+		}
+	}
+	return b.directTestBlobs.Stat(ctx, key)
+}
+
+func TestCommitEntryUploadsParallelDeduplicatedAndCancelOnError(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		const count = 12
+		pb := &parallelStatBlobs{
+			directTestBlobs: &directTestBlobs{testBlobs: f.blobs},
+			entered:         make(chan struct{}, count),
+			release:         make(chan struct{}),
+		}
+		sp := app.NewSpace(f.db, f.bind, pb, f.clock, f.cfg, []byte("k"), time.Minute)
+
+		items := make([]domain.ManifestItem, count)
+		bodies := make([][]byte, count)
+		for i := range count {
+			bodies[i] = []byte{byte('a' + i), byte('0' + i%10)}
+			items[i] = domain.ManifestItem{
+				Path:      "batch/f" + string(rune('a'+i)) + ".txt",
+				Size:      int64(len(bodies[i])),
+				Hash:      domain.HashOf(bodies[i]),
+				MediaType: "text/plain",
+			}
+		}
+		plans, err := sp.PlanServerUpload(f.ctx, user.Owner, items)
+		must(t, err)
+		ids := make([]domain.ObjectID, 0, count+2)
+		for i, p := range plans {
+			k := strings.TrimPrefix(p.Upload.Signed.URL, "https://storage.example.test/")
+			if _, err := f.blobs.Put(f.ctx, k, bytes.NewReader(bodies[i]), blob.PutOpts{
+				Size: int64(len(bodies[i])), SHA256: sha256.Sum256(bodies[i]), ContentType: "text/plain",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, p.Upload.ID)
+		}
+		// Include duplicate ObjectIDs to verify deduplication before Stat.
+		ids = append(ids, ids[0], ids[1])
+
+		done := make(chan error, 1)
+		var views []domain.EntryView
+		go func() {
+			var cerr error
+			views, cerr = sp.CommitEntryUploads(f.ctx, user.Owner, ids)
+			done <- cerr
+		}()
+
+		// Wait until at least 2 workers enter Stat concurrently, then release all.
+		<-pb.entered
+		<-pb.entered
+		close(pb.release)
+
+		if err := <-done; err != nil {
+			t.Fatalf("CommitEntryUploads parallel: %v", err)
+		}
+		if len(views) != len(ids) {
+			t.Fatalf("views = %d, want %d", len(views), len(ids))
+		}
+		if got := pb.statCalls.Load(); got != count {
+			t.Fatalf("Stat calls = %d, want %d (deduplicated)", got, count)
+		}
+		if peak := pb.maxInFlight.Load(); peak < 2 || peak > 8 {
+			t.Fatalf("peak Stat concurrency = %d, want in [2, 8]", peak)
+		}
+
+		// Failure on one pending object cancels sibling in-flight observations.
+		errItems := []domain.ManifestItem{
+			{Path: "err/a.txt", Size: 2, Hash: domain.HashOf([]byte("aa")), MediaType: "text/plain"},
+			{Path: "err/b.txt", Size: 2, Hash: domain.HashOf([]byte("bb")), MediaType: "text/plain"},
+			{Path: "err/c.txt", Size: 2, Hash: domain.HashOf([]byte("cc")), MediaType: "text/plain"},
+		}
+		errPlans, err := sp.PlanServerUpload(f.ctx, user.Owner, errItems)
+		must(t, err)
+		failKey := strings.TrimPrefix(errPlans[2].Upload.Signed.URL, "https://storage.example.test/")
+		failWait := make(chan struct{}, 2)
+		pb2 := &parallelStatBlobs{
+			directTestBlobs: &directTestBlobs{testBlobs: f.blobs},
+			entered:         failWait,
+			release:         make(chan struct{}),
+			failKey:         failKey,
+			failWait:        failWait,
+		}
+		sp2 := app.NewSpace(f.db, f.bind, pb2, f.clock, f.cfg, []byte("k"), time.Minute)
+		_, cerr := sp2.CommitEntryUploads(f.ctx, user.Owner, []domain.ObjectID{
+			errPlans[0].Upload.ID, errPlans[1].Upload.ID, errPlans[2].Upload.ID,
+		})
+		if cerr == nil || !strings.Contains(cerr.Error(), "injected stat failure") {
+			t.Fatalf("CommitEntryUploads error = %v, want injected stat failure", cerr)
+		}
+		if pb2.canceled.Load() == 0 {
+			t.Fatal("expected sibling in-flight Stat calls to observe cancellation")
+		}
+
+		// Already-cancelled ctx must return context.Canceled and never observe nil entries.
+		canceledCtx, cancel := context.WithCancel(f.ctx)
+		cancel()
+		if _, err := sp2.CommitEntryUploads(canceledCtx, user.Owner, []domain.ObjectID{
+			errPlans[0].Upload.ID, errPlans[1].Upload.ID,
+		}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("CommitEntryUploads with cancelled ctx = %v, want context.Canceled", err)
 		}
 	})
 }

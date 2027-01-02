@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 )
+
+const maxObserveConcurrency = 8
 
 // PublicURLReachable reports whether the underlying blob store issues
 // client-reachable presigned URLs (external object storage rather than localfs
@@ -64,7 +67,8 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 	for _, o := range loaded {
 		byID[o.ID()] = o
 	}
-	observations := make(map[domain.ObjectID]*domain.Observed, len(ids))
+	var pending []domain.Object
+	seenPending := make(map[domain.ObjectID]bool, len(ids))
 	for _, id := range ids {
 		o, ok := byID[id]
 		if !ok || o.Owner() != owner {
@@ -73,14 +77,15 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 		if o.Use() != domain.UseEntry {
 			return nil, fmt.Errorf("%w: object %s is not a space entry", domain.ErrObjectMisbound, id)
 		}
-		if _, done := observations[id]; done || !o.NeedsObservation() {
+		if !o.NeedsObservation() || seenPending[id] {
 			continue
 		}
-		obs, err := observe(ctx, s.blobs, o.Key())
-		if err != nil {
-			return nil, err
-		}
-		observations[id] = obs
+		seenPending[id] = true
+		pending = append(pending, o)
+	}
+	observations, err := observeBatch(ctx, s.blobs, pending)
+	if err != nil {
+		return nil, err
 	}
 
 	a := userOf(owner)
@@ -219,6 +224,61 @@ func (s *Space) CommitEntryUploads(ctx context.Context, owner kernel.OwnerID, id
 		return nil, err
 	}
 	return committed, nil
+}
+
+// observeBatch verifies distinct pending blobs outside any database
+// transaction with bounded concurrency, cancelling remaining Stat calls on the
+// first error.
+func observeBatch(ctx context.Context, blobs Blobs, objects []domain.Object) (map[domain.ObjectID]*domain.Observed, error) {
+	if len(objects) == 0 {
+		return nil, nil
+	}
+	if len(objects) == 1 {
+		obs, err := observe(ctx, blobs, objects[0].Key())
+		if err != nil {
+			return nil, err
+		}
+		return map[domain.ObjectID]*domain.Observed{objects[0].ID(): obs}, nil
+	}
+	obsCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	results := make([]*domain.Observed, len(objects))
+	sem := make(chan struct{}, min(len(objects), maxObserveConcurrency))
+	var wg sync.WaitGroup
+	for i, obj := range objects {
+		if obsCtx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-obsCtx.Done():
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if obsCtx.Err() != nil {
+				return
+			}
+			obs, err := observe(obsCtx, blobs, obj.Key())
+			if err != nil {
+				cancel(err)
+				return
+			}
+			results[i] = obs
+		}()
+	}
+	wg.Wait()
+	if err := context.Cause(obsCtx); err != nil {
+		return nil, err
+	}
+	out := make(map[domain.ObjectID]*domain.Observed, len(objects))
+	for i, o := range objects {
+		out[o.ID()] = results[i]
+	}
+	return out, nil
 }
 
 // PutStreamUnique streams body into dir under filename without overwriting any

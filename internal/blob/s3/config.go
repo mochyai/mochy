@@ -132,6 +132,28 @@ func parsePublicOrigin(raw string) (string, error) {
 	return "https://" + u.Host, nil
 }
 
+// effectivePublicOrigin returns the scheme://host[:port] origin of publicly
+// reachable signed URLs from already-validated store config: PresignPublicOrigin
+// takes precedence, otherwise PresignEndpoint determines the host (with bucket
+// prepended for virtual-hosted DNS names, and bare endpoint host for path-style
+// or IP literals). Returns "" when neither public presign setting is set.
+func effectivePublicOrigin(loc location, presignEndpoint, rewriteOrigin string) string {
+	if rewriteOrigin != "" {
+		return rewriteOrigin
+	}
+	if presignEndpoint == "" {
+		return ""
+	}
+	ep, err := url.Parse(presignEndpoint)
+	if err != nil || ep.Scheme == "" || ep.Host == "" {
+		return ""
+	}
+	if _, ipErr := netip.ParseAddr(ep.Hostname()); loc.pathStyle || loc.bucket == "" || ipErr == nil {
+		return ep.Scheme + "://" + ep.Host
+	}
+	return ep.Scheme + "://" + loc.bucket + "." + ep.Host
+}
+
 // redact drops the input url.Parse quotes back in its error.
 func redact(err error) error {
 	if ue, ok := err.(*url.Error); ok {

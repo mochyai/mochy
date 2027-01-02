@@ -223,7 +223,7 @@ func TestModelReadURLVsForceDeleteRacePG(t *testing.T) {
 			if linkErr == nil {
 				u, perr := url.Parse(link)
 				must(t, "parse model url", perr)
-				_, _, body, openErr := keys.OpenModelAttachment(ctx, u.Query().Get("token"), "", false)
+				_, _, body, openErr := keys.OpenModelAttachment(ctx, u.Query().Get("token"), "", false, "")
 				if body != nil {
 					_ = body.Close() // cleanup if unexpectedly opened
 				}
@@ -372,7 +372,7 @@ func TestSharedObjectReRefAfterDeleteRacePG(t *testing.T) {
 		if err := refs.CheckRefLive(ctx, "o1", "bA:nA:0", vA.FileID, ""); !errors.Is(err, domain.ErrObjectDeleted) {
 			t.Fatalf("ref A after delete = %v, want ErrObjectDeleted", err)
 		}
-		if _, _, body, err := keys.OpenModelAttachment(ctx, parsedA.Query().Get("token"), "", false); !errors.Is(err, domain.ErrObjectDeleted) {
+		if _, _, body, err := keys.OpenModelAttachment(ctx, parsedA.Query().Get("token"), "", false, ""); !errors.Is(err, domain.ErrObjectDeleted) {
 			if body != nil {
 				_ = body.Close() // cleanup
 			}
@@ -383,7 +383,7 @@ func TestSharedObjectReRefAfterDeleteRacePG(t *testing.T) {
 		if err := refs.CheckRefLive(ctx, "o1", "bB:nB:0", vB.FileID, ""); err != nil {
 			t.Fatalf("ref B after A deleted = %v, want nil", err)
 		}
-		_, _, bodyB, err := keys.OpenModelAttachment(ctx, parsedB.Query().Get("token"), "", false)
+		_, _, bodyB, err := keys.OpenModelAttachment(ctx, parsedB.Query().Get("token"), "", false, "")
 		must(t, "token B still live", err)
 		_ = bodyB.Close() // cleanup
 	})

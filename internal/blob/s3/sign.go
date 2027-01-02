@@ -31,10 +31,11 @@ import (
 // the signer never hoists checksum or metadata headers into the query, so
 // the client must send them.
 //
-// A GET first reads the object's type, since S3 cannot decide at serve time:
-// a type outside blob.InlineSafe is overridden to an octet-stream
-// attachment through the signed response-content-* parameters, so user
-// content never renders as a page.
+// A GET uses o.ContentType directly when the caller supplies the object's
+// authoritative stored media type, avoiding a HeadObject round-trip; when
+// empty, it reads the object's type via Stat. Either way, a type outside
+// blob.InlineSafe is overridden to an octet-stream attachment through the
+// signed response-content-* parameters, so user content never renders as a page.
 func (s *Store) SignedURL(ctx context.Context, key string, o blob.SignOpts) (blob.Signed, error) {
 	if err := blob.ValidKey(key); err != nil {
 		return blob.Signed{}, err
@@ -63,11 +64,15 @@ func (s *Store) SignedURL(ctx context.Context, key string, o blob.SignOpts) (blo
 		}
 		req, err = s.signer.PresignPutObject(ctx, in, expires, keepContentType(o.ContentType))
 	} else {
-		var info blob.Info
-		if info, err = s.Stat(ctx, key); err != nil {
-			return blob.Signed{}, err
+		mediaType := o.ContentType
+		if mediaType == "" {
+			var info blob.Info
+			if info, err = s.Stat(ctx, key); err != nil {
+				return blob.Signed{}, err
+			}
+			mediaType = info.ContentType
 		}
-		ct, disp := blob.Download(info.ContentType, o.Filename, o.Attachment)
+		ct, disp := blob.Download(mediaType, o.Filename, o.Attachment)
 		req, err = s.signer.PresignGetObject(ctx, &s3api.GetObjectInput{
 			Bucket: aws.String(s.bucket), Key: s.key(key),
 			ResponseContentType: aws.String(ct), ResponseContentDisposition: aws.String(disp),
@@ -77,14 +82,14 @@ func (s *Store) SignedURL(ctx context.Context, key string, o blob.SignOpts) (blo
 		return blob.Signed{}, fmt.Errorf("s3: sign %s %q: %w", o.Method, key, err)
 	}
 	sg := blob.Signed{URL: req.URL, Method: o.Method, Headers: http.Header{}, ExpiresAt: now.Truncate(time.Second).Add(o.TTL)}
-	if s.publicOrigin != "" {
+	if s.rewriteOrigin != "" {
 		// Keep the SDK's escaped path and raw query together, including the
 		// signature. The proxy restores the signed Host on its upstream hop.
 		u, err := url.Parse(req.URL)
 		if err != nil {
 			return blob.Signed{}, fmt.Errorf("s3: invalid presigned URL")
 		}
-		sg.URL = s.publicOrigin + u.RequestURI()
+		sg.URL = s.rewriteOrigin + u.RequestURI()
 	}
 	for k, vs := range req.SignedHeader {
 		if k != "Host" && k != "Content-Length" {

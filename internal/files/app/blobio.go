@@ -53,18 +53,22 @@ func observe(ctx context.Context, b Blobs, key string) (*domain.Observed, error)
 	return &domain.Observed{Size: info.Size, Hash: domain.ContentHash(info.SHA256)}, nil
 }
 
-// put writes the blob of a pending object. A blob already there is the
-// earlier attempt of this same write; Stat then checks its content.
+// put writes the blob of a pending object. A fresh Put returns the verified
+// Info directly without an extra Stat; if the blob already existed from an
+// earlier attempt of this same write, Stat reads its verified metadata.
 func put(ctx context.Context, b Blobs, o domain.Object, r io.Reader) (*domain.Observed, error) {
 	d := o.Declared()
-	_, err := b.Put(ctx, o.Key(), r, blob.PutOpts{ContentType: d.MediaType, Size: d.Size, SHA256: sum(d.Hash)})
+	info, err := b.Put(ctx, o.Key(), r, blob.PutOpts{ContentType: d.MediaType, Size: d.Size, SHA256: sum(d.Hash)})
 	switch {
+	case err == nil:
+		return &domain.Observed{Size: info.Size, Hash: domain.ContentHash(info.SHA256)}, nil
+	case errors.Is(err, blob.ErrExists):
+		return observe(ctx, b, o.Key())
 	case errors.Is(err, blob.ErrMismatch):
 		return nil, fmt.Errorf("%w: %v", domain.ErrContentMismatch, err)
-	case err != nil && !errors.Is(err, blob.ErrExists):
+	default:
 		return nil, err
 	}
-	return observe(ctx, b, o.Key())
 }
 
 func putBytes(ctx context.Context, b Blobs, o domain.Object, data []byte) (*domain.Observed, error) {

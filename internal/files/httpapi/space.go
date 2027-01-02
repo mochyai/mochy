@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -48,7 +50,7 @@ type listOut struct {
 
 func dirOut(owner kernel.OwnerID, dir domain.Path) fileOut {
 	return fileOut{
-		ID:          encodeID(keyOf(owner, dir.String()+"/")),
+		ID:          domain.EncodeEntryID(owner, dir.String()+"/"),
 		Name:        dir.Base(),
 		Path:        dir.String() + "/",
 		IsDir:       true,
@@ -59,7 +61,7 @@ func dirOut(owner kernel.OwnerID, dir domain.Path) fileOut {
 func entryOut(owner kernel.OwnerID, e domain.EntryView) fileOut {
 	pv := domain.PreviewFromName(e.Path.Base())
 	return fileOut{
-		ID:          encodeID(keyOf(owner, e.Path.String())),
+		ID:          domain.EncodeEntryID(owner, e.Path.String()),
 		FileID:      string(e.FileID),
 		EntryToken:  string(e.Token),
 		Version:     e.Version,
@@ -75,7 +77,7 @@ func entryOut(owner kernel.OwnerID, e domain.EntryView) fileOut {
 
 func folderOut(owner kernel.OwnerID, rel string) fileOut {
 	return fileOut{
-		ID:          encodeID(keyOf(owner, rel+"/")),
+		ID:          domain.EncodeEntryID(owner, rel+"/"),
 		Name:        path.Base(rel),
 		Path:        rel + "/",
 		IsDir:       true,
@@ -224,7 +226,7 @@ func (d *deps) uploadFile(w http.ResponseWriter, r *http.Request) {
 	finalName := ev.Path.Base()
 	pv := domain.SniffStoredPreview(finalName, f.mediaType, f.sniff)
 	writeJSON(w, http.StatusCreated, fileOut{
-		ID:          encodeID(keyOf(p.Owner, finalRel)),
+		ID:          domain.EncodeEntryID(p.Owner, finalRel),
 		FileID:      string(ev.FileID),
 		EntryToken:  string(ev.Token),
 		Version:     ev.Version,
@@ -298,6 +300,7 @@ func (d *deps) spaceDownloadURL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	attachment := r.URL.Query().Get("inline") != "1"
 	rawID := r.PathValue("id")
 	var (
 		s   app.Signed
@@ -305,13 +308,13 @@ func (d *deps) spaceDownloadURL(w http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	if domain.IsFileID(rawID) {
-		s, ev, err = d.space.URLByFileID(r.Context(), p.Owner, domain.FileID(rawID))
+		s, ev, err = d.space.URLByFileIDWithAttachment(r.Context(), p.Owner, domain.FileID(rawID), attachment)
 	} else {
 		fp, ok := d.filePath(w, r, p)
 		if !ok {
 			return
 		}
-		s, ev, err = d.space.URL(r.Context(), p.Owner, fp)
+		s, ev, err = d.space.URLWithAttachment(r.Context(), p.Owner, fp, attachment)
 	}
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
@@ -338,6 +341,128 @@ func (d *deps) spaceDownloadURL(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// spaceDownload serves native browser downloads: in direct object-store mode
+// it redirects 302 to a presigned attachment URL; in proxy/local mode it
+// resolves metadata directly and streams the file as an attachment without
+// issuing a signed URL or preview-type rejection.
+func (d *deps) spaceDownload(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	rawID := r.PathValue("id")
+	if d.space.PublicURLReachable() {
+		var (
+			fileID domain.FileID
+			fp     domain.Path
+			s      app.Signed
+			ev     domain.EntryView
+			err    error
+		)
+		if domain.IsFileID(rawID) {
+			fileID = domain.FileID(rawID)
+			s, ev, err = d.space.URLByFileID(r.Context(), p.Owner, fileID)
+			fp = ev.Path
+		} else {
+			fp, ok = d.filePath(w, r, p)
+			if !ok {
+				return
+			}
+			s, ev, err = d.space.URL(r.Context(), p.Owner, fp)
+		}
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			writeError(w, http.StatusNotFound, "file_not_found", "file not found")
+			return
+		case err != nil:
+			d.log.ErrorContext(r.Context(), "files/httpapi: space download", "err", err)
+			writeError(w, http.StatusInternalServerError, codeDownloadURL, "failed to download file")
+			return
+		}
+		if transferMode(true, s.URL) == "direct" {
+			h := w.Header()
+			h.Set("Cache-Control", "private, no-store")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Location", s.URL)
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		var resolved app.ResolvedEntry
+		if fileID != "" {
+			resolved, err = d.space.ResolveEntryByFileID(r.Context(), p.Owner, fileID)
+		} else {
+			resolved, err = d.space.ResolveEntry(r.Context(), p.Owner, fp)
+		}
+		if err != nil {
+			d.readError(w, r, err)
+			return
+		}
+		d.streamEntryContent(w, r, p.Owner, fileID, resolved.Path, resolved, true)
+		return
+	}
+	fileID, fp, resolved, ok := d.resolveEntryStat(w, r, p, rawID, false)
+	if !ok {
+		return
+	}
+	d.streamEntryContent(w, r, p.Owner, fileID, fp, resolved, true)
+}
+
+func (d *deps) resolveEntryStat(w http.ResponseWriter, r *http.Request, p kernel.Principal, rawID string, folderAs415 bool) (domain.FileID, domain.Path, app.ResolvedEntry, bool) {
+	if domain.IsFileID(rawID) {
+		fileID := domain.FileID(rawID)
+		v, err := d.space.ResolveEntryByFileID(r.Context(), p.Owner, fileID)
+		if err != nil {
+			d.readError(w, r, err)
+			return "", domain.Path{}, app.ResolvedEntry{}, false
+		}
+		return fileID, v.Path, v, true
+	}
+	var fp domain.Path
+	if folderAs415 {
+		rel, derr := decodeKey(p.Owner, rawID)
+		switch {
+		case errors.Is(derr, errBadID):
+			writeError(w, http.StatusBadRequest, "invalid_path", derr.Error())
+			return "", domain.Path{}, app.ResolvedEntry{}, false
+		case derr != nil:
+			writeError(w, http.StatusForbidden, "forbidden", "access denied")
+			return "", domain.Path{}, app.ResolvedEntry{}, false
+		}
+		var perr error
+		fp, perr = domain.ParsePath(rel)
+		if perr != nil {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_file_node", "folders cannot be previewed")
+			return "", domain.Path{}, app.ResolvedEntry{}, false
+		}
+	} else {
+		var ok bool
+		fp, ok = d.filePath(w, r, p)
+		if !ok {
+			return "", domain.Path{}, app.ResolvedEntry{}, false
+		}
+	}
+	v, err := d.space.ResolveEntry(r.Context(), p.Owner, fp)
+	if err != nil {
+		d.readError(w, r, err)
+		return "", domain.Path{}, app.ResolvedEntry{}, false
+	}
+	return "", fp, v, true
+}
+
+// getFile returns a single cloud-space file's metadata from the database
+// without reading blob storage or signing any URL.
+func (d *deps) getFile(w http.ResponseWriter, r *http.Request) {
+	p, ok := principal(w, r)
+	if !ok {
+		return
+	}
+	_, _, v, ok := d.resolveEntryStat(w, r, p, r.PathValue("id"), false)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, entryOut(p.Owner, v.EntryView))
+}
+
 var errChanged = errors.New("file changed while preparing preview; retry the request")
 
 // fileContent streams a cloud-space file for inline preview or attachment
@@ -348,131 +473,199 @@ func (d *deps) fileContent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var (
-		fileID domain.FileID
-		fp     domain.Path
-		v      domain.EntryView
-		err    error
-	)
-	rawID := r.PathValue("id")
-	if domain.IsFileID(rawID) {
-		fileID = domain.FileID(rawID)
-		v, err = d.space.StatByFileID(r.Context(), p.Owner, fileID)
-		if err != nil {
-			d.readError(w, r, err)
-			return
-		}
-		fp = v.Path
-	} else {
-		rel, derr := decodeKey(p.Owner, rawID)
-		switch {
-		case errors.Is(derr, errBadID):
-			writeError(w, http.StatusBadRequest, "invalid_path", derr.Error())
-			return
-		case derr != nil:
-			writeError(w, http.StatusForbidden, "forbidden", "access denied")
-			return
-		}
-		var perr error
-		fp, perr = domain.ParsePath(rel)
-		if perr != nil {
-			writeError(w, http.StatusUnsupportedMediaType, "unsupported_file_node", "folders cannot be previewed")
-			return
-		}
-		v, err = d.space.Stat(r.Context(), p.Owner, fp)
-		if err != nil {
-			d.readError(w, r, err)
-			return
-		}
-	}
-	sample, err := d.sample(r, p.Owner, fileID, fp, v)
-	if err != nil {
-		d.readError(w, r, err)
+	fileID, fp, v, ok := d.resolveEntryStat(w, r, p, r.PathValue("id"), true)
+	if !ok {
 		return
 	}
-	pv := domain.SniffStoredPreview(fp.Base(), v.MediaType, sample)
-	download := r.URL.Query().Get("download") == "1"
-	if !pv.Previewable && !download {
+	d.streamEntryContent(w, r, p.Owner, fileID, fp, v, r.URL.Query().Get("download") == "1")
+}
+
+func (d *deps) streamEntryContent(w http.ResponseWriter, r *http.Request, owner kernel.OwnerID, fileID domain.FileID, fp domain.Path, v app.ResolvedEntry, download bool) {
+	if exp := strings.TrimSpace(r.URL.Query().Get("entry_token")); exp != "" && string(v.Token) != exp {
+		d.readError(w, r, errChanged)
+		return
+	}
+	if v.Size == 0 {
+		contentType, disposition, ok := previewResponseType(fp, v.EntryView, nil, download)
+		if !ok {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_preview_type", "file type cannot be previewed")
+			return
+		}
+		rg, rgErr := domain.ParseRange(r.Header.Get("Range"), 0)
+		if rgErr != nil {
+			writeRangeNotSatisfiable(w, v.EntryView)
+			return
+		}
+		h := w.Header()
+		setEntryMetaHeaders(h, v.EntryView)
+		setContentHeaders(h, contentType, disposition, fp.Base(), 0)
+		w.WriteHeader(rg.Status)
+		return
+	}
+	rg, rgErr := domain.ParseRange(r.Header.Get("Range"), v.Size)
+	sniffLen := min(v.Size, int64(sniffBytes))
+	if rgErr != nil {
+		if !download {
+			sample, err := d.readSniff(r.Context(), v, sniffLen)
+			if err != nil {
+				d.readError(w, r, err)
+				return
+			}
+			if _, _, ok := previewResponseType(fp, v.EntryView, sample, false); !ok {
+				writeError(w, http.StatusUnsupportedMediaType, "unsupported_preview_type", "file type cannot be previewed")
+				return
+			}
+		}
+		writeRangeNotSatisfiable(w, v.EntryView)
+		return
+	}
+	if r.Method == http.MethodHead || rg.Length == 0 {
+		sample, err := d.readSniff(r.Context(), v, sniffLen)
+		if err != nil {
+			d.readError(w, r, err)
+			return
+		}
+		contentType, disposition, ok := previewResponseType(fp, v.EntryView, sample, download)
+		if !ok {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_preview_type", "file type cannot be previewed")
+			return
+		}
+		if err := d.verifyEntryUnchanged(r.Context(), owner, fileID, fp, v.EntryView); err != nil {
+			d.readError(w, r, err)
+			return
+		}
+		h := w.Header()
+		setEntryMetaHeaders(h, v.EntryView)
+		if rg.Status == http.StatusPartialContent {
+			h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rg.Offset, rg.Offset+rg.Length-1, v.Size))
+		}
+		setContentHeaders(h, contentType, disposition, fp.Base(), rg.Length)
+		w.WriteHeader(rg.Status)
+		return
+	}
+	var (
+		sample   []byte
+		src      io.Reader
+		rc       io.ReadCloser
+		drainRem int64
+		err      error
+	)
+	if rg.Offset == 0 {
+		readLen := max(rg.Length, sniffLen)
+		rc, err = d.space.OpenEntry(r.Context(), v, 0, readLen)
+		if err != nil {
+			d.readError(w, r, err)
+			return
+		}
+		defer rc.Close()
+		br := bufio.NewReaderSize(rc, max(32<<10, sniffBytes))
+		sample, err = br.Peek(int(sniffLen))
+		if err != nil && !errors.Is(err, io.EOF) {
+			d.readError(w, r, err)
+			return
+		}
+		src = br
+		drainRem = readLen - rg.Length
+	} else {
+		sample, err = d.readSniff(r.Context(), v, sniffLen)
+		if err != nil {
+			d.readError(w, r, err)
+			return
+		}
+		rc, err = d.space.OpenEntry(r.Context(), v, rg.Offset, rg.Length)
+		if err != nil {
+			d.readError(w, r, err)
+			return
+		}
+		defer rc.Close()
+		src = rc
+	}
+	contentType, disposition, ok := previewResponseType(fp, v.EntryView, sample, download)
+	if !ok {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_preview_type", "file type cannot be previewed")
 		return
 	}
-	contentType := pv.ContentType
+	if err := d.verifyEntryUnchanged(r.Context(), owner, fileID, fp, v.EntryView); err != nil {
+		d.readError(w, r, err)
+		return
+	}
+	h := w.Header()
+	setEntryMetaHeaders(h, v.EntryView)
+	if rg.Status == http.StatusPartialContent {
+		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rg.Offset, rg.Offset+rg.Length-1, v.Size))
+	}
+	setContentHeaders(h, contentType, disposition, fp.Base(), rg.Length)
+	w.WriteHeader(rg.Status)
+	if _, err := io.CopyN(w, src, rg.Length); err != nil {
+		d.log.WarnContext(r.Context(), "files/httpapi: content cut short", "err", err)
+		return
+	}
+	if drainRem > 0 {
+		if _, err := io.CopyN(io.Discard, src, drainRem); err != nil && !errors.Is(err, io.EOF) {
+			d.log.WarnContext(r.Context(), "files/httpapi: drain sniff remainder", "err", err)
+		}
+	}
+}
+
+func (d *deps) readSniff(ctx context.Context, v app.ResolvedEntry, sniffLen int64) ([]byte, error) {
+	rc, err := d.space.OpenEntry(ctx, v, 0, sniffLen)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(rc)
+}
+
+func (d *deps) verifyEntryUnchanged(ctx context.Context, owner kernel.OwnerID, fileID domain.FileID, fp domain.Path, v domain.EntryView) error {
+	var (
+		again domain.EntryView
+		err   error
+	)
+	if fileID != "" {
+		again, err = d.space.StatByFileID(ctx, owner, fileID)
+	} else {
+		again, err = d.space.Stat(ctx, owner, fp)
+	}
+	if err != nil {
+		return err
+	}
+	if again.Token != v.Token || again.FileID != v.FileID {
+		return errChanged
+	}
+	return nil
+}
+
+func previewResponseType(fp domain.Path, v domain.EntryView, sample []byte, download bool) (contentType, disposition string, ok bool) {
+	pv := domain.SniffStoredPreview(fp.Base(), v.MediaType, sample)
+	if !pv.Previewable && !download {
+		return "", "", false
+	}
+	contentType = pv.ContentType
 	if pv.Kind == domain.PreviewUnsupported {
 		contentType = "application/octet-stream"
 	}
-	rg, err := domain.ParseRange(r.Header.Get("Range"), v.Size)
-	if err != nil {
-		w.Header().Set("Accept-Ranges", "bytes")
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", v.Size))
-		writeError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
-		return
-	}
-	disposition := "inline"
+	disposition = "inline"
 	if download {
 		disposition = "attachment"
 	}
-	h := w.Header()
+	return contentType, disposition, true
+}
+
+func setEntryMetaHeaders(h http.Header, v domain.EntryView) {
 	if v.Token != "" {
 		h.Set("X-Entry-Token", string(v.Token))
 	}
 	if v.FileID != "" {
 		h.Set("X-File-Id", string(v.FileID))
 	}
-	if rg.Length == 0 {
-		setContentHeaders(h, contentType, disposition, fp.Base(), 0)
-		w.WriteHeader(rg.Status)
-		return
-	}
-	var (
-		again domain.EntryView
-		body  io.ReadCloser
-	)
-	if fileID != "" {
-		again, body, err = d.space.ReadByFileID(r.Context(), p.Owner, fileID, rg.Offset, rg.Length)
-	} else {
-		again, body, err = d.space.Read(r.Context(), p.Owner, fp, rg.Offset, rg.Length)
-	}
-	if err != nil {
-		d.readError(w, r, err)
-		return
-	}
-	defer body.Close()
-	if again.Token != v.Token || again.FileID != v.FileID {
-		d.readError(w, r, errChanged)
-		return
-	}
-	if rg.Status == http.StatusPartialContent {
-		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rg.Offset, rg.Offset+rg.Length-1, v.Size))
-	}
-	setContentHeaders(h, contentType, disposition, fp.Base(), rg.Length)
-	w.WriteHeader(rg.Status)
-	if _, err := io.CopyN(w, body, rg.Length); err != nil {
-		d.log.WarnContext(r.Context(), "files/httpapi: content cut short", "err", err)
-	}
 }
 
-func (d *deps) sample(r *http.Request, owner kernel.OwnerID, fileID domain.FileID, fp domain.Path, v domain.EntryView) ([]byte, error) {
-	if v.Size == 0 {
-		return nil, nil
-	}
-	var (
-		got domain.EntryView
-		rc  io.ReadCloser
-		err error
-	)
-	if fileID != "" {
-		got, rc, err = d.space.ReadByFileID(r.Context(), owner, fileID, 0, min(v.Size, sniffBytes))
-	} else {
-		got, rc, err = d.space.Read(r.Context(), owner, fp, 0, min(v.Size, sniffBytes))
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rc.Close()
-	if got.Token != v.Token || got.FileID != v.FileID {
-		return nil, errChanged
-	}
-	return io.ReadAll(rc)
+func writeRangeNotSatisfiable(w http.ResponseWriter, v domain.EntryView) {
+	h := w.Header()
+	setEntryMetaHeaders(h, v)
+	h.Set("Accept-Ranges", "bytes")
+	h.Set("Content-Range", fmt.Sprintf("bytes */%d", v.Size))
+	writeError(w, http.StatusRequestedRangeNotSatisfiable, "range_not_satisfiable", "invalid or unsupported byte range")
 }
 
 func setContentHeaders(h http.Header, contentType, disposition, name string, length int64) {

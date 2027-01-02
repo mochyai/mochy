@@ -324,6 +324,52 @@ func (k *Keys) Open(ctx context.Context, owner kernel.OwnerID, key string) (Obje
 	return k.OpenRange(ctx, owner, key, 0, blob.Whole.Length)
 }
 
+// ResolvedObject is an authorized attachment handle bound to the key verified
+// during ResolveObject. Only ResolveObject populates blobKey, preventing
+// callers from forging arbitrary blob opens.
+type ResolvedObject struct {
+	ObjectMeta
+	blobKey string
+}
+
+// ResolveObject verifies owner's access to key and returns its authoritative
+// metadata. Recorded objects (m.ID != "") are answered from the database with
+// zero blob Stat calls; legacy unrecorded keys fall back to blob Stat once so
+// callers can plan exact bounded byte ranges.
+func (k *Keys) ResolveObject(ctx context.Context, owner kernel.OwnerID, key string) (ResolvedObject, error) {
+	m, err := k.access(ctx, owner, key)
+	if err != nil {
+		return ResolvedObject{}, forbidden(err)
+	}
+	if m.Key == "" {
+		m.Key = key
+	}
+	if m.ID == "" {
+		info, err := k.blobs.Stat(ctx, key)
+		if err != nil {
+			return ResolvedObject{}, forbidden(err)
+		}
+		m.Size = info.Size
+		if m.MediaType == "" {
+			m.MediaType = info.ContentType
+		}
+	}
+	return ResolvedObject{ObjectMeta: m, blobKey: m.Key}, nil
+}
+
+// OpenResolved opens length bytes starting at offset from a ResolvedObject
+// already authorized by ResolveObject without repeating database access checks.
+func (k *Keys) OpenResolved(ctx context.Context, r ResolvedObject, offset, length int64) (io.ReadCloser, error) {
+	if r.blobKey == "" {
+		return nil, domain.ErrForbiddenKey
+	}
+	rc, err := open(ctx, k.blobs, r.blobKey, offset, length, k.cfg.policy.ReadDeadline)
+	if err != nil {
+		return nil, forbidden(err)
+	}
+	return rc, nil
+}
+
 // OpenRange streams length bytes of key starting at offset for owner (length < 0
 // reads to EOF), returning the object's full metadata.
 func (k *Keys) OpenRange(ctx context.Context, owner kernel.OwnerID, key string, offset, length int64) (ObjectMeta, io.ReadCloser, error) {
@@ -492,7 +538,7 @@ func (k *Keys) Stat(ctx context.Context, owner kernel.OwnerID, key string) (Obje
 	}
 	m.Key, m.MediaType, m.Size = key, info.ContentType, info.Size
 	if m.MediaType == "" {
-		m.MediaType, err = k.sniff(ctx, key)
+		m.MediaType, err = k.sniff(ctx, key, info.Size)
 	}
 	return m, err
 }
@@ -501,8 +547,11 @@ func (k *Keys) Stat(ctx context.Context, owner kernel.OwnerID, key string) (Obje
 const sniffBytes = 512
 
 // sniff is the image media type key's first bytes name, empty for none.
-func (k *Keys) sniff(ctx context.Context, key string) (string, error) {
-	rc, err := open(ctx, k.blobs, key, 0, blob.Whole.Length, k.cfg.policy.ReadDeadline)
+func (k *Keys) sniff(ctx context.Context, key string, size int64) (string, error) {
+	if size <= 0 {
+		return "", nil
+	}
+	rc, err := open(ctx, k.blobs, key, 0, min(size, int64(sniffBytes)), k.cfg.policy.ReadDeadline)
 	if err != nil {
 		return "", err
 	}

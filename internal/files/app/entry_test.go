@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mochyai/mochy/internal/blob"
 	"github.com/mochyai/mochy/internal/files/app"
 	"github.com/mochyai/mochy/internal/files/domain"
 	"github.com/mochyai/mochy/internal/store"
@@ -149,7 +150,7 @@ func TestReadEntryAndURL(t *testing.T) {
 		}
 		signs := f.blobs.signs()
 		last := signs[len(signs)-1]
-		if last.Filename != "report.txt" || last.TTL != testPolicy.SignGetTTL {
+		if last.Filename != "report.txt" || last.TTL != testPolicy.SignGetTTL || last.ContentType != "text/plain" {
 			t.Fatalf("sign opts %+v", last)
 		}
 	})
@@ -447,6 +448,68 @@ func TestBindConversationUploadsVerifiesFileIDAuthenticity(t *testing.T) {
 		}))
 		if len(listedUploads) != 0 {
 			t.Fatalf("expected zero duplicate Uploads/ entries for file_id-referenced turns, got %+v", listedUploads)
+		}
+	})
+}
+
+type statCountBlobs struct {
+	app.Blobs
+	stats          int
+	existsOnce     bool
+	existsInjected bool
+}
+
+func (b *statCountBlobs) Stat(ctx context.Context, key string) (blob.Info, error) {
+	b.stats++
+	return b.Blobs.Stat(ctx, key)
+}
+
+func (b *statCountBlobs) Put(ctx context.Context, key string, r io.Reader, o blob.PutOpts) (blob.Info, error) {
+	if b.existsOnce && !b.existsInjected {
+		b.existsInjected = true
+		if _, err := b.Blobs.Put(ctx, key, r, o); err != nil {
+			return blob.Info{}, err
+		}
+		return blob.Info{}, blob.ErrExists
+	}
+	return b.Blobs.Put(ctx, key, r, o)
+}
+
+func TestPutFreshSkipsStatAndErrExistsFallsBackToStat(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		cb := &statCountBlobs{Blobs: f.blobs}
+		w := app.NewWriteEntry(f.db, f.bind, cb, f.clock, f.cfg)
+
+		// Fresh WriteEntry Put uses blob.Info returned by Put directly: 0 Stat calls.
+		v, err := w.Do(f.ctx, app.WriteRequest{
+			Actor:     user,
+			Path:      path(t, "fresh.txt"),
+			Data:      []byte("fresh bytes"),
+			MediaType: "text/plain",
+		})
+		must(t, err)
+		if v.Size != int64(len("fresh bytes")) || v.Hash != domain.HashOf([]byte("fresh bytes")) {
+			t.Fatalf("fresh view = %+v", v)
+		}
+		if cb.stats != 0 {
+			t.Fatalf("fresh Put issued %d Stat calls, want 0", cb.stats)
+		}
+
+		// When Put reports ErrExists (retry of earlier write), put() falls back to Stat.
+		cb.existsOnce = true
+		v2, err := w.Do(f.ctx, app.WriteRequest{
+			Actor:     user,
+			Path:      path(t, "retry.txt"),
+			Data:      []byte("retry bytes"),
+			MediaType: "text/plain",
+		})
+		must(t, err)
+		if v2.Size != int64(len("retry bytes")) {
+			t.Fatalf("retry view = %+v", v2)
+		}
+		if cb.stats != 1 {
+			t.Fatalf("ErrExists retry issued %d Stat calls, want 1", cb.stats)
 		}
 	})
 }

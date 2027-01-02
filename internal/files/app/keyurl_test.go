@@ -135,3 +135,38 @@ func TestKeyURLInvalidatedOnDeleteAndRevoke(t *testing.T) {
 		}
 	})
 }
+
+func TestKeyURLPassesContentTypeForRecordedAndEmptyForLegacy(t *testing.T) {
+	t.Parallel()
+	runStore(t, func(t *testing.T, f *fx) {
+		m, err := f.upload(user, app.UploadImage, "pic.png", "image/png", pngBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := app.NewKeyURL(f.db, f.bind, f.blobs, f.clock)
+		if _, err := u.Do(f.ctx, user.Owner, m.Key); err != nil {
+			t.Fatal(err)
+		}
+		signs := f.blobs.signs()
+		if got := signs[len(signs)-1].ContentType; got != "image/png" {
+			t.Fatalf("recorded attachment SignOpts.ContentType = %q, want image/png", got)
+		}
+
+		// Legacy unrecorded key under owner prefix leaves ContentType empty so providers fall back to Stat.
+		const legacyKey = "u/u1/legacy/old.png"
+		if err := f.put(legacyKey, pngBytes, blob.PutOpts{
+			ContentType: "image/png",
+			Size:        int64(len(pngBytes)),
+			SHA256:      summaryHashes(pngBytes),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.Do(f.ctx, user.Owner, legacyKey); err != nil {
+			t.Fatal(err)
+		}
+		signs = f.blobs.signs()
+		if got := signs[len(signs)-1].ContentType; got != "" {
+			t.Fatalf("legacy unrecorded key SignOpts.ContentType = %q, want empty", got)
+		}
+	})
+}
