@@ -1,8 +1,11 @@
 package e2b
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strconv"
 
@@ -101,6 +104,18 @@ func (w *world) listEnvdChildNames(ctx context.Context, conn sandboxConn, resolv
 
 // OpenFile streams a regular file out of the sandbox via envd GET /files.
 func (w *world) OpenFile(ctx context.Context, requested string) (execenv.BrowseFile, error) {
+	return w.OpenFileRange(ctx, requested, 0, -1)
+}
+
+// OpenFileRange opens a regular file starting at offset for at most length
+// bytes (length < 0 reads to EOF). Bounded spans up to MaxSliceBytes use
+// `mochy-helper slice` for an in-sandbox O(1) seek when available, falling
+// back seamlessly to envd GET /files for full streams or when the helper is
+// unavailable.
+func (w *world) OpenFileRange(ctx context.Context, requested string, offset, length int64) (execenv.BrowseFile, error) {
+	if offset < 0 {
+		return execenv.BrowseFile{}, fmt.Errorf("e2b: negative offset %d", offset)
+	}
 	clean, err := sandboxhelper.NormalizeBrowserPath(requested)
 	if err != nil {
 		return execenv.BrowseFile{}, err
@@ -116,20 +131,83 @@ func (w *world) OpenFile(ctx context.Context, requested string) (execenv.BrowseF
 	if !st.IsRegular {
 		return execenv.BrowseFile{}, fmt.Errorf("%w: %s is not a regular file", execenv.ErrNotRegular, clean)
 	}
+	entry := execenv.BrowseEntry{
+		Name:      path.Base(clean),
+		Path:      clean,
+		IsRegular: true,
+		Size:      st.Size,
+		ModTime:   st.ModTime,
+	}
+	if length == 0 || offset >= st.Size {
+		return execenv.BrowseFile{ReadCloser: io.NopCloser(bytes.NewReader(nil)), Entry: entry}, nil
+	}
+	if length >= 0 && length <= sandboxhelper.MaxSliceBytes {
+		if bf, ok, serr := w.openFileSlice(ctx, conn, clean, resolved, st, offset, length); serr != nil {
+			return execenv.BrowseFile{}, serr
+		} else if ok {
+			return bf, nil
+		}
+	}
 	rc, err := w.p.envdReadFile(ctx, conn, resolved)
 	if err != nil {
 		return execenv.BrowseFile{}, err
 	}
+	if offset > 0 {
+		if _, err := io.CopyN(io.Discard, rc, offset); err != nil && !errors.Is(err, io.EOF) {
+			_ = rc.Close() // best-effort cleanup on seek discard error
+			return execenv.BrowseFile{}, fmt.Errorf("e2b: seek %s to %d: %w", clean, offset, err)
+		}
+	}
+	var reader io.Reader = rc
+	if length >= 0 {
+		reader = io.LimitReader(rc, length)
+	}
 	return execenv.BrowseFile{
-		ReadCloser: rc,
-		Entry: execenv.BrowseEntry{
-			Name:      path.Base(clean),
-			Path:      clean,
-			IsRegular: true,
-			Size:      st.Size,
-			ModTime:   st.ModTime,
-		},
+		ReadCloser: sliceReadCloser{Reader: reader, Closer: rc},
+		Entry:      entry,
 	}, nil
+}
+
+type sliceReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+func (w *world) openFileSlice(ctx context.Context, conn sandboxConn, clean, resolved string, st posix.BrowserStat, offset, length int64) (execenv.BrowseFile, bool, error) {
+	ws := w.p.stateOf(w.id)
+	ws.Mu.Lock()
+	noSlice := ws.NoSlice
+	ws.Mu.Unlock()
+	if noSlice {
+		return execenv.BrowseFile{}, false, nil
+	}
+	hasHelper, err := w.p.ensureHelper(ctx, conn)
+	if err != nil || !hasHelper {
+		if ctx.Err() != nil {
+			return execenv.BrowseFile{}, false, ctx.Err()
+		}
+		return execenv.BrowseFile{}, false, nil
+	}
+	args := []string{
+		"slice", resolved,
+		strconv.FormatInt(offset, 10), strconv.FormatInt(length, 10),
+	}
+	r, err := w.p.execRun(ctx, conn, "", sandboxhelper.HelperBinPath, args, nil, sandboxhelper.MaxSliceStdout)
+	if err != nil {
+		if ctx.Err() != nil {
+			return execenv.BrowseFile{}, false, ctx.Err()
+		}
+		return execenv.BrowseFile{}, false, nil
+	}
+	if r.Code != 0 || r.Truncated {
+		if sandboxhelper.IsUnsupportedSubcommand(r.Code, r.Stderr) {
+			ws.Mu.Lock()
+			ws.NoSlice = true
+			ws.Mu.Unlock()
+		}
+		return execenv.BrowseFile{}, false, nil
+	}
+	return sandboxhelper.BuildSliceFile("e2b", r.Stdout, clean, st.Size, st.ModTime, offset, length)
 }
 
 func (w *world) resolveBrowserPath(ctx context.Context, conn sandboxConn, requested string) (string, posix.BrowserStat, error) {

@@ -23,19 +23,28 @@ type readCall struct {
 // call and delegates to onRead when set, or serves data/version with an
 // optional per-call byte cap.
 type recordingFS struct {
-	data     []byte
-	version  execenv.Version
-	chunkCap int64
-	onRead   func(call int, off, max int64) ([]byte, execenv.Version, error)
-	calls    []readCall
+	data      []byte
+	version   execenv.Version
+	chunkCap  int64
+	onRead    func(call int, off, max int64) ([]byte, execenv.Version, error)
+	onStat    func() (execenv.Info, error)
+	calls     []readCall
+	statCalls int
 }
 
 func (f *recordingFS) Resolve(context.Context, string) (execenv.Target, error) {
 	return execenv.Target{}, execenv.ErrUnsupported
 }
 
-func (f *recordingFS) Stat(context.Context, execenv.Target) (execenv.Info, error) {
-	return execenv.Info{}, execenv.ErrUnsupported
+func (f *recordingFS) Stat(ctx context.Context, _ execenv.Target) (execenv.Info, error) {
+	if err := ctx.Err(); err != nil {
+		return execenv.Info{}, err
+	}
+	f.statCalls++
+	if f.onStat != nil {
+		return f.onStat()
+	}
+	return execenv.Info{Size: int64(len(f.data)), Mode: 0o644, Version: f.version}, nil
 }
 
 func (f *recordingFS) Write(context.Context, execenv.Target, []byte, execenv.Guard) (execenv.Version, error) {
@@ -453,6 +462,107 @@ func TestReadFileBoundaries(t *testing.T) {
 		}
 		if _, _, err := execenv.ReadFile(t.Context(), fsys, tg, 1024); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("ReadFile missing = %v, want fs.ErrNotExist", err)
+		}
+	})
+}
+
+func TestNewRangeReader(t *testing.T) {
+	tg := execenv.Target{Path: "/range.bin", DisplayPath: "range.bin"}
+
+	t.Run("negative offset rejected", func(t *testing.T) {
+		fsys := &recordingFS{data: patternBytes(64), version: "v1"}
+		if _, _, err := execenv.NewRangeReader(t.Context(), fsys, tg, -1, 10); err == nil {
+			t.Fatal("want error for negative offset")
+		}
+		if len(fsys.calls) != 0 || fsys.statCalls != 0 {
+			t.Fatalf("unexpected calls on negative offset: reads=%d stats=%d", len(fsys.calls), fsys.statCalls)
+		}
+	})
+
+	t.Run("zero length reads no bytes and returns version", func(t *testing.T) {
+		fsys := &recordingFS{data: patternBytes(1024), version: "v-zero"}
+		r, v, err := execenv.NewRangeReader(t.Context(), fsys, tg, 512, 0)
+		if err != nil || v != "v-zero" {
+			t.Fatalf("NewRangeReader(512, 0) = (%v, %q, %v)", r, v, err)
+		}
+		if len(fsys.calls) != 0 || fsys.statCalls != 1 {
+			t.Fatalf("calls = (reads=%d stats=%d), want (0, 1)", len(fsys.calls), fsys.statCalls)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || len(got) != 0 {
+			t.Fatalf("ReadAll = (%d bytes, %v), want empty", len(got), err)
+		}
+	})
+
+	t.Run("small bounded range uses exact length in single read", func(t *testing.T) {
+		payload := patternBytes(1 << 20)
+		fsys := &recordingFS{data: payload, version: "v-small"}
+		r, v, err := execenv.NewRangeReader(t.Context(), fsys, tg, 4096, 515)
+		if err != nil || v != "v-small" {
+			t.Fatalf("NewRangeReader = (%q, %v)", v, err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, payload[4096:4096+515]) {
+			t.Fatalf("ReadAll len=%d err=%v, want 515 matching bytes", len(got), err)
+		}
+		wantCalls := []readCall{{off: 4096, max: 515}}
+		if !slices.Equal(fsys.calls, wantCalls) {
+			t.Fatalf("calls = %+v, want %+v", fsys.calls, wantCalls)
+		}
+	})
+
+	t.Run("multi-chunk bounded range stops without extra EOF probe", func(t *testing.T) {
+		payload := patternBytes(2 << 20)
+		fsys := &recordingFS{data: payload, version: "v-multi", chunkCap: 64 << 10}
+		r, v, err := execenv.NewRangeReader(t.Context(), fsys, tg, 100<<10, 200<<10)
+		if err != nil || v != "v-multi" {
+			t.Fatalf("NewRangeReader = (%q, %v)", v, err)
+		}
+		if err := iotest.TestReader(r, payload[100<<10:300<<10]); err != nil {
+			t.Fatalf("iotest.TestReader: %v", err)
+		}
+		wantCalls := []readCall{
+			{off: 100 << 10, max: 128 << 10},
+			{off: 164 << 10, max: 136 << 10},
+			{off: 228 << 10, max: 72 << 10},
+			{off: 292 << 10, max: 8 << 10},
+		}
+		if !slices.Equal(fsys.calls, wantCalls) {
+			t.Fatalf("calls = %+v, want %+v", fsys.calls, wantCalls)
+		}
+	})
+
+	t.Run("version conflict across bounded refill", func(t *testing.T) {
+		fsys := &recordingFS{
+			onRead: func(call int, off, max int64) ([]byte, execenv.Version, error) {
+				if call == 0 {
+					return bytes.Repeat([]byte("a"), 128<<10), "v1", nil
+				}
+				return bytes.Repeat([]byte("b"), int(max)), "v2", nil
+			},
+		}
+		r, _, err := execenv.NewRangeReader(t.Context(), fsys, tg, 1024, 256<<10)
+		if err != nil {
+			t.Fatalf("NewRangeReader: %v", err)
+		}
+		if _, err := io.ReadAll(r); !errors.Is(err, execenv.ErrVersionConflict) {
+			t.Fatalf("ReadAll err = %v, want ErrVersionConflict", err)
+		}
+	})
+
+	t.Run("unbounded from nonzero offset reads to EOF", func(t *testing.T) {
+		payload := patternBytes(300 << 10)
+		fsys := &recordingFS{data: payload, version: "v-tail"}
+		r, _, err := execenv.NewRangeReader(t.Context(), fsys, tg, 100<<10, -1)
+		if err != nil {
+			t.Fatalf("NewRangeReader: %v", err)
+		}
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, payload[100<<10:]) {
+			t.Fatalf("ReadAll len=%d err=%v, want %d bytes", len(got), err, 200<<10)
+		}
+		if fsys.calls[0] != (readCall{off: 100 << 10, max: 128 << 10}) {
+			t.Fatalf("first call = %+v, want off=100KiB max=128KiB", fsys.calls[0])
 		}
 	})
 }

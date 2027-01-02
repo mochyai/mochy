@@ -1,7 +1,9 @@
 package execenv
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"path"
 	"strings"
@@ -83,6 +85,13 @@ func (w *world) ListFiles(ctx context.Context, name string, limit int) ([]execen
 }
 
 func (w *world) OpenFile(ctx context.Context, name string) (execenv.BrowseFile, error) {
+	return w.OpenFileRange(ctx, name, 0, -1)
+}
+
+func (w *world) OpenFileRange(ctx context.Context, name string, offset, length int64) (execenv.BrowseFile, error) {
+	if offset < 0 {
+		return execenv.BrowseFile{}, fmt.Errorf("machine: negative offset %d", offset)
+	}
 	t, err := w.browserTarget(ctx, name)
 	if err != nil {
 		return execenv.BrowseFile{}, err
@@ -95,7 +104,10 @@ func (w *world) OpenFile(ctx context.Context, name string) (execenv.BrowseFile, 
 	if !i.Mode.IsRegular() {
 		return execenv.BrowseFile{}, execenv.ErrNotRegular
 	}
-	reader, version, err := execenv.NewReader(ctx, f, t)
+	if length == 0 || offset >= i.Size {
+		return execenv.BrowseFile{ReadCloser: io.NopCloser(bytes.NewReader(nil)), Entry: browserEntry(name, i)}, nil
+	}
+	reader, version, err := execenv.NewRangeReader(ctx, f, t, offset, length)
 	if err != nil {
 		return execenv.BrowseFile{}, err
 	}

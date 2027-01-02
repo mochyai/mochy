@@ -153,6 +153,18 @@ func childBase(p string) string {
 
 // OpenFile streams a regular file out of the container.
 func (w *world) OpenFile(ctx context.Context, requested string) (execenv.BrowseFile, error) {
+	return w.OpenFileRange(ctx, requested, 0, -1)
+}
+
+// OpenFileRange opens a regular file starting at offset for at most length
+// bytes (length < 0 reads to EOF). Bounded spans up to MaxSliceBytes use
+// `mochy-helper slice` for an in-container O(1) seek when available, falling
+// back seamlessly to CopyFromContainer for full streams or when the helper is
+// unavailable.
+func (w *world) OpenFileRange(ctx context.Context, requested string, offset, length int64) (execenv.BrowseFile, error) {
+	if offset < 0 {
+		return execenv.BrowseFile{}, fmt.Errorf("docker: negative offset %d", offset)
+	}
 	clean, err := sandboxhelper.NormalizeBrowserPath(requested)
 	if err != nil {
 		return execenv.BrowseFile{}, err
@@ -163,6 +175,17 @@ func (w *world) OpenFile(ctx context.Context, requested string) (execenv.BrowseF
 	}
 	if !st.IsRegular {
 		return execenv.BrowseFile{}, fmt.Errorf("%w: %s is not a regular file", execenv.ErrNotRegular, clean)
+	}
+	if length == 0 || offset >= st.Size {
+		entry := execenv.BrowseEntry{Name: path.Base(clean), Path: clean, IsRegular: true, Size: st.Size, ModTime: st.ModTime}
+		return execenv.BrowseFile{ReadCloser: io.NopCloser(bytes.NewReader(nil)), Entry: entry}, nil
+	}
+	if length >= 0 && length <= sandboxhelper.MaxSliceBytes {
+		if bf, ok, serr := w.openFileSlice(ctx, clean, resolved, st, offset, length); serr != nil {
+			return execenv.BrowseFile{}, serr
+		} else if ok {
+			return bf, nil
+		}
 	}
 	res, err := w.p.cli.CopyFromContainer(ctx, w.id, client.CopyFromContainerOptions{SourcePath: resolved})
 	if err != nil {
@@ -175,24 +198,79 @@ func (w *world) OpenFile(ctx context.Context, requested string) (execenv.BrowseF
 	tr := tar.NewReader(rc)
 	hdr, err := tr.Next()
 	if err != nil {
-		rc.Close()
+		_ = rc.Close() // best-effort cleanup on tar error
 		if errors.Is(err, io.EOF) {
 			return execenv.BrowseFile{}, fmt.Errorf("docker: empty archive for %s: %w", clean, fs.ErrNotExist)
 		}
 		return execenv.BrowseFile{}, fmt.Errorf("docker: read archive header for %s: %w", clean, err)
 	}
 	if !hdr.FileInfo().Mode().IsRegular() {
-		rc.Close()
+		_ = rc.Close() // best-effort cleanup on non-regular entry
 		return execenv.BrowseFile{}, fmt.Errorf("%w: %s is not a regular file", execenv.ErrNotRegular, clean)
 	}
 	if hdr.Size != st.Size {
-		rc.Close()
-		return execenv.BrowseFile{}, fmt.Errorf("docker: file changed while opening %s", clean)
+		_ = rc.Close() // best-effort cleanup on concurrent size change
+		return execenv.BrowseFile{}, fmt.Errorf("docker: file changed while opening %s: %w", clean, execenv.ErrVersionConflict)
+	}
+	entry := execenv.BrowseEntry{Name: path.Base(clean), Path: clean, IsRegular: true, Size: hdr.Size, ModTime: st.ModTime}
+	if length == 0 || offset >= hdr.Size {
+		_ = rc.Close() // no body bytes needed
+		return execenv.BrowseFile{ReadCloser: io.NopCloser(bytes.NewReader(nil)), Entry: entry}, nil
+	}
+	var reader io.Reader = io.LimitReader(tr, hdr.Size)
+	if offset > 0 {
+		if _, err := io.CopyN(io.Discard, reader, offset); err != nil {
+			_ = rc.Close() // best-effort cleanup on seek discard error
+			return execenv.BrowseFile{}, fmt.Errorf("docker: seek %s to %d: %w", clean, offset, err)
+		}
+	}
+	rem := hdr.Size - offset
+	if length >= 0 && length < rem {
+		rem = length
 	}
 	return execenv.BrowseFile{
-		ReadCloser: tarEntry{Reader: io.LimitReader(tr, hdr.Size), Closer: rc},
-		Entry:      execenv.BrowseEntry{Name: path.Base(clean), Path: clean, IsRegular: true, Size: hdr.Size, ModTime: st.ModTime},
+		ReadCloser: tarEntry{Reader: io.LimitReader(reader, rem), Closer: rc},
+		Entry:      entry,
 	}, nil
+}
+
+// openFileSlice reads a bounded span via `mochy-helper slice` so bounded range
+// reads and HEAD probes never stream a full CopyFromContainer tar archive.
+func (w *world) openFileSlice(ctx context.Context, clean, resolved string, st posix.BrowserStat, offset, length int64) (execenv.BrowseFile, bool, error) {
+	ws := w.p.stateOf(w.id)
+	ws.Mu.Lock()
+	noSlice := ws.NoSlice
+	ws.Mu.Unlock()
+	if noSlice {
+		return execenv.BrowseFile{}, false, nil
+	}
+	hasHelper, err := w.p.ensureHelper(ctx, w.id)
+	if err != nil || !hasHelper {
+		if ctx.Err() != nil {
+			return execenv.BrowseFile{}, false, ctx.Err()
+		}
+		return execenv.BrowseFile{}, false, nil
+	}
+	argv := []string{
+		sandboxhelper.HelperBinPath, "slice", resolved,
+		strconv.FormatInt(offset, 10), strconv.FormatInt(length, 10),
+	}
+	r, err := w.p.execInDir(ctx, w.id, "", argv, nil, sandboxhelper.MaxSliceStdout)
+	if err != nil {
+		if ctx.Err() != nil {
+			return execenv.BrowseFile{}, false, ctx.Err()
+		}
+		return execenv.BrowseFile{}, false, nil
+	}
+	if r.Code != 0 || r.Truncated {
+		if sandboxhelper.IsUnsupportedSubcommand(r.Code, r.Stderr) {
+			ws.Mu.Lock()
+			ws.NoSlice = true
+			ws.Mu.Unlock()
+		}
+		return execenv.BrowseFile{}, false, nil
+	}
+	return sandboxhelper.BuildSliceFile("docker", r.Stdout, clean, st.Size, st.ModTime, offset, length)
 }
 
 type tarEntry struct {

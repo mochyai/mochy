@@ -116,6 +116,71 @@ func TestRunLS_BoundedAndSpecialNames(t *testing.T) {
 	}
 }
 
+func TestRunSlice(t *testing.T) {
+	dir := t.TempDir()
+	fpath := filepath.Join(dir, "sample.bin")
+	payload := append([]byte("0123456789"), []byte{0x00, 0x0a, 0xff, 'A', 'B'}...)
+	if err := os.WriteFile(fpath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(fpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(dir, "link.bin")
+	if err := os.Symlink(fpath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := runSlice([]string{fpath, "4", "8"}, &out); err != nil {
+		t.Fatalf("runSlice: %v", err)
+	}
+	hdr, body, err := sandboxhelper.DecodeSlice(out.Bytes())
+	if err != nil {
+		t.Fatalf("DecodeSlice: %v", err)
+	}
+	if hdr.Size != int64(len(payload)) || hdr.ModNanos != info.ModTime().UnixNano() || hdr.Length != 8 {
+		t.Fatalf("hdr = %+v", hdr)
+	}
+	if !bytes.Equal(body, payload[4:12]) {
+		t.Fatalf("body = %x, want %x", body, payload[4:12])
+	}
+
+	// Offset past EOF returns empty payload with full size metadata.
+	out.Reset()
+	if err := runSlice([]string{fpath, "100", "16"}, &out); err != nil {
+		t.Fatalf("runSlice past EOF: %v", err)
+	}
+	hdr, body, err = sandboxhelper.DecodeSlice(out.Bytes())
+	if err != nil || hdr.Size != int64(len(payload)) || hdr.Length != 0 || len(body) != 0 {
+		t.Fatalf("past EOF = (%+v, %x, %v)", hdr, body, err)
+	}
+
+	// Zero length returns metadata only.
+	out.Reset()
+	if err := runSlice([]string{fpath, "0", "0"}, &out); err != nil {
+		t.Fatalf("runSlice zero len: %v", err)
+	}
+	hdr, body, err = sandboxhelper.DecodeSlice(out.Bytes())
+	if err != nil || hdr.Size != int64(len(payload)) || hdr.Length != 0 || len(body) != 0 {
+		t.Fatalf("zero len = (%+v, %x, %v)", hdr, body, err)
+	}
+
+	// Rejects symlinks, directories, negative offset, and over-limit length.
+	for _, args := range [][]string{
+		{linkPath, "0", "4"},
+		{dir, "0", "4"},
+		{fpath, "-1", "4"},
+		{fpath, "0", strconv.Itoa(sandboxhelper.MaxSliceBytes + 1)},
+	} {
+		out.Reset()
+		if err := runSlice(args, &out); err == nil {
+			t.Errorf("runSlice(%v) succeeded, want error", args)
+		}
+	}
+}
+
 func TestRunDial_IPv4AndIPv6AndBidirectionalHalfClose(t *testing.T) {
 	t.Run("client half-close while server keeps streaming", func(t *testing.T) {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")

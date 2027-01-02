@@ -203,6 +203,7 @@ type WorldState struct {
 	Search        sandboxhelper.SearchCache
 	HelperChecked bool
 	HasHelper     bool
+	NoSlice       bool
 }
 
 // ParseProbeOutput parses ProbeScript stdout into (home, shell).

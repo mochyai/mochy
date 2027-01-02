@@ -40,6 +40,8 @@ type fakeFile struct {
 	data    []byte
 	size    int64 // overrides len(data) when > 0 for large-size limit checks
 	modTime time.Time
+	openErr error
+	readErr error
 }
 
 func (p *fakeSandboxProvider) Describe(_ context.Context, ref execenv.Ref) (execenv.Description, error) {
@@ -104,7 +106,11 @@ func (w fakeWorld) ListFiles(_ context.Context, dir string, _ int) ([]execenv.Br
 	return out, true, nil
 }
 
-func (w fakeWorld) OpenFile(_ context.Context, p string) (execenv.BrowseFile, error) {
+func (w fakeWorld) OpenFile(ctx context.Context, p string) (execenv.BrowseFile, error) {
+	return w.OpenFileRange(ctx, p, 0, -1)
+}
+
+func (w fakeWorld) OpenFileRange(_ context.Context, p string, offset, length int64) (execenv.BrowseFile, error) {
 	w.p.mu.Lock()
 	defer w.p.mu.Unlock()
 	f, ok := w.p.files[p]
@@ -112,6 +118,9 @@ func (w fakeWorld) OpenFile(_ context.Context, p string) (execenv.BrowseFile, er
 		return execenv.BrowseFile{}, fs.ErrNotExist
 	}
 	w.p.opens++
+	if f.openErr != nil {
+		return execenv.BrowseFile{}, f.openErr
+	}
 	data := f.data
 	size := f.size
 	if size == 0 {
@@ -121,14 +130,29 @@ func (w fakeWorld) OpenFile(_ context.Context, p string) (execenv.BrowseFile, er
 		data = append(append([]byte(nil), data...), []byte("changed")...)
 		size = int64(len(data))
 	}
+	var slice []byte
+	if offset < int64(len(data)) {
+		slice = data[offset:]
+		if length >= 0 && int64(len(slice)) > length {
+			slice = slice[:length]
+		}
+	}
 	name := p[strings.LastIndex(p, "/")+1:]
+	var rc io.ReadCloser = io.NopCloser(bytes.NewReader(slice))
+	if f.readErr != nil {
+		rc = io.NopCloser(errReader{err: f.readErr})
+	}
 	return execenv.BrowseFile{
-		ReadCloser: io.NopCloser(bytes.NewReader(data)),
+		ReadCloser: rc,
 		Entry: execenv.BrowseEntry{
 			Name: name, Path: p, IsRegular: true, Size: size, ModTime: f.modTime,
 		},
 	}, nil
 }
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
 type fakeFS struct {
 	execenv.FS

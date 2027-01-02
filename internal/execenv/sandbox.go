@@ -65,9 +65,12 @@ type BrowseFile struct {
 // FS: paths are absolute, the kernel's virtual file systems are refused,
 // and symbolic links are resolved one segment at a time. ListFiles reads
 // at most scanLimit children and reports whether there were more.
+// OpenFileRange opens a regular file starting at offset for at most length
+// bytes (length < 0 reads through EOF).
 type Browser interface {
 	ListFiles(ctx context.Context, path string, scanLimit int) ([]BrowseEntry, bool, error)
 	OpenFile(ctx context.Context, path string) (BrowseFile, error)
+	OpenFileRange(ctx context.Context, path string, offset, length int64) (BrowseFile, error)
 }
 
 var (

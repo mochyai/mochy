@@ -372,6 +372,21 @@ func (l lazyBrowser) OpenFile(ctx context.Context, path string) (execenv.BrowseF
 	return br.OpenFile(ctx, path)
 }
 
+func (l lazyBrowser) OpenFileRange(ctx context.Context, path string, offset, length int64) (execenv.BrowseFile, error) {
+	w, err := l.o.open(ctx)
+	if err != nil {
+		return execenv.BrowseFile{}, err
+	}
+	br, err := w.Browser(ctx)
+	if err != nil {
+		return execenv.BrowseFile{}, err
+	}
+	if br == nil {
+		return execenv.BrowseFile{}, execenv.ErrUnsupported
+	}
+	return br.OpenFileRange(ctx, path, offset, length)
+}
+
 type lazyFS struct{ o opener }
 
 func (f lazyFS) fs(ctx context.Context) (execenv.FS, error) {

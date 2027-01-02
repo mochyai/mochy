@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mochyai/mochy/internal/execenv"
 )
 
 func TestFramedConnCloseDoesNotDeadlockWithStalledWrite(t *testing.T) {
@@ -326,5 +328,81 @@ func TestIsExecNotFoundMsgTightened(t *testing.T) {
 		if IsExecNotFoundMsg(msg) {
 			t.Errorf("IsExecNotFoundMsg(%q) = true, want false (must not poison SearchCache)", msg)
 		}
+	}
+}
+
+func TestDecodeSlice(t *testing.T) {
+	t.Parallel()
+	raw := append([]byte(`{"size":1024,"mod_nanos":1700000000123456789,"length":5}`+"\n"), []byte{0x00, 'a', '\n', 0xff, 'z'}...)
+	hdr, body, err := DecodeSlice(raw)
+	if err != nil {
+		t.Fatalf("DecodeSlice: %v", err)
+	}
+	if hdr.Size != 1024 || hdr.ModNanos != 1700000000123456789 || hdr.Length != 5 {
+		t.Fatalf("hdr = %+v", hdr)
+	}
+	if string(body) != string([]byte{0x00, 'a', '\n', 0xff, 'z'}) {
+		t.Fatalf("body = %x", body)
+	}
+	for _, bad := range [][]byte{
+		[]byte(`no-newline`),
+		[]byte(`{bad json}` + "\n"),
+		[]byte(`{"size":10,"mod_nanos":1,"length":4}` + "\nabc"),
+		[]byte(`{"size":-1,"mod_nanos":1,"length":0}` + "\n"),
+	} {
+		if _, _, err := DecodeSlice(bad); err == nil {
+			t.Errorf("DecodeSlice(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestBuildSliceFilePreservesStatModTimeAndDetectsVersionConflict(t *testing.T) {
+	t.Parallel()
+	const modNanos = int64(1700000000123456789)
+	modSec := time.Unix(0, modNanos).UTC()
+	raw := append([]byte(`{"size":10,"mod_nanos":1700000000123456789,"length":3}`+"\n"), []byte("abc")...)
+
+	// When stModTime is non-zero and matches coarse second, Entry.ModTime preserves stModTime.
+	bf, ok, err := BuildSliceFile("docker", raw, "/tmp/a.txt", 10, modSec.Truncate(time.Second), 0, 3)
+	if err != nil || !ok {
+		t.Fatalf("BuildSliceFile = (ok=%v, err=%v)", ok, err)
+	}
+	defer bf.Close()
+	if !bf.Entry.ModTime.Equal(modSec.Truncate(time.Second)) || bf.Entry.Size != 10 || bf.Entry.Name != "a.txt" || bf.Entry.Path != "/tmp/a.txt" {
+		t.Fatalf("unexpected entry: %+v", bf.Entry)
+	}
+	body, err := io.ReadAll(bf)
+	if err != nil || string(body) != "abc" {
+		t.Fatalf("body = %q, err = %v", body, err)
+	}
+
+	// When stModTime is zero and hdr.ModNanos is set, Entry.ModTime is populated from hdr.ModNanos.
+	bfZero, ok, err := BuildSliceFile("docker", raw, "/tmp/a.txt", 10, time.Time{}, 0, 3)
+	if err != nil || !ok {
+		t.Fatalf("BuildSliceFile(zero stModTime) = (ok=%v, err=%v)", ok, err)
+	}
+	defer bfZero.Close()
+	if !bfZero.Entry.ModTime.Equal(modSec) {
+		t.Fatalf("zero stModTime Entry.ModTime = %v, want %v", bfZero.Entry.ModTime, modSec)
+	}
+
+	// Size mismatch, truncated payload, and coarse mtime mismatch all return execenv.ErrVersionConflict.
+	if _, ok, err := BuildSliceFile("e2b", raw, "/tmp/a.txt", 9, time.Time{}, 0, 3); ok || !errors.Is(err, execenv.ErrVersionConflict) {
+		t.Fatalf("size mismatch = (ok=%v, err=%v), want ErrVersionConflict", ok, err)
+	}
+	if _, ok, err := BuildSliceFile("docker", raw, "/tmp/a.txt", 10, time.Time{}, 0, 4); ok || !errors.Is(err, execenv.ErrVersionConflict) {
+		t.Fatalf("short payload = (ok=%v, err=%v), want ErrVersionConflict", ok, err)
+	}
+	if _, ok, err := BuildSliceFile("docker", raw, "/tmp/a.txt", 10, modSec.Add(2*time.Second), 0, 3); ok || !errors.Is(err, execenv.ErrVersionConflict) {
+		t.Fatalf("mtime mismatch = (ok=%v, err=%v), want ErrVersionConflict", ok, err)
+	}
+
+	// Malformed output signals fallback (ok=false, err=nil).
+	if _, ok, err := BuildSliceFile("docker", []byte("bad"), "/tmp/a.txt", 10, time.Time{}, 0, 3); ok || err != nil {
+		t.Fatalf("malformed = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+
+	if !IsUnsupportedSubcommand(2, []byte("Unknown subcommand: slice")) || IsUnsupportedSubcommand(0, []byte("unknown subcommand")) || IsUnsupportedSubcommand(1, []byte("permission denied")) {
+		t.Fatal("IsUnsupportedSubcommand returned unexpected result")
 	}
 }
