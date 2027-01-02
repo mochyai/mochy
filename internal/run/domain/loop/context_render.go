@@ -17,7 +17,7 @@ const (
 	untrustedDataNote   = untrustedDataPrefix + "."
 	// Legacy entries without structured note IDs match the original trailing prose.
 	legacyUntrustedDataNote = untrustedDataPrefix + ", and stop it with TaskStop when no longer needed."
-	chatFileLinksNote       = "In the chat interface where you interact with the user, a file or image link placed on its own line renders as a standalone card (typically suited for presenting key deliverables) and splits the surrounding text into separate text bubbles, whereas a file reference placed inline within a sentence renders as a compact inline button. Both cards and inline buttons can be clicked directly by the user to preview, download, and perform other actions. Adjust your pacing with this in mind to optimize the user's reading experience."
+	chatFileLinksNote       = "In the chat interface where you interact with the user, a Markdown file link [name](path) or image ![alt](path) placed on its own line renders as a standalone card (typically suited for presenting key deliverables) and splits the surrounding text into separate text bubbles, whereas a file link placed inline within a sentence renders as a compact inline button. Both cards and inline buttons work for any accessible file path (including active-environment files and attachment:/ references), and can be clicked directly by the user to preview, download, and perform other actions. Adjust your pacing with this in mind to optimize the user's reading experience."
 )
 
 // desiredNotes returns the static system note IDs required when hasTools is true,
