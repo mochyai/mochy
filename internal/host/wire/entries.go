@@ -71,7 +71,7 @@ func (s *stack) nativeMuxes() (rest, stream *http.ServeMux) {
 }
 
 func (s *stack) branchAccess() *actapp.BranchAccess {
-	return actapp.NewBranchAccess(s.DB, actapp.NewGetSessions(s.Activity.SessionEntries))
+	return actapp.NewBranchAccess(s.DB, actapp.NewGetSessions(s.Activity.SessionEntries)).WithExisting(s.Activity.ExistingBranches)
 }
 
 func (s *stack) registerInbox(mux *http.ServeMux) {

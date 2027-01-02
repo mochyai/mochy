@@ -153,38 +153,8 @@ func (h *handler) resolveAttachments(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	var checks []filesapp.RefCheckItem
-	for _, a := range found {
-		if a.Deleted {
-			continue
-		}
-		attBranch := a.SourceBranch
-		if attBranch == "" {
-			attBranch = b
-		}
-		refID := ""
-		if attBranch != "" && a.Ref.Valid() {
-			refID = filesdomain.FormatConvRefID(attBranch, a.Ref.Node, a.Ref.Index)
-		}
-		if a.IsFile {
-			if a.File.Key == "" {
-				continue
-			}
-			checks = append(checks, filesapp.RefCheckItem{RefID: refID, FileID: filesdomain.FileID(a.File.FileID), Key: a.File.Key})
-			continue
-		}
-		if a.Image.Key == "" {
-			continue
-		}
-		checks = append(checks, filesapp.RefCheckItem{RefID: refID, FileID: filesdomain.FileID(a.Image.FileID), Key: a.Image.Key})
-	}
-	deleted, err := h.batchCheckItems(r.Context(), o, checks)
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	pre := h.batchSignImageKeys(r.Context(), o, collectResolvedImageKeys(b, found, deleted))
-	out := resolveResponseJSON{Resolved: h.resolvedByRef(r.Context(), o, b, found, nil, deleted, pre)}
+	pre := h.batchSignImageKeys(r.Context(), o, collectResolvedImageKeys(b, found, nil))
+	out := resolveResponseJSON{Resolved: h.resolvedByRef(r.Context(), o, b, found, nil, nil, pre)}
 	if out.Resolved == nil {
 		out.Resolved = map[string]resolvedAttachmentJSON{}
 	}

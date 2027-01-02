@@ -6,9 +6,67 @@ import (
 
 	"github.com/mochyai/mochy/internal/activity/app"
 	"github.com/mochyai/mochy/internal/activity/domain"
+	"github.com/mochyai/mochy/internal/kernel"
 	"github.com/mochyai/mochy/internal/store"
 	"github.com/mochyai/mochy/internal/store/query"
 )
+
+const branchBatchSize = 200
+
+func dedupeBranches(ids []kernel.BranchID) []kernel.BranchID {
+	seen := make(map[kernel.BranchID]struct{}, len(ids))
+	out := make([]kernel.BranchID, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// ExistingBranches returns the subset of ids that exist in activity_entries
+// for owner using chunked IN queries with no JSON extraction or sorting.
+func (s *Store) ExistingBranches(sn store.Snapshot, owner kernel.OwnerID, ids []kernel.BranchID) (map[kernel.BranchID]bool, error) {
+	uniq := dedupeBranches(ids)
+	out := make(map[kernel.BranchID]bool, len(uniq))
+	if len(uniq) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(uniq); start += branchBatchSize {
+		chunk := uniq[start:min(start+branchBatchSize, len(uniq))]
+		sql := "SELECT branch FROM activity_entries WHERE owner = ? AND branch IN (" + marks(len(chunk)) + ")"
+		args := make([]any, 0, 1+len(chunk))
+		args = append(args, string(owner))
+		for _, b := range chunk {
+			args = append(args, string(b))
+		}
+		rows, err := query.Of(sn).Query(sql, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id kernel.BranchID
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close() // best-effort cleanup on scan error
+				return nil, err
+			}
+			out[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close() // best-effort cleanup on row error
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
 
 // SessionEntries uses the same normalized UTC key as the history index.
 func (s *Store) SessionEntries(sn store.Snapshot, p app.SessionPage) ([]app.SessionEntry, error) {

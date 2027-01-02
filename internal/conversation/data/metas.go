@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/mochyai/mochy/internal/conversation/domain"
@@ -35,6 +36,65 @@ func (r metas) Get(_ context.Context, b kernel.BranchID) (domain.BranchMeta, err
 	}
 	s.PinnedAt = deref(pinnedAt)
 	return domain.RestoreMeta(s), nil
+}
+
+const metaBatchSize = 200
+
+// Titles returns the title text for every branch in ids that has a title set,
+// queried in bounded chunks.
+func (r metas) Titles(_ context.Context, ids []kernel.BranchID) (map[kernel.BranchID]string, error) {
+	out := make(map[kernel.BranchID]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	seen := make(map[kernel.BranchID]struct{}, len(ids))
+	uniq := make([]kernel.BranchID, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(uniq); start += metaBatchSize {
+		chunk := uniq[start:min(start+metaBatchSize, len(uniq))]
+		args := make([]any, len(chunk))
+		for i, b := range chunk {
+			args[i] = b
+		}
+		rows, err := r.q.Query("SELECT branch, title, title_source FROM conv_metas WHERE branch IN ("+
+			strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")+")", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var (
+				branch        kernel.BranchID
+				title, source string
+			)
+			if err := rows.Scan(&branch, &title, &source); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if source != "" {
+				out[branch] = title
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Insert keeps an existing meta, so a replayed genesis leaves it as is.

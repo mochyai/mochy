@@ -126,13 +126,15 @@ func TestBackfillRefsAndUploadBinding(t *testing.T) {
 			t.Fatalf("incomplete backfill returned TotalRefs=0, want conservative non-zero guard")
 		}
 
-		// Verify Service.BranchTitle works both without and with WithFiles wired.
-		if got := svcPlain.BranchTitle(ctx, "b_leg"); got != "legacy chat" {
-			t.Fatalf("svcPlain.BranchTitle(b_leg) = %q, want %q", got, "legacy chat")
+		// Verify Service.BranchTitles works both without and with WithFiles wired.
+		plainTitles, err := svcPlain.BranchTitles(ctx, []kernel.BranchID{"b_leg"})
+		if err != nil || plainTitles["b_leg"] != "legacy chat" {
+			t.Fatalf("svcPlain.BranchTitles(b_leg) = %+v, %v, want %q", plainTitles, err, "legacy chat")
 		}
 		svcBound := app.NewService(st.Bind, st).WithFiles(refs, false)
-		if got := svcBound.BranchTitle(ctx, "b_leg"); got != "legacy chat" {
-			t.Fatalf("svcBound.BranchTitle(b_leg) = %q, want %q", got, "legacy chat")
+		boundTitles, err := svcBound.BranchTitles(ctx, []kernel.BranchID{"b_leg"})
+		if err != nil || boundTitles["b_leg"] != "legacy chat" {
+			t.Fatalf("svcBound.BranchTitles(b_leg) = %+v, %v, want %q", boundTitles, err, "legacy chat")
 		}
 		// Nil scanner fails closed instead of silently skipping backfill, even when refs is nil.
 		if err := app.NewRefBackfiller(nil, refs).Run(ctx); err == nil {
