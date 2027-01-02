@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,16 +38,54 @@ func (discardReclaims) EnqueueTx(context.Context, storepkg.Tx, workapp.EnqueueRe
 }
 
 // hookBlobs wraps a localfs store so a test can inject a deterministic
-// callback on Open or Put (for example, mutating an entry between read and write).
+// callback on Open or Put, count Get/Stat operations, or simulate direct
+// object-store presigned URLs.
 type hookBlobs struct {
 	*localfs.Store
-	mu     sync.Mutex
-	onOpen func()
-	onPut  func()
+	mu           sync.Mutex
+	onOpen       func()
+	onPut        func()
+	getCount     int
+	statCount    int
+	getOpts      []blob.GetOpts
+	publicDirect bool
+	directOrigin string
+	lastSignOpts []blob.SignOpts
+}
+
+func (h *hookBlobs) Capabilities() blob.Caps {
+	if h.publicDirect {
+		return blob.Caps{PublicURLReachable: true}
+	}
+	return h.Store.Capabilities()
+}
+
+func (h *hookBlobs) SignedURL(ctx context.Context, key string, opts blob.SignOpts) (blob.Signed, error) {
+	sg, err := h.Store.SignedURL(ctx, key, opts)
+	if err != nil {
+		return blob.Signed{}, err
+	}
+	h.mu.Lock()
+	h.lastSignOpts = append(h.lastSignOpts, opts)
+	origin := h.directOrigin
+	h.mu.Unlock()
+	if origin != "" {
+		sg.URL = origin + sg.URL
+	}
+	return sg, nil
+}
+
+func (h *hookBlobs) Stat(ctx context.Context, key string) (blob.Info, error) {
+	h.mu.Lock()
+	h.statCount++
+	h.mu.Unlock()
+	return h.Store.Stat(ctx, key)
 }
 
 func (h *hookBlobs) Get(ctx context.Context, key string, opts blob.GetOpts) (io.ReadCloser, blob.Info, error) {
 	h.mu.Lock()
+	h.getCount++
+	h.getOpts = append(h.getOpts, opts)
 	fn := h.onOpen
 	h.onOpen = nil
 	h.mu.Unlock()
@@ -54,6 +93,26 @@ func (h *hookBlobs) Get(ctx context.Context, key string, opts blob.GetOpts) (io.
 		fn()
 	}
 	return h.Store.Get(ctx, key, opts)
+}
+
+func (h *hookBlobs) resetCounts() {
+	h.mu.Lock()
+	h.getCount = 0
+	h.statCount = 0
+	h.getOpts = nil
+	h.mu.Unlock()
+}
+
+func (h *hookBlobs) recordedGets() []blob.GetOpts {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.getOpts)
+}
+
+func (h *hookBlobs) counts() (gets, stats int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.getCount, h.statCount
 }
 
 func (h *hookBlobs) Put(ctx context.Context, key string, r io.Reader, opts blob.PutOpts) (blob.Info, error) {
@@ -209,8 +268,10 @@ func TestUnauthenticatedRequestsRejected(t *testing.T) {
 			{http.MethodGet, "/files/download-url?s3_key=u/u1/a.txt"},
 			{http.MethodGet, "/cloud-space/files"},
 			{http.MethodPost, "/cloud-space/files"},
+			{http.MethodGet, "/cloud-space/files/" + id},
 			{http.MethodDelete, "/cloud-space/files/" + id},
 			{http.MethodGet, "/cloud-space/files/" + id + "/download-url"},
+			{http.MethodGet, "/cloud-space/files/" + id + "/download"},
 			{http.MethodGet, "/cloud-space/files/" + id + "/content"},
 			{http.MethodPost, "/cloud-space/upload-plan"},
 			{http.MethodPost, "/cloud-space/folders"},
@@ -262,9 +323,11 @@ func TestInternalErrorsDoNotLeakDetails(t *testing.T) {
 			rec  *httptest.ResponseRecorder
 		}{
 			{"list", f.do("u1", http.MethodGet, "/cloud-space/files", nil, "")},
+			{"get file", f.do("u1", http.MethodGet, "/cloud-space/files/"+id, nil, "")},
 			{"upload space", f.doMultipart("u1", "/cloud-space/files", "", "a.txt", "text/plain", []byte("hi"))},
 			{"delete file", f.do("u1", http.MethodDelete, "/cloud-space/files/"+id, nil, "")},
 			{"space download url", f.do("u1", http.MethodGet, "/cloud-space/files/"+id+"/download-url", nil, "")},
+			{"space download", f.do("u1", http.MethodGet, "/cloud-space/files/"+id+"/download", nil, "")},
 			{"content", f.do("u1", http.MethodGet, "/cloud-space/files/"+id+"/content", nil, "")},
 			{"upload plan", f.doJSON("u1", http.MethodPost, "/cloud-space/upload-plan", map[string]any{"files": []map[string]any{{"rel": "a.txt", "size": 1}}})},
 			{"presign", f.doJSON("u1", http.MethodPost, "/files/presign-upload", map[string]any{"filename": "a.txt"})},

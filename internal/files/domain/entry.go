@@ -95,6 +95,7 @@ func (e SpaceEntry) FileID() FileID        { return e.fileID }
 func (e SpaceEntry) Object() ObjectID      { return e.object }
 func (e SpaceEntry) Version() int64        { return e.version }
 func (e SpaceEntry) CreatedAt() time.Time  { return e.createdAt }
+func (e SpaceEntry) MediaType() string     { return e.decl.MediaType }
 func (e SpaceEntry) Key() string           { return ObjectKey(e.owner, e.object) }
 
 // Token is the CAS token: "<object_id>:<version>".

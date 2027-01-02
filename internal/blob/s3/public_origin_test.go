@@ -112,3 +112,76 @@ func TestPresignPublicOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestCapabilitiesPublicOrigin(t *testing.T) {
+	s3server.Isolate(t)
+	for _, tt := range []struct {
+		name       string
+		cfg        Config
+		wantPublic bool
+		wantOrigin string
+	}{
+		{
+			name:       "unset",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1"},
+			wantPublic: false,
+			wantOrigin: "",
+		},
+		{
+			name:       "virtual-hosted presign endpoint",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1", PresignEndpoint: "https://s3.example.com"},
+			wantPublic: true,
+			wantOrigin: "https://bkt.s3.example.com",
+		},
+		{
+			name:       "path-style use_path_style",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1&use_path_style=true", PresignEndpoint: "https://storage.example.com:9000/root"},
+			wantPublic: true,
+			wantOrigin: "https://storage.example.com:9000",
+		},
+		{
+			name:       "path-style s3ForcePathStyle",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1&s3ForcePathStyle=1", PresignEndpoint: "http://storage.example.com:9000"},
+			wantPublic: true,
+			wantOrigin: "http://storage.example.com:9000",
+		},
+		{
+			name:       "ipv4 literal presign endpoint",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1", PresignEndpoint: "http://127.0.0.1:9000"},
+			wantPublic: true,
+			wantOrigin: "http://127.0.0.1:9000",
+		},
+		{
+			name:       "ipv6 literal presign endpoint",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1", PresignEndpoint: "http://[::1]:9000"},
+			wantPublic: true,
+			wantOrigin: "http://[::1]:9000",
+		},
+		{
+			name:       "presign public origin",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1", PresignPublicOrigin: "https://files.example.com/"},
+			wantPublic: true,
+			wantOrigin: "https://files.example.com",
+		},
+		{
+			name:       "presign public origin overrides endpoint",
+			cfg:        Config{URL: "s3://bkt?region=us-east-1", PresignEndpoint: "https://s3.example.com", PresignPublicOrigin: "https://files.example.com:8443/"},
+			wantPublic: true,
+			wantOrigin: "https://files.example.com:8443",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := New(t.Context(), tt.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			caps := s.Capabilities()
+			if caps.PublicURLReachable != tt.wantPublic {
+				t.Fatalf("PublicURLReachable = %v, want %v", caps.PublicURLReachable, tt.wantPublic)
+			}
+			if caps.PublicOrigin != tt.wantOrigin {
+				t.Fatalf("PublicOrigin = %q, want %q", caps.PublicOrigin, tt.wantOrigin)
+			}
+		})
+	}
+}

@@ -50,12 +50,13 @@ const maxConnsPerHost = 64
 
 // Store is a blob.Store on one bucket, under an optional key prefix.
 type Store struct {
-	client       *s3api.Client
-	signer       *s3api.PresignClient
-	bucket       string
-	prefix       string
-	public       bool
-	publicOrigin string
+	client        *s3api.Client
+	signer        *s3api.PresignClient
+	bucket        string
+	prefix        string
+	public        bool
+	rewriteOrigin string
+	publicOrigin  string
 }
 
 var _ blob.Store = (*Store)(nil)
@@ -74,7 +75,7 @@ func newStore(ctx context.Context, cfg Config, wrap func(aws.HTTPClient) aws.HTT
 	if err := checkEndpoint("presign endpoint", cfg.PresignEndpoint); err != nil {
 		return nil, err
 	}
-	publicOrigin, err := parsePublicOrigin(cfg.PresignPublicOrigin)
+	rewriteOrigin, err := parsePublicOrigin(cfg.PresignPublicOrigin)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +117,9 @@ func newStore(ctx context.Context, cfg Config, wrap func(aws.HTTPClient) aws.HTT
 	if prefix != "" && !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
+	publicOrigin := effectivePublicOrigin(loc, cfg.PresignEndpoint, rewriteOrigin)
 	return &Store{client: c, signer: s3api.NewPresignClient(signing), bucket: loc.bucket, prefix: prefix,
-		public: cfg.PresignEndpoint != "" || publicOrigin != "", publicOrigin: publicOrigin}, nil
+		public: cfg.PresignEndpoint != "" || rewriteOrigin != "", rewriteOrigin: rewriteOrigin, publicOrigin: publicOrigin}, nil
 }
 
 // key is the object name of k in the bucket: every call names its object
@@ -132,4 +134,6 @@ func (s *Store) Bucket() string { return s.bucket }
 func (s *Store) Prefix() string { return s.prefix }
 
 // Capabilities reports the deployment's declaration of public reachability.
-func (s *Store) Capabilities() blob.Caps { return blob.Caps{PublicURLReachable: s.public} }
+func (s *Store) Capabilities() blob.Caps {
+	return blob.Caps{PublicURLReachable: s.public, PublicOrigin: s.publicOrigin}
+}

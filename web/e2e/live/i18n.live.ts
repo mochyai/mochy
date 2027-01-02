@@ -570,6 +570,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
   const detach = liveStack.observePage(page)
   const zhFilename = '项目说明.md'
   const enFilename = 'notes.md'
+  const emptyFilename = 'empty.md'
   const renamedFilename = 'notes-renamed.md'
   const tempUploadDir = mkdtempSync(path.join(tmpdir(), 'mochy-live-upload-'))
 
@@ -580,6 +581,7 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
       'utf8'
     )
     writeFileSync(path.join(tempUploadDir, enFilename), '# Initial Notes\nOriginal body.\n', 'utf8')
+    writeFileSync(path.join(tempUploadDir, emptyFilename), '', 'utf8')
 
     await page.goto(`${liveStack.server.baseUrl}/chat`)
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
@@ -597,8 +599,9 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
     await page.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('live-docs').first()).toBeVisible()
 
-    // 2) Upload UTF-8 Chinese-named + English Markdown files via real API into File Space.
-    for (const fname of [zhFilename, enFilename]) {
+    // 2) Upload UTF-8 Chinese-named, English, and 0-byte Markdown files via real API into File Space.
+    let emptyFileId = ''
+    for (const fname of [zhFilename, enFilename, emptyFilename]) {
       const buffer = readFileSync(path.join(tempUploadDir, fname))
       const up = await page.request.post(`${liveStack.server.baseUrl}/api/cloud-space/files`, {
         multipart: {
@@ -611,12 +614,33 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
         },
       })
       expect(up.status()).toBe(201)
+      if (fname === emptyFilename) {
+        const created = (await up.json()) as { file_id?: string }
+        emptyFileId = created.file_id ?? ''
+      }
     }
+    expect(emptyFileId).not.toBe('')
+
+    // Pure-DB metadata endpoint returns 0-byte entry_token without hitting /download-url or /content.
+    const metaResp = await page.request.get(
+      `${liveStack.server.baseUrl}/api/cloud-space/files/${encodeURIComponent(emptyFileId)}`
+    )
+    expect(metaResp.status()).toBe(200)
+    const metaJson = (await metaResp.json()) as { size?: number; entry_token?: string }
+    expect(metaJson.size).toBe(0)
+    expect(metaJson.entry_token).toBeTruthy()
 
     await page.reload()
     await expect(page.getByText(enFilename).first()).toBeVisible()
     await expect(page.getByText(zhFilename).first()).toBeVisible()
+    await expect(page.getByText(emptyFilename).first()).toBeVisible()
     await audit(page, 'en', 'live step 19', { allowedCjk: [zhFilename] })
+
+    const previewRequests: string[] = []
+    const recordPreviewRequest = (req: { url: () => string }) => {
+      previewRequests.push(req.url())
+    }
+    page.on('request', recordPreviewRequest)
 
     // 3) Search files in master tree.
     const searchInput = page.getByTestId('master-tree-search')
@@ -662,6 +686,27 @@ test('file space & online editor CRUD, discard unsaved dialog, context menu, and
       .first()
       .click()
     await expect(page.getByText('Persisted live via real cmd/server.')).toBeVisible()
+
+    // Download the saved Markdown file via the native /api/cloud-space/files/.../download endpoint.
+    const downloadPromise = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download file' }).first().click()
+    const download = await downloadPromise
+    expect(download.url()).toMatch(/\/api\/cloud-space\/files\/[^/?#]+\/download(?:\?|$)/)
+    expect(download.suggestedFilename()).toBe(enFilename)
+    const downloadPath = await download.path()
+    expect(downloadPath).toBeTruthy()
+    expect(readFileSync(downloadPath as string, 'utf8')).toBe(updatedContent)
+
+    // Preview 0-byte empty.md: Edit online must be enabled with zero /download-url requests.
+    await page
+      .getByRole('button', { name: `Preview file ${emptyFilename}` })
+      .first()
+      .click()
+    await expect(page.getByRole('button', { name: 'Edit online' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Edit online' })).toBeEnabled()
+
+    page.off('request', recordPreviewRequest)
+    expect(previewRequests.filter((u) => u.includes('/download-url'))).toEqual([])
 
     // 5) Context menu: Rename notes.md -> notes-renamed.md, then Quote in chat, then Delete.
     const treeRow = page.getByTestId('tree-file-item').filter({ hasText: enFilename }).first()

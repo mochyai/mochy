@@ -1,5 +1,6 @@
-// Synchronous pure-JS SHA-256 (FIPS 180-4) over UTF-8 bytes so hashing works
-// without crypto.subtle in non-HTTPS contexts and jsdom tests.
+// Synchronous pure-JS SHA-256 (FIPS 180-4) with incremental streaming support
+// so hashing works in bounded memory and without crypto.subtle in non-HTTPS
+// contexts and jsdom tests.
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -13,20 +14,16 @@ const K = new Uint32Array([
 ])
 
 const encoder = new TextEncoder()
+const SHA256_CHUNK_BYTES = 4 << 20
 
 const rotr = (value: number, shift: number): number => (value >>> shift) | (value << (32 - shift))
 
-export function sha256Bytes(bytes: Uint8Array): string {
-  const byteLen = bytes.length
-  const totalLen = Math.ceil((byteLen + 9) / 64) * 64
-  const padded = new Uint8Array(totalLen)
-  padded.set(bytes)
-  padded[byteLen] = 0x80
+export interface Sha256Hasher {
+  update(chunk: Uint8Array): void
+  digest(): string
+}
 
-  const view = new DataView(padded.buffer)
-  view.setUint32(totalLen - 8, Math.floor(byteLen / 0x20000000), false)
-  view.setUint32(totalLen - 4, (byteLen << 3) >>> 0, false)
-
+export function createSha256Hasher(): Sha256Hasher {
   let h0 = 0x6a09e667
   let h1 = 0xbb67ae85
   let h2 = 0x3c6ef372
@@ -37,10 +34,19 @@ export function sha256Bytes(bytes: Uint8Array): string {
   let h7 = 0x5be0cd19
 
   const w = new Uint32Array(64)
+  const tail = new Uint8Array(64)
+  let tailLen = 0
+  let totalBytes = 0
 
-  for (let offset = 0; offset < totalLen; offset += 64) {
+  const compress = (block: Uint8Array, offset: number) => {
     for (let i = 0; i < 16; i++) {
-      w[i] = view.getUint32(offset + i * 4, false)
+      const j = offset + i * 4
+      w[i] =
+        (((block[j] ?? 0) << 24) |
+          ((block[j + 1] ?? 0) << 16) |
+          ((block[j + 2] ?? 0) << 8) |
+          (block[j + 3] ?? 0)) >>>
+        0
     }
     for (let i = 16; i < 64; i++) {
       const w15 = w[i - 15] ?? 0
@@ -87,7 +93,51 @@ export function sha256Bytes(bytes: Uint8Array): string {
     h7 = (h7 + h) >>> 0
   }
 
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((n) => n.toString(16).padStart(8, '0')).join('')
+  const update = (chunk: Uint8Array) => {
+    if (chunk.byteLength === 0) return
+    totalBytes += chunk.byteLength
+    let offset = 0
+    if (tailLen > 0) {
+      const take = Math.min(64 - tailLen, chunk.byteLength)
+      tail.set(chunk.subarray(0, take), tailLen)
+      tailLen += take
+      offset += take
+      if (tailLen === 64) {
+        compress(tail, 0)
+        tailLen = 0
+      }
+    }
+    while (offset + 64 <= chunk.byteLength) {
+      compress(chunk, offset)
+      offset += 64
+    }
+    if (offset < chunk.byteLength) {
+      tail.set(chunk.subarray(offset), 0)
+      tailLen = chunk.byteLength - offset
+    }
+  }
+
+  const digest = (): string => {
+    const finalBlock = new Uint8Array(tailLen < 56 ? 64 : 128)
+    finalBlock.set(tail.subarray(0, tailLen), 0)
+    finalBlock[tailLen] = 0x80
+    const view = new DataView(finalBlock.buffer)
+    view.setUint32(finalBlock.length - 8, Math.floor(totalBytes / 0x20000000), false)
+    view.setUint32(finalBlock.length - 4, (totalBytes << 3) >>> 0, false)
+    compress(finalBlock, 0)
+    if (finalBlock.length === 128) {
+      compress(finalBlock, 64)
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map((n) => n.toString(16).padStart(8, '0')).join('')
+  }
+
+  return { update, digest }
+}
+
+export function sha256Bytes(bytes: Uint8Array): string {
+  const hasher = createSha256Hasher()
+  hasher.update(bytes)
+  return hasher.digest()
 }
 
 export function sha256Hex(input: string): string {
@@ -105,8 +155,7 @@ export function readBlobBuffer(file: Blob): Promise<ArrayBuffer> {
   })
 }
 
-export async function sha256File(file: Blob): Promise<string> {
-  const buffer = await readBlobBuffer(file)
+export async function digestSha256Buffer(buffer: ArrayBuffer): Promise<string> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     try {
       const digest = await crypto.subtle.digest('SHA-256', buffer)
@@ -116,4 +165,17 @@ export async function sha256File(file: Blob): Promise<string> {
     }
   }
   return sha256Bytes(new Uint8Array(buffer))
+}
+
+export async function sha256File(file: Blob): Promise<string> {
+  if (file.size <= SHA256_CHUNK_BYTES) {
+    const buffer = await readBlobBuffer(file)
+    return digestSha256Buffer(buffer)
+  }
+  const hasher = createSha256Hasher()
+  for (let offset = 0; offset < file.size; offset += SHA256_CHUNK_BYTES) {
+    const buffer = await readBlobBuffer(file.slice(offset, offset + SHA256_CHUNK_BYTES))
+    hasher.update(new Uint8Array(buffer))
+  }
+  return hasher.digest()
 }

@@ -1,4 +1,5 @@
 import { chatApiClient } from '@/shared/api/base'
+import { parseHttpsOrigin } from '@/shared/utils/signedUrl'
 
 export type PreviewMode = 'isolated_proxy' | 'disabled'
 
@@ -13,6 +14,7 @@ export interface DeploymentCapabilities {
   strongIsolation: boolean
   webSearch: boolean
   blobPublicUrl: boolean
+  blobPublicOrigin: string
   cloudSpace: boolean
   machinesEnabled: boolean
   clientExecutor?: boolean
@@ -32,6 +34,7 @@ interface RawCapabilitiesResponse {
   strong_isolation?: unknown
   web_search?: unknown
   blob_public_url?: unknown
+  blob_public_origin?: unknown
   cloud_space?: unknown
   machines_enabled?: unknown
   client_executor?: unknown
@@ -61,6 +64,7 @@ export const fetchCapabilities = async (signal?: AbortSignal): Promise<Deploymen
     strongIsolation: data.strong_isolation === true,
     webSearch: data.web_search === true,
     blobPublicUrl: data.blob_public_url === true,
+    blobPublicOrigin: parseHttpsOrigin(data.blob_public_origin),
     // Older servers that pre-date the cloud_space flag always exposed cloud space.
     cloudSpace: typeof data.cloud_space === 'boolean' ? data.cloud_space : true,
     machinesEnabled: data.machines_enabled === true,

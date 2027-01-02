@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +67,7 @@ type hookBlobs struct {
 	failGet   map[string]error
 	failSign  map[string]error
 	getCount  map[string]int
+	getOpts   map[string][]blob.GetOpts
 	signCount map[string]int
 	putCount  int
 }
@@ -84,6 +86,10 @@ func (b *hookBlobs) Put(ctx context.Context, key string, r io.Reader, opts blob.
 func (b *hookBlobs) Get(ctx context.Context, key string, opts blob.GetOpts) (io.ReadCloser, blob.Info, error) {
 	b.mu.Lock()
 	b.getCount[key]++
+	if b.getOpts == nil {
+		b.getOpts = map[string][]blob.GetOpts{}
+	}
+	b.getOpts[key] = append(b.getOpts[key], opts)
 	err := b.failGet[key]
 	b.mu.Unlock()
 	if err != nil {
@@ -132,6 +138,19 @@ func (b *hookBlobs) gets(key string) int {
 	return b.getCount[key]
 }
 
+func (b *hookBlobs) recordedGets(key string) []blob.GetOpts {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.getOpts[key])
+}
+
+func (b *hookBlobs) resetGets(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.getCount, key)
+	delete(b.getOpts, key)
+}
+
 type convFixture struct {
 	t     *testing.T
 	db    store.DB
@@ -168,7 +187,7 @@ func newConvFixture(t *testing.T, db store.DB, publicURLs bool, perMinute int) *
 	keys := filesapp.NewKeys(db, fbind, hb, publicURLs, clk, fcfg)
 	reg := wire.NewRegistry()
 	st := conversationdata.New(db, reg)
-	svc := app.NewService(st.Bind, st)
+	svc := app.NewService(st.Bind, st).WithFiles(keys.Refs(), false)
 	deps := app.Deps{
 		Tx:    db,
 		Clock: clk,

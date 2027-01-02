@@ -432,8 +432,8 @@ func TestParentRevocationPropagatesToChildWindowAndDownload(t *testing.T) {
 		space := filesapp.NewSpace(db, fbind, hb, clk, fcfg, []byte("test-key-32-bytes-0123456789abcd"), 10*time.Minute)
 		reg := wire.NewRegistry()
 		st := conversationdata.New(db, reg)
-		// Deliberately wire svc WITHOUT WithFiles so attachmentContent's own
-		// h.files.Refs().CheckRefLive(FormatConvRefID(sourceBranch, ...)) path is exercised!
+		// Deliberately wire svc WITHOUT WithFiles so httpapi.Register's
+		// WithFilesIfUnset guarantees centralized revocation across forks and SourceRef chains.
 		svc := app.NewService(st.Bind, st)
 		deps := app.Deps{
 			Tx:    db,
@@ -519,12 +519,17 @@ func TestParentRevocationPropagatesToChildWindowAndDownload(t *testing.T) {
 			wire.Node{ID: "a-child", Role: wire.RoleAssistant, Parts: wire.Parts{wire.Text{Text: "check attachment:/n1/0 and multi-hop attachment:/a2/0"}}},
 		)
 
-		// 1. Child branch download MUST return 410 Gone for BOTH root n1/0 AND
+		// 1. Child branch download AND save-attachment MUST return 410 Gone for BOTH root n1/0 AND
 		// multi-hop scaled copy a2/0 (a2 -> t1 -> n1 on b-parent)!
 		for _, ref := range []string{"attachment:/n1/0", "attachment:/a2/0"} {
 			dl := f.do("o1", http.MethodGet, "/branches/b-child/attachments/content?ref="+url.QueryEscape(ref), "")
 			if dl.Code != http.StatusGone {
 				t.Fatalf("child download of parent-revoked %s = %d %s, want 410", ref, dl.Code, dl.Body.String())
+			}
+			saveBody := `{"branch_id":"b-child","ref":"` + ref + `","dest_path":"saved/revoked.png"}`
+			sv := f.do("o1", http.MethodPost, "/cloud-space/save-attachment", saveBody)
+			if sv.Code != http.StatusGone {
+				t.Fatalf("child save-attachment of parent-revoked %s = %d %s, want 410", ref, sv.Code, sv.Body.String())
 			}
 		}
 

@@ -95,10 +95,16 @@ type ListEntry struct {
 }
 
 // SignOpts describes a signed URL. ContentType, Size and SHA256 bind a PUT;
-// Filename names the download of a GET.
+// on a GET, ContentType optionally supplies the stored media type and Filename
+// names the download.
 type SignOpts struct {
-	Method      string // http.MethodGet or http.MethodPut
-	TTL         time.Duration
+	Method string // http.MethodGet or http.MethodPut
+	TTL    time.Duration
+	// ContentType binds the uploaded media type on a PUT. For a GET, when
+	// non-empty it supplies the object's authoritative stored media type so
+	// providers compute Download(opts.ContentType, opts.Filename, opts.Attachment)
+	// directly without a storage Stat round-trip; when empty, providers read
+	// stored metadata via Stat.
 	ContentType string
 	Size        int64
 	SHA256      SHA256
@@ -130,6 +136,9 @@ type Caps struct {
 	// (a model vendor) can fetch a signed GET URL. When false, images are
 	// inlined into model requests.
 	PublicURLReachable bool
+	// PublicOrigin is the scheme://host[:port] origin of signed public URLs
+	// when PublicURLReachable is true, or empty otherwise.
+	PublicOrigin string
 }
 
 // Errors are matched with errors.Is. Any other error is a transport failure

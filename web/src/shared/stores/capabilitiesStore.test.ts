@@ -19,6 +19,7 @@ const cloud: DeploymentCapabilities = {
   strongIsolation: true,
   webSearch: true,
   blobPublicUrl: true,
+  blobPublicOrigin: 'https://storage.example.com',
   cloudSpace: true,
   machinesEnabled: true,
   memory: true,
@@ -34,6 +35,7 @@ const desktop: DeploymentCapabilities = {
   strongIsolation: false,
   webSearch: false,
   blobPublicUrl: false,
+  blobPublicOrigin: '',
   cloudSpace: false,
   machinesEnabled: true,
   memory: false,
@@ -64,6 +66,8 @@ describe('useCapabilitiesStore', () => {
     expect(store.previewMode).toBe('disabled')
     expect(store.isolationAvailable).toBe(false)
     expect(store.strongIsolation).toBe(false)
+    expect(store.blobPublicUrl).toBeNull()
+    expect(store.blobPublicOrigin).toBe('')
     expect(store.memory).toBe(false)
     expect(store.loaded).toBe(false)
   })
@@ -84,6 +88,8 @@ describe('useCapabilitiesStore', () => {
     expect(store.previewMode).toBe('isolated_proxy')
     expect(store.isolationAvailable).toBe(true)
     expect(store.strongIsolation).toBe(true)
+    expect(store.blobPublicUrl).toBe(true)
+    expect(store.blobPublicOrigin).toBe('https://storage.example.com')
     expect(store.memory).toBe(true)
     expect(store.extensions).toEqual(['extra'])
     expect(store.loaded).toBe(true)
@@ -105,6 +111,8 @@ describe('useCapabilitiesStore', () => {
     expect(store.previewMode).toBe('disabled')
     expect(store.isolationAvailable).toBe(false)
     expect(store.strongIsolation).toBe(false)
+    expect(store.blobPublicUrl).toBe(false)
+    expect(store.blobPublicOrigin).toBe('')
     expect(store.memory).toBe(false)
   })
 
@@ -221,6 +229,8 @@ describe('useCapabilitiesStore', () => {
 
       expect(store.cloudSpace).toBe(false)
       expect(store.sandboxes).toEqual([])
+      expect(store.blobPublicUrl).toBeNull()
+      expect(store.blobPublicOrigin).toBe('')
       expect(store.loaded).toBe(false)
       // Neither the new origin nor the switched-away origin was written under the new key.
       expect(reload().cloudSpace).toBe(false)

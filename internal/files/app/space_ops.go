@@ -22,6 +22,44 @@ type MoveOptions struct {
 	ExpectedDst    domain.EntryToken
 }
 
+// ResolveEntry verifies owner's read access to p and returns an authorized
+// handle for streaming without repeating database lookups.
+func (s *Space) ResolveEntry(ctx context.Context, owner kernel.OwnerID, p domain.Path) (ResolvedEntry, error) {
+	e, err := readableEntry(ctx, s.tx, s.cfg, userOf(owner), p)
+	if err != nil {
+		return ResolvedEntry{}, err
+	}
+	return ResolvedEntry{EntryView: e.View(), blobKey: domain.ObjectKey(owner, e.Object())}, nil
+}
+
+// ResolveEntryByFileID verifies owner's read access to id and returns an
+// authorized handle for streaming without repeating database lookups.
+func (s *Space) ResolveEntryByFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID) (ResolvedEntry, error) {
+	e, err := readableEntryByFileID(ctx, s.tx, s.cfg, userOf(owner), id)
+	if err != nil {
+		return ResolvedEntry{}, err
+	}
+	return ResolvedEntry{EntryView: e.View(), blobKey: domain.ObjectKey(owner, e.Object())}, nil
+}
+
+// OpenEntry opens a span of an entry already authorized by ResolveEntry or
+// ResolveEntryByFileID without repeating the database lookup.
+func (s *Space) OpenEntry(ctx context.Context, r ResolvedEntry, offset, length int64) (io.ReadCloser, error) {
+	return s.read.OpenObject(ctx, r, offset, length)
+}
+
+// URLWithAttachment signs a GET URL for p with the requested attachment
+// disposition.
+func (s *Space) URLWithAttachment(ctx context.Context, owner kernel.OwnerID, p domain.Path, attachment bool) (Signed, domain.EntryView, error) {
+	return s.url.DoWithAttachment(ctx, userOf(owner), p, attachment)
+}
+
+// URLByFileIDWithAttachment resolves id directly and signs a GET URL with the
+// requested attachment disposition.
+func (s *Space) URLByFileIDWithAttachment(ctx context.Context, owner kernel.OwnerID, id domain.FileID, attachment bool) (Signed, domain.EntryView, error) {
+	return s.url.DoByFileIDWithAttachment(ctx, userOf(owner), id, attachment)
+}
+
 // StatByFileID looks up an owner's cloud-space entry by its stable logical FileID.
 func (s *Space) StatByFileID(ctx context.Context, owner kernel.OwnerID, id domain.FileID) (domain.EntryView, error) {
 	if !domain.IsFileID(string(id)) {

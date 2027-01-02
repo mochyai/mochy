@@ -416,3 +416,84 @@ func TestPrefixWithoutSlashPreventsSiblingLeak(t *testing.T) {
 		t.Fatalf("tenant-a List = %v, want [mine.txt]", keys)
 	}
 }
+
+// TestSignedGetContentTypeSkipsHeadObject verifies that SignedURL(GET) with a
+// non-empty ContentType computes response headers in CPU without sending any
+// HeadObject request, while empty ContentType still sends exactly 1 HeadObject.
+func TestSignedGetContentTypeSkipsHeadObject(t *testing.T) {
+	f, endpoint := newFake(t)
+	s := fakeStore(t, endpoint, "p/", "")
+	ctx := t.Context()
+
+	img := []byte("png-bytes")
+	if _, err := s.Put(ctx, "img.png", bytes.NewReader(img), declare(img, "image/png")); err != nil {
+		t.Fatalf("Put img.png: %v", err)
+	}
+	page := []byte("<h1>hi</h1>")
+	if _, err := s.Put(ctx, "page.html", bytes.NewReader(page), declare(page, "text/html")); err != nil {
+		t.Fatalf("Put page.html: %v", err)
+	}
+	doc := []byte("# doc")
+	if _, err := s.Put(ctx, "notes.md", bytes.NewReader(doc), declare(doc, "text/markdown")); err != nil {
+		t.Fatalf("Put notes.md: %v", err)
+	}
+
+	beforeExplicit := len(f.requests())
+	for _, tc := range []struct {
+		name, key string
+		opts      blob.SignOpts
+		wantCT    string
+		wantDisp  string
+	}{
+		{
+			name:     "inline image",
+			key:      "img.png",
+			opts:     blob.SignOpts{Method: http.MethodGet, TTL: time.Minute, ContentType: "image/png"},
+			wantCT:   "image/png",
+			wantDisp: "inline",
+		},
+		{
+			name:     "attachment image",
+			key:      "img.png",
+			opts:     blob.SignOpts{Method: http.MethodGet, TTL: time.Minute, ContentType: "image/png", Filename: "pic.png", Attachment: true},
+			wantCT:   "image/png",
+			wantDisp: `attachment; filename=pic.png`,
+		},
+		{
+			name:     "unsafe html forced to attachment",
+			key:      "page.html",
+			opts:     blob.SignOpts{Method: http.MethodGet, TTL: time.Minute, ContentType: "text/html", Filename: "page.html"},
+			wantCT:   "application/octet-stream",
+			wantDisp: `attachment; filename=page.html`,
+		},
+		{
+			name:     "unsafe markdown forced to attachment",
+			key:      "notes.md",
+			opts:     blob.SignOpts{Method: http.MethodGet, TTL: time.Minute, ContentType: "text/markdown", Filename: "notes.md"},
+			wantCT:   "application/octet-stream",
+			wantDisp: `attachment; filename=notes.md`,
+		},
+	} {
+		u := signedPath(t, s, tc.key, tc.opts)
+		q := u.Query()
+		if gotCT := q.Get("response-content-type"); gotCT != tc.wantCT {
+			t.Errorf("%s: response-content-type = %q, want %q", tc.name, gotCT, tc.wantCT)
+		}
+		if gotDisp := q.Get("response-content-disposition"); gotDisp != tc.wantDisp {
+			t.Errorf("%s: response-content-disposition = %q, want %q", tc.name, gotDisp, tc.wantDisp)
+		}
+	}
+	if reqs := f.requests()[beforeExplicit:]; len(reqs) != 0 {
+		t.Fatalf("SignedURL(GET) with explicit ContentType sent %q, want 0 requests", reqs)
+	}
+
+	beforeEmpty := len(f.requests())
+	u := signedPath(t, s, "img.png", blob.SignOpts{Method: http.MethodGet, TTL: time.Minute})
+	if got := u.Query().Get("response-content-type"); got != "image/png" {
+		t.Fatalf("empty ContentType fallback response-content-type = %q, want image/png", got)
+	}
+	reqs := f.requests()[beforeEmpty:]
+	if len(reqs) != 1 || reqs[0] != "HEAD /bkt/p/img.png" {
+		t.Fatalf("SignedURL(GET) with empty ContentType sent %q, want exactly 1 HEAD", reqs)
+	}
+}

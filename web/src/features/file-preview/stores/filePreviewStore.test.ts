@@ -1,21 +1,25 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   useFilePreviewStore,
+  DIRECT_PREVIEW_THRESHOLD_BYTES,
   MAX_BINARY_PREVIEW_BYTES,
   MAX_TEXT_BYTES,
   TEXT_CHUNK_BYTES,
 } from './filePreviewStore'
 import type { PreviewFile } from '../types'
 import {
+  buildPreviewContentUrl,
+  fetchBoundedPreviewBlob,
   fetchCloudDownloadTarget,
   fetchCloudEntryMeta,
   fetchPreviewBlob,
   fetchPreviewRange,
-  invalidateCloudPreviewUrl,
+  loadImagePreview,
   loadPdfPreview,
   saveCloudPreviewContent,
 } from '../api/filePreviewApi'
 import { hostUi } from '@/shared/services/hostUi'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { ApiClientError } from '@/shared/api/errors'
 
 const hostApi = vi.hoisted(() => ({ saveOnHost: vi.fn(), openOnHost: vi.fn(), getHostUi: vi.fn() }))
@@ -27,9 +31,10 @@ vi.mock('../api/filePreviewApi', async (importOriginal) => {
     ...actual,
     fetchPreviewRange: vi.fn(),
     fetchPreviewBlob: vi.fn(),
+    fetchBoundedPreviewBlob: vi.fn(),
     fetchCloudDownloadTarget: vi.fn(),
     fetchCloudEntryMeta: vi.fn(),
-    invalidateCloudPreviewUrl: vi.fn(),
+    loadImagePreview: vi.fn(),
     loadPdfPreview: vi.fn(),
     saveCloudPreviewContent: vi.fn(),
   }
@@ -50,9 +55,10 @@ describe('file preview store', () => {
   beforeEach(() => {
     vi.mocked(fetchPreviewRange).mockReset()
     vi.mocked(fetchPreviewBlob).mockReset()
+    vi.mocked(fetchBoundedPreviewBlob).mockReset()
     vi.mocked(fetchCloudDownloadTarget).mockReset()
     vi.mocked(fetchCloudEntryMeta).mockReset()
-    vi.mocked(invalidateCloudPreviewUrl).mockReset()
+    vi.mocked(loadImagePreview).mockReset()
     vi.mocked(loadPdfPreview).mockReset()
     vi.mocked(saveCloudPreviewContent).mockReset()
     Object.defineProperty(URL, 'createObjectURL', {
@@ -62,11 +68,16 @@ describe('file preview store', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
   })
 
+  afterEach(() => {
+    for (const link of document.head.querySelectorAll('link[rel="preconnect"]')) {
+      link.remove()
+    }
+  })
+
   it('opens an empty text file without sending an invalid Range request', async () => {
     const store = useFilePreviewStore()
     await store.open(textFile(0))
 
-    expect(invalidateCloudPreviewUrl).toHaveBeenCalledWith('file-1')
     expect(fetchPreviewRange).not.toHaveBeenCalled()
     expect(store.text).toBe('')
     expect(store.encoding).toBe('utf-8')
@@ -142,8 +153,15 @@ describe('file preview store', () => {
     expect(store.loadedBytes).toBe(0)
   })
 
-  it('releases an image Blob URL when switching files or closing', async () => {
-    vi.mocked(fetchPreviewBlob).mockResolvedValue(new Blob(['image'], { type: 'image/png' }))
+  it('loads cloud images via loadImagePreview, preconnects blobPublicOrigin, and releases the Blob URL when switching files or closing', async () => {
+    const capabilities = useCapabilitiesStore()
+    capabilities.blobPublicOrigin = 'https://storage.example.com'
+    capabilities.blobPublicUrl = true
+    vi.mocked(loadImagePreview).mockResolvedValue({
+      kind: 'blob',
+      blob: new Blob(['image'], { type: 'image/png' }),
+      total: 5,
+    })
     const store = useFilePreviewStore()
     await store.open({
       ...textFile(5),
@@ -151,12 +169,161 @@ describe('file preview store', () => {
       contentType: 'image/png',
       previewKind: 'image',
     })
+    expect(loadImagePreview).toHaveBeenCalledWith(
+      expect.objectContaining({ previewKind: 'image' }),
+      {
+        allowDirect: true,
+        maxBlobBytes: MAX_BINARY_PREVIEW_BYTES,
+        signal: expect.any(AbortSignal),
+      }
+    )
+    expect(fetchPreviewBlob).not.toHaveBeenCalled()
     expect(store.blobUrl).toBe('blob:test')
+    expect(document.head.querySelector('link[rel="preconnect"]')?.getAttribute('href')).toBe(
+      'https://storage.example.com'
+    )
 
     await store.open(textFile(0))
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test')
     store.close()
     expect(store.currentFile).toBeNull()
+  })
+
+  it('switches large direct image @error to /content stream after 1-byte probe without JS buffering and recovers small direct errors via bounded blob', async () => {
+    const capabilities = useCapabilitiesStore()
+    capabilities.blobPublicUrl = true
+    const hugeTotal = DIRECT_PREVIEW_THRESHOLD_BYTES + 2048
+    const staleFile: PreviewFile = {
+      ...textFile(1024),
+      id: 'img-stale',
+      name: 'huge.png',
+      contentType: 'image/png',
+      previewKind: 'image',
+    }
+    vi.mocked(loadImagePreview).mockResolvedValueOnce({
+      kind: 'direct',
+      url: 'https://storage.example.com/bucket/huge.png?sig=1',
+      total: hugeTotal,
+    })
+
+    const store = useFilePreviewStore()
+    await store.open(staleFile)
+    expect(store.currentFile?.size).toBe(hugeTotal)
+    expect(store.totalBytes).toBe(hugeTotal)
+    expect(store.contentUrl).toBe('https://storage.example.com/bucket/huge.png?sig=1')
+    expect(store.blobUrl).toBe('')
+    expect(store.isLoading).toBe(false)
+
+    // Direct <img> @error probes 1 byte on /content: for >2 MiB cookie-auth images, switches to stream URL with 0 blob reads.
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: new Uint8Array([0x89]),
+      contentType: 'image/png',
+      start: 0,
+      end: 0,
+      total: hugeTotal,
+    })
+    await store.handleImageError()
+    expect(fetchPreviewRange).toHaveBeenCalledWith(staleFile, 0, 0, expect.any(AbortSignal))
+    expect(fetchBoundedPreviewBlob).not.toHaveBeenCalled()
+    expect(fetchPreviewBlob).not.toHaveBeenCalled()
+    expect(store.contentUrl).toBe(buildPreviewContentUrl(staleFile))
+    expect(store.blobUrl).toBe('')
+
+    // If the streamed URL also fails <img> decoding, fail cleanly without looping.
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: new Uint8Array([0x89]),
+      contentType: 'image/png',
+      start: 0,
+      end: 0,
+      total: hugeTotal,
+    })
+    await store.handleImageError()
+    expect(store.contentUrl).toBe('')
+    expect(store.errorCode).toBe('preview_failed')
+
+    // Small direct image @error recovers via fetchBoundedPreviewBlob after 1-byte probe.
+    vi.mocked(loadImagePreview).mockResolvedValueOnce({
+      kind: 'direct',
+      url: 'https://storage.example.com/bucket/small.png?sig=1',
+    })
+    await store.open({
+      ...staleFile,
+      id: 'img-small-direct',
+      size: -1,
+    })
+    vi.mocked(fetchPreviewRange).mockResolvedValueOnce({
+      bytes: new Uint8Array([0x89]),
+      contentType: 'image/png',
+      start: 0,
+      end: 0,
+      total: 1024,
+    })
+    vi.mocked(fetchBoundedPreviewBlob).mockResolvedValueOnce({
+      blob: new Blob(['recovered'], { type: 'image/png' }),
+      total: 1024,
+      head: new Uint8Array([0x89]),
+    })
+    await store.handleImageError()
+    expect(fetchBoundedPreviewBlob).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'img-small-direct' }),
+      MAX_BINARY_PREVIEW_BYTES,
+      expect.any(AbortSignal)
+    )
+    expect(store.blobUrl).toBe('blob:test')
+    expect(store.contentUrl).toBe('')
+  })
+
+  it('passes allowDirect=false when blobPublicUrl is null or false, renders stream results, and surfaces 403 from 1-byte probe without buffering', async () => {
+    const capabilities = useCapabilitiesStore()
+    capabilities.blobPublicUrl = null
+    const bigFile: PreviewFile = {
+      ...textFile(DIRECT_PREVIEW_THRESHOLD_BYTES + 100),
+      id: 'img-local-big',
+      name: 'big.png',
+      contentType: 'image/png',
+      previewKind: 'image',
+    }
+    vi.mocked(loadImagePreview).mockResolvedValueOnce({
+      kind: 'stream',
+      url: buildPreviewContentUrl(bigFile),
+    })
+    const store = useFilePreviewStore()
+    await store.open(bigFile)
+    expect(loadImagePreview).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'img-local-big' }),
+      {
+        allowDirect: false,
+        maxBlobBytes: MAX_BINARY_PREVIEW_BYTES,
+        signal: expect.any(AbortSignal),
+      }
+    )
+    expect(store.contentUrl).toBe(buildPreviewContentUrl(bigFile))
+    expect(store.blobUrl).toBe('')
+
+    // Unknown-size image with blobPublicUrl=true uses direct URL, then surfaces 403 from 1-byte probe with 0 blob buffering.
+    capabilities.blobPublicUrl = true
+    vi.mocked(loadImagePreview).mockResolvedValueOnce({
+      kind: 'direct',
+      url: 'https://storage.example.com/bucket/revoked.png?sig=1',
+    })
+    await store.open({
+      ...textFile(-1),
+      id: 'img-revoked',
+      name: 'revoked.png',
+      contentType: 'image/png',
+      previewKind: 'image',
+    })
+    expect(store.contentUrl).toBe('https://storage.example.com/bucket/revoked.png?sig=1')
+
+    vi.mocked(fetchPreviewRange).mockRejectedValueOnce(
+      new ApiClientError({ kind: 'forbidden', status: 403, code: 'forbidden', message: 'denied' })
+    )
+    await store.handleImageError()
+    expect(fetchBoundedPreviewBlob).not.toHaveBeenCalled()
+    expect(fetchPreviewBlob).not.toHaveBeenCalled()
+    expect(store.contentUrl).toBe('')
+    expect(store.errorCode).toBe('forbidden')
+    expect(store.errorMessage).toBe('没有权限执行此操作')
   })
 
   it('uses the stream URL when loadPdfPreview returns a Range-capable stream', async () => {
@@ -269,33 +436,19 @@ describe('file preview store', () => {
     click.mockRestore()
   })
 
-  it('downloads a cloud file directly when signed URL is direct and falls back to content stream on proxy', async () => {
+  it('streams a cloud download in the browser without signing or building a Blob', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const store = useFilePreviewStore()
     store.currentFile = { ...textFile(100_000_000), id: 'file/1' }
     try {
-      vi.mocked(fetchCloudDownloadTarget).mockResolvedValueOnce({
-        url: 'https://storage.example.test/bucket/file-1?sig=1',
-        mode: 'direct',
-        expiresIn: 300,
-      })
-      await store.download()
-      expect(fetchPreviewBlob).not.toHaveBeenCalled()
-      expect(fetchCloudDownloadTarget).toHaveBeenCalledTimes(1)
+      const pending = store.download()
       expect(click).toHaveBeenCalledTimes(1)
-      const directLink = click.mock.instances[0] as unknown as HTMLAnchorElement
-      expect(directLink.href).toBe('https://storage.example.test/bucket/file-1?sig=1')
-      expect(directLink.download).toBe('notes.txt')
-
-      vi.mocked(fetchCloudDownloadTarget).mockResolvedValueOnce({
-        url: 'http://localhost/api/blob/file-1?sig=1',
-        mode: 'proxy',
-        expiresIn: 300,
-      })
-      await store.download()
-      expect(click).toHaveBeenCalledTimes(2)
-      const fallbackLink = click.mock.instances[1] as unknown as HTMLAnchorElement
-      expect(fallbackLink.href).toContain('/api/cloud-space/files/file%2F1/content?download=1')
+      await pending
+      expect(fetchPreviewBlob).not.toHaveBeenCalled()
+      expect(fetchCloudDownloadTarget).not.toHaveBeenCalled()
+      const link = click.mock.instances[0] as unknown as HTMLAnchorElement
+      expect(link.href).toContain('/api/cloud-space/files/file%2F1/download')
+      expect(link.download).toBe('notes.txt')
     } finally {
       click.mockRestore()
     }
@@ -451,7 +604,6 @@ describe('file preview store', () => {
     )
     vi.mocked(fetchCloudEntryMeta).mockResolvedValueOnce({ size: 0, entryToken: 'tok-zero' })
     await store.reload()
-    expect(invalidateCloudPreviewUrl).toHaveBeenCalledWith('file-1')
     expect(store.isEditing).toBe(false)
     expect(store.text).toBe('')
     expect(store.currentFile?.size).toBe(0)
@@ -644,7 +796,6 @@ describe('file preview store', () => {
       }
     )
 
-    expect(invalidateCloudPreviewUrl).toHaveBeenCalledWith('f_100')
     expect(store.currentFile).toMatchObject({
       id: 'f_100',
       fileId: 'f_100',

@@ -245,3 +245,22 @@ test('/<bucket>/* presigned GET and PUT verify dual-key SigV4 and re-sign upstre
   assert.equal((await worker(new Request('https://' + viewerHost + '/'), baseEnv)).status, 404);
   assert.equal((await worker(new Request('https://' + viewerHost + '/' + bucket + '/'), baseEnv)).status, 404);
 });
+
+test('upstream subrequests explicitly disable edge caching with cache: no-store', async () => {
+  const calls = [];
+  const worker = createWorker(mockFetch(calls, 200, 'ok'));
+  const tok = signModelToken();
+
+  await worker(new Request('https://' + viewerHost + '/model?token=' + tok, { method: 'GET' }), baseEnv);
+  await worker(new Request('https://' + viewerHost + '/model?token=' + tok, { method: 'HEAD' }), baseEnv);
+  await worker(new Request(buildPresignedUrl('GET', '/' + bucket + '/u/owner-1/o/obj3'), { method: 'GET' }), baseEnv);
+  await worker(new Request(buildPresignedUrl('HEAD', '/' + bucket + '/u/owner-1/o/obj3'), { method: 'HEAD' }), baseEnv);
+  await worker(new Request(buildPresignedUrl('PUT', '/' + bucket + '/u/owner-1/o/obj4', {
+    extraHeaders: { 'content-type': 'image/png' },
+  }), { method: 'PUT', headers: { 'content-type': 'image/png' }, body: 'raw' }), baseEnv);
+
+  assert.equal(calls.length, 5);
+  for (const call of calls) {
+    assert.equal(call.init.cache, 'no-store');
+  }
+});

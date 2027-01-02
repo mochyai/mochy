@@ -144,7 +144,9 @@ func TestOwnerBoundaryAcrossRoutes(t *testing.T) {
 
 			// Files & Cloud Space
 			{"GET", "/api/files/download-url?s3_key=" + url.QueryEscape(key), "", 403},
+			{"GET", "/api/cloud-space/files/" + file, "", 403},
 			{"GET", "/api/cloud-space/files/" + file + "/content", "", 403},
+			{"GET", "/api/cloud-space/files/" + file + "/download", "", 403},
 			{"GET", "/api/cloud-space/files/" + file + "/download-url", "", 403},
 			{"DELETE", "/api/cloud-space/files/" + file, "", 403},
 			{"DELETE", "/api/cloud-space/entries/" + file, "", 403},

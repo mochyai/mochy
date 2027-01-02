@@ -8,8 +8,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/mochyai/mochy/internal/blob"
@@ -305,19 +307,48 @@ func (k *Keys) parseModelGrant(ctx context.Context, grant string) (ObjectMeta, b
 	return metaOf(obj), fit, nil
 }
 
+func etagMatches(ifNoneMatch string, hash domain.ContentHash) bool {
+	if hash.IsZero() {
+		return false
+	}
+	match := strings.TrimSpace(ifNoneMatch)
+	return match != "" && match == `"`+hash.String()+`"`
+}
+
+func fittedHash(raw domain.ContentHash) domain.ContentHash {
+	return domain.ContentHash(sha256.Sum256([]byte(
+		"fit:v1:" + raw.String() + ":" + strconv.Itoa(domain.MaxInlineFitBytes) + ":" + strconv.Itoa(domain.MaxInlineSide),
+	)))
+}
+
 // OpenModelAttachment validates grant once (including revocation before cache
 // access) and opens the attachment (or its fitted 2000px representation).
-func (k *Keys) OpenModelAttachment(ctx context.Context, grant, span string, head bool) (ObjectMeta, domain.ByteRange, io.ReadCloser, error) {
+// When ifNoneMatch matches the representation ETag, it returns
+// ByteRange{Status: http.StatusNotModified} with a nil body before reading or
+// fitting blob storage (for objects with a recorded content hash).
+func (k *Keys) OpenModelAttachment(ctx context.Context, grant, span string, head bool, ifNoneMatch string) (ObjectMeta, domain.ByteRange, io.ReadCloser, error) {
 	m, fit, err := k.parseModelGrant(ctx, grant)
 	if err != nil {
 		return ObjectMeta{}, domain.ByteRange{}, nil, err
 	}
 	if fit {
+		if !m.Hash.IsZero() {
+			m.Hash = fittedHash(m.Hash)
+			if etagMatches(ifNoneMatch, m.Hash) {
+				return m, domain.ByteRange{Status: http.StatusNotModified}, nil, nil
+			}
+		}
 		fitted, ferr := k.readForInlineMeta(ctx, m, domain.MaxInlineFitBytes, false)
 		switch {
 		case ferr == nil:
 			m.MediaType = fitted.MIME
 			m.Size = int64(len(fitted.Data))
+			if m.Hash.IsZero() {
+				m.Hash = domain.ContentHash(sha256.Sum256(fitted.Data))
+				if etagMatches(ifNoneMatch, m.Hash) {
+					return m, domain.ByteRange{Status: http.StatusNotModified}, nil, nil
+				}
+			}
 			rg, rerr := domain.ParseRange(span, m.Size)
 			if rerr != nil || head || rg.Length == 0 {
 				return m, rg, nil, rerr
@@ -328,6 +359,9 @@ func (k *Keys) OpenModelAttachment(ctx context.Context, grant, span string, head
 		default:
 			return ObjectMeta{}, domain.ByteRange{}, nil, ferr
 		}
+	}
+	if etagMatches(ifNoneMatch, m.Hash) {
+		return m, domain.ByteRange{Status: http.StatusNotModified}, nil, nil
 	}
 	rg, err := domain.ParseRange(span, m.Size)
 	if err != nil {

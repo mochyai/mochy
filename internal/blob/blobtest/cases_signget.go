@@ -26,6 +26,8 @@ func testSignedGet(t *testing.T, s Subject) {
 	mustPut(t, s.Store, "sg/img", img, "image/png")
 	page := []byte("<script>alert(1)</script>")
 	mustPut(t, s.Store, "sg/page", page, "text/html")
+	doc := []byte("# heading\nbody\n")
+	mustPut(t, s.Store, "sg/doc", doc, "text/markdown")
 
 	t.Run("fetch inline type", func(t *testing.T) {
 		before := time.Now()
@@ -85,6 +87,79 @@ func testSignedGet(t *testing.T, s Subject) {
 		}
 		if v := r.header.Get("Content-Security-Policy"); !strings.Contains(v, "sandbox") {
 			t.Fatalf("Content-Security-Policy %q, want sandbox", v)
+		}
+	})
+	t.Run("explicit content type inline", func(t *testing.T) {
+		sg, err := s.Store.SignedURL(ctx, "sg/img", blob.SignOpts{
+			Method:      http.MethodGet,
+			TTL:         time.Hour,
+			ContentType: "image/png",
+		})
+		if err != nil {
+			t.Fatalf("SignedURL GET explicit inline: %v", err)
+		}
+		r := send(t, s, sg.Method, sg.URL, sg, nil, nil)
+		if !r.ok() || !bytes.Equal(r.body, img) {
+			t.Fatalf("GET status %d, %d bytes; want 2xx and the object", r.status, len(r.body))
+		}
+		if ct := r.header.Get("Content-Type"); ct != "image/png" {
+			t.Fatalf("Content-Type %q, want image/png", ct)
+		}
+		if cd := r.header.Get("Content-Disposition"); strings.HasPrefix(cd, "attachment") {
+			t.Fatalf("explicit inline-safe type forced to download: %q", cd)
+		}
+	})
+	t.Run("explicit content type attachment", func(t *testing.T) {
+		sg, err := s.Store.SignedURL(ctx, "sg/img", blob.SignOpts{
+			Method:      http.MethodGet,
+			TTL:         time.Hour,
+			ContentType: "image/png",
+			Filename:    "photo.png",
+			Attachment:  true,
+		})
+		if err != nil {
+			t.Fatalf("SignedURL GET explicit attachment: %v", err)
+		}
+		r := send(t, s, sg.Method, sg.URL, sg, nil, nil)
+		if !r.ok() || !bytes.Equal(r.body, img) {
+			t.Fatalf("GET status %d, %d bytes; want 2xx and the object", r.status, len(r.body))
+		}
+		if ct := r.header.Get("Content-Type"); ct != "image/png" {
+			t.Fatalf("Content-Type %q, want image/png", ct)
+		}
+		cd := r.header.Get("Content-Disposition")
+		if !strings.HasPrefix(cd, "attachment") || !strings.Contains(cd, "photo.png") {
+			t.Fatalf("Content-Disposition %q, want attachment naming photo.png", cd)
+		}
+	})
+	t.Run("explicit unsafe content types download", func(t *testing.T) {
+		for _, tc := range []struct {
+			key, ct, filename string
+			wantBody          []byte
+		}{
+			{"sg/page", "text/html", "report.html", page},
+			{"sg/doc", "text/markdown", "notes.md", doc},
+		} {
+			sg, err := s.Store.SignedURL(ctx, tc.key, blob.SignOpts{
+				Method:      http.MethodGet,
+				TTL:         time.Hour,
+				ContentType: tc.ct,
+				Filename:    tc.filename,
+			})
+			if err != nil {
+				t.Fatalf("SignedURL GET %s: %v", tc.key, err)
+			}
+			r := send(t, s, sg.Method, sg.URL, sg, nil, nil)
+			if !r.ok() || !bytes.Equal(r.body, tc.wantBody) {
+				t.Fatalf("%s: GET status %d; want 2xx and the object", tc.key, r.status)
+			}
+			if ct := r.header.Get("Content-Type"); ct != "application/octet-stream" {
+				t.Fatalf("%s: Content-Type %q, want application/octet-stream", tc.key, ct)
+			}
+			cd := r.header.Get("Content-Disposition")
+			if !strings.HasPrefix(cd, "attachment") || !strings.Contains(cd, tc.filename) {
+				t.Fatalf("%s: Content-Disposition %q, want attachment naming %s", tc.key, cd, tc.filename)
+			}
 		}
 	})
 	t.Run("tampered rejected", func(t *testing.T) {

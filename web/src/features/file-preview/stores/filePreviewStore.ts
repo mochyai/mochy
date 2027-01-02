@@ -1,13 +1,17 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
+import { hasCustomAuthHeader } from '@/shared/api/base'
 import { t } from '@/shared/i18n'
 import { onAccountReset } from '@/shared/lib/accountReset'
 import {
+  buildPreviewContentUrl,
+  DIRECT_PREVIEW_THRESHOLD_BYTES,
+  fetchBoundedPreviewBlob,
   fetchCloudDownloadTarget,
   fetchCloudEntryMeta,
   fetchPreviewBlob,
   fetchPreviewRange,
-  invalidateCloudPreviewUrl,
+  loadImagePreview,
   loadPdfPreview,
   saveCloudPreviewContent,
 } from '../api/filePreviewApi'
@@ -31,7 +35,9 @@ import {
 import { decodePreviewText } from '../lib/decodeText'
 import { hostUi } from '@/shared/services/hostUi'
 import { saveOnHost } from '@/shared/api/hostUiApi'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { downloadCloudContent } from '@/shared/utils/downloadCloudContent'
+import { preconnectStorageOrigin } from '@/shared/utils/signedUrl'
 import { localizeApiErrorMessage } from '@/shared/api/errorMessage'
 import { isApiClientError } from '@/shared/api/errors'
 import { isAgentsSpacePath } from '@/shared/uri/deliverableUri'
@@ -40,6 +46,7 @@ import type { PreviewFile } from '../types'
 export const TEXT_CHUNK_BYTES = 256 * 1024
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024
 export const MAX_BINARY_PREVIEW_BYTES = 50 * 1024 * 1024
+export { DIRECT_PREVIEW_THRESHOLD_BYTES }
 
 export type {
   CloudPathMetaResolver,
@@ -113,6 +120,8 @@ function createFilePreview() {
   let pendingDiscardAction: (() => void) | null = null
   let controller: AbortController | null = null
   let requestVersion = 0
+  let imageUrlKind: 'direct' | 'stream' | null = null
+  let imageErrorStage: 'none' | 'streamed' | 'done' = 'none'
 
   const isProtectedCloudPath = computed(() => isAgentsSpacePath(currentFile.value?.path ?? ''))
   const hasUnsavedChanges = computed(
@@ -164,6 +173,8 @@ function createFilePreview() {
   const resetContent = () => {
     controller?.abort()
     controller = null
+    imageUrlKind = null
+    imageErrorStage = 'none'
     revokeBlobUrl()
     resetEditState()
     isLoading.value = false
@@ -313,6 +324,16 @@ function createFilePreview() {
     }
   }
 
+  const applyImageBlob = (active: PreviewFile, blob: Blob, total?: number) => {
+    blobUrl.value = URL.createObjectURL(blob)
+    loadedBytes.value = blob.size
+    const resolvedTotal = total ?? blob.size
+    totalBytes.value = resolvedTotal
+    if (total !== undefined || !Number.isFinite(active.size) || active.size < 0) {
+      active.size = resolvedTotal
+    }
+  }
+
   const loadBinary = async () => {
     const file = currentFile.value
     if (!file) return
@@ -338,7 +359,7 @@ function createFilePreview() {
           contentUrl.value = pdf.url
           loadedBytes.value = Math.min(1, pdf.total)
           totalBytes.value = pdf.total
-          if (!Number.isFinite(active.size) || active.size < 0) active.size = pdf.total
+          active.size = pdf.total
         }
       } catch (error) {
         if (version === requestVersion && !controller.signal.aborted) setError(error)
@@ -351,15 +372,85 @@ function createFilePreview() {
     controller = new AbortController()
     isLoading.value = true
     try {
+      if (file.previewKind === 'image') {
+        const allowDirect =
+          file.source === 'cloud-space' && useCapabilitiesStore().blobPublicUrl === true
+        const img = await loadImagePreview(file, {
+          allowDirect,
+          maxBlobBytes: MAX_BINARY_PREVIEW_BYTES,
+          signal: controller.signal,
+        })
+        const active = currentFile.value
+        if (version !== requestVersion || !active) return
+        if (img.kind === 'direct' || img.kind === 'stream') {
+          imageUrlKind = img.kind
+          contentUrl.value = img.url
+          if (img.total !== undefined) {
+            active.size = img.total
+            totalBytes.value = img.total
+          } else if (Number.isFinite(active.size) && active.size >= 0) {
+            totalBytes.value = active.size
+          }
+          return
+        }
+        applyImageBlob(active, img.blob, img.total)
+        return
+      }
       const blob = await fetchPreviewBlob(file, false, controller.signal)
       const active = currentFile.value
       if (version !== requestVersion || !active) return
-      blobUrl.value = URL.createObjectURL(blob)
-      loadedBytes.value = blob.size
-      totalBytes.value = blob.size
-      if (!Number.isFinite(active.size) || active.size < 0) active.size = blob.size
+      applyImageBlob(active, blob)
     } catch (error) {
       if (version === requestVersion && !controller?.signal.aborted) setError(error)
+    } finally {
+      if (version === requestVersion) isLoading.value = false
+    }
+  }
+
+  const handleImageError = async () => {
+    const file = currentFile.value
+    if (!file || file.previewKind !== 'image') return
+    if (!contentUrl.value || blobUrl.value || imageErrorStage === 'done') return
+    const version = requestVersion
+    controller?.abort()
+    controller = new AbortController()
+    isLoading.value = true
+    errorCode.value = ''
+    errorMessage.value = ''
+    try {
+      const probe = await fetchPreviewRange(file, 0, 0, controller.signal)
+      const active = currentFile.value
+      if (version !== requestVersion || !active) return
+      if (imageUrlKind === 'direct' && imageErrorStage === 'none') {
+        if (!hasCustomAuthHeader() && probe.total > DIRECT_PREVIEW_THRESHOLD_BYTES) {
+          imageUrlKind = 'stream'
+          imageErrorStage = 'streamed'
+          contentUrl.value = buildPreviewContentUrl(file)
+          active.size = probe.total
+          totalBytes.value = probe.total
+          return
+        }
+        imageErrorStage = 'done'
+        contentUrl.value = ''
+        const bounded = await fetchBoundedPreviewBlob(
+          file,
+          MAX_BINARY_PREVIEW_BYTES,
+          controller.signal
+        )
+        const latest = currentFile.value
+        if (version !== requestVersion || !latest) return
+        applyImageBlob(latest, bounded.blob, probe.total)
+        return
+      }
+      imageErrorStage = 'done'
+      contentUrl.value = ''
+      fail('preview_failed', t('preview.errFailed'))
+    } catch (error) {
+      if (version === requestVersion && !controller?.signal.aborted) {
+        imageErrorStage = 'done'
+        contentUrl.value = ''
+        setError(error)
+      }
     } finally {
       if (version === requestVersion) isLoading.value = false
     }
@@ -486,10 +577,6 @@ function createFilePreview() {
     if (!matchesMovedCloudEntry(current, oldEntry, entryFileId.value)) return
     const curFid = resolveCloudFileId(current.id, current.fileId, entryFileId.value)
     if (curFid && moved.fileId && curFid !== moved.fileId) return
-    invalidateCloudPreviewUrl(current.id)
-    if (entryFileId.value && entryFileId.value !== current.id) {
-      invalidateCloudPreviewUrl(entryFileId.value)
-    }
     const prevToken = entryToken.value || current.entryToken || ''
     const nextToken =
       moved.entryToken && (!prevToken || sameEntryContentObject(prevToken, moved.entryToken))
@@ -513,11 +600,6 @@ function createFilePreview() {
     if (!current || current.source !== 'cloud-space') return
     const nextPath = resolveMovedFolderFilePath(current.path, oldDirPath, newDirPath)
     if (!nextPath) return
-
-    invalidateCloudPreviewUrl(current.id)
-    if (entryFileId.value && entryFileId.value !== current.id) {
-      invalidateCloudPreviewUrl(entryFileId.value)
-    }
 
     const version = requestVersion
     const updated: PreviewFile = {
@@ -565,7 +647,7 @@ function createFilePreview() {
     requestVersion += 1
     resetContent()
     if (file.source === 'cloud-space') {
-      invalidateCloudPreviewUrl(file.id)
+      preconnectStorageOrigin(useCapabilitiesStore().blobPublicOrigin)
     }
     currentFile.value = file
     await loadCurrent()
@@ -593,7 +675,6 @@ function createFilePreview() {
     file.entryToken = undefined
     if (file.source === 'cloud-space') {
       file.fileId = file.id.startsWith('f_') ? file.id : undefined
-      invalidateCloudPreviewUrl(file.id)
     }
     await loadCurrent(true)
   }
@@ -641,6 +722,7 @@ function createFilePreview() {
     close,
     reload,
     loadMore: loadTextChunk,
+    handleImageError,
     download,
     startEdit,
     cancelEdit,

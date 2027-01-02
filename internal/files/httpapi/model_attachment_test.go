@@ -361,3 +361,81 @@ func TestSignedHandlerMountsAppProxyOnlyWhenConfigured(t *testing.T) {
 		}
 	})
 }
+
+func TestModelAttachmentConditionalETagAndFittedHash(t *testing.T) {
+	t.Parallel()
+	matrix.One(t, []store.Migrations{data.Migrations()}, func(t *testing.T, db store.DB) {
+		ctx := t.Context()
+		f := newFixture(t, db, 10<<20, 10<<20)
+		keys := f.modelKeys(f.blobs, false, strings.Repeat("d", 32))
+		h := fileshttp.SignedHandler(fileshttp.Config{Keys: keys})
+
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 2600, 2200))); err != nil {
+			t.Fatal(err)
+		}
+		raw := buf.Bytes()
+		key, err := keys.PutImage(ctx, "owner", "image/png", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawLink, err := keys.ModelURL(ctx, "owner", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fitLink, err := keys.ModelImageURL(ctx, "owner", key)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Unfitted GET with matching If-None-Match returns 304 with 0 blob reads (0 Get, 0 Stat).
+		rawETag := `"` + sha256Hex(raw) + `"`
+		f.blobs.resetCounts()
+		req := httptest.NewRequest(http.MethodGet, rawLink, nil)
+		req.Header.Set("If-None-Match", rawETag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		gets, stats := f.blobs.counts()
+		if rec.Code != http.StatusNotModified || rec.Header().Get("ETag") != rawETag || rec.Body.Len() != 0 {
+			t.Fatalf("unfitted 304 = %d etag=%q body=%d", rec.Code, rec.Header().Get("ETag"), rec.Body.Len())
+		}
+		if gets != 0 || stats != 0 {
+			t.Fatalf("unfitted 304 performed gets=%d stats=%d, want 0 and 0", gets, stats)
+		}
+
+		// 2. Fitted GET returns a deterministic ETag distinct from the raw ETag.
+		wFit := modelRequest(h, http.MethodGet, fitLink, "")
+		if wFit.Code != http.StatusOK {
+			t.Fatalf("fitted GET = %d", wFit.Code)
+		}
+		fitETag := wFit.Header().Get("ETag")
+		if fitETag == "" || fitETag == rawETag {
+			t.Fatalf("fitted ETag = %q, want non-empty and distinct from raw %q", fitETag, rawETag)
+		}
+
+		// 3. Fitted GET with original raw ETag does NOT 304; fitted ETag DOES 304 with 0 blob reads
+		// even on a cold Keys instance (no in-memory fit cache).
+		reqRaw := httptest.NewRequest(http.MethodGet, fitLink, nil)
+		reqRaw.Header.Set("If-None-Match", rawETag)
+		recRaw := httptest.NewRecorder()
+		h.ServeHTTP(recRaw, reqRaw)
+		if recRaw.Code != http.StatusOK || recRaw.Header().Get("ETag") != fitETag {
+			t.Fatalf("fitted GET with unfitted ETag = %d etag=%q, want 200 %q", recRaw.Code, recRaw.Header().Get("ETag"), fitETag)
+		}
+
+		coldKeys := f.modelKeys(f.blobs, false, strings.Repeat("d", 32))
+		coldH := fileshttp.SignedHandler(fileshttp.Config{Keys: coldKeys})
+		f.blobs.resetCounts()
+		reqFit := httptest.NewRequest(http.MethodGet, fitLink, nil)
+		reqFit.Header.Set("If-None-Match", fitETag)
+		recFit := httptest.NewRecorder()
+		coldH.ServeHTTP(recFit, reqFit)
+		gets, stats = f.blobs.counts()
+		if recFit.Code != http.StatusNotModified || recFit.Header().Get("ETag") != fitETag || recFit.Body.Len() != 0 {
+			t.Fatalf("fitted GET with fitted ETag = %d etag=%q body=%d, want 304", recFit.Code, recFit.Header().Get("ETag"), recFit.Body.Len())
+		}
+		if gets != 0 || stats != 0 {
+			t.Fatalf("fitted 304 performed gets=%d stats=%d, want 0 and 0", gets, stats)
+		}
+	})
+}

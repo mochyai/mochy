@@ -3,8 +3,9 @@ import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nativeTransport, setTransport } from '@/shared/api/transport'
-import { invalidateCloudPreviewUrl, useInspectorPreviewStore } from '@/features/file-preview'
+import { useInspectorPreviewStore } from '@/features/file-preview'
 import { notifySpaceChanged } from '@/shared/lib/spaceEvents'
+import { useCapabilitiesStore } from '@/shared/stores/capabilitiesStore'
 import { bumpFileSpaceTree, fileSpaceDetailRevision, fileSpaceTreeRevision } from './fileSpaceState'
 import FileSpaceDetailView from './FileSpaceDetailView.vue'
 
@@ -68,7 +69,9 @@ afterEach(async () => {
   vi.useRealTimers()
   fileSpaceTreeRevision.value = 0
   fileSpaceDetailRevision.value = 0
-  invalidateCloudPreviewUrl()
+  for (const link of document.head.querySelectorAll('link[rel="preconnect"]')) {
+    link.remove()
+  }
   setTransport()
   await flushPromises()
 })
@@ -171,6 +174,16 @@ const mountDetailView = async () => {
 }
 
 describe('FileSpaceDetailView unsaved edit protection', () => {
+  it('preconnects to capabilities.blobPublicOrigin when mounted or updated', async () => {
+    installSpaceTransport()
+    const capabilities = useCapabilitiesStore()
+    capabilities.blobPublicOrigin = 'https://storage.example.com'
+    await mountDetailView()
+    expect(document.head.querySelector('link[rel="preconnect"]')?.getAttribute('href')).toBe(
+      'https://storage.example.com'
+    )
+  })
+
   it('keeps active edit on re-click, prompts on file switch and inspector close, and respects external selection changes', async () => {
     const counts = installSpaceTransport()
     const w = await mountDetailView()

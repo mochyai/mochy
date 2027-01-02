@@ -40,3 +40,8 @@ export interface CloudEntryMeta {
 export type PdfPreviewResult =
   | { kind: 'blob'; blob: Blob }
   | { kind: 'stream'; total: number; url: string }
+
+export type ImagePreviewResult =
+  | { kind: 'blob'; blob: Blob; total: number }
+  | { kind: 'direct'; url: string; total?: number }
+  | { kind: 'stream'; url: string; total?: number }

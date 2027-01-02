@@ -150,7 +150,7 @@ func (s *Service) ListBranchFiles(ctx context.Context, owner kernel.OwnerID, b k
 				if bf.Name == "" || strings.HasPrefix(bf.Name, "o/") {
 					bf.Name = st.BaseName
 				}
-				if bf.Size == 0 {
+				if bf.Size == 0 || bf.FileID != "" {
 					bf.Size = st.Size
 				}
 			}

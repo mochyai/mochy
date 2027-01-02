@@ -90,8 +90,8 @@ If your files live in Amazon S3 (or a private bucket compatible with CloudFront 
 
 For any S3-compatible service (R2, AWS S3, self-hosted MinIO/RustFS, etc.) when you want a single custom domain serving both short-lived presigned uploads/downloads (`/<bucket>/*`) and permanent model reads (`/model?token=`):
 
-- **Cloudflare Worker**: [`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/) (`worker.js`, `wrangler.toml.example`, `worker.test.mjs`)
-- **AWS CloudFront + Lambda@Edge** (supports both Free and PAYG plans with any parameterized `s3Endpoint`; exports the handler bundle via `--write-handler` and deploys via `S3Bucket`/`S3Key` to avoid CloudFormation's 4 KiB inline limit): [`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
+- **Cloudflare Worker** (explicitly sets `cache: 'no-store'` on every upstream S3 subrequest so Cloudflare edge caching never serves stale or deleted objects): [`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/) (`worker.js`, `wrangler.toml.example`, `worker.test.mjs`)
+- **AWS CloudFront + Lambda@Edge** (supports both Free and PAYG plans with any parameterized `s3Endpoint`; sets `OriginKeepaliveTimeout: 60` to keep edge-to-S3 TLS connections warm and defaults Lambda@Edge to `--memory-size 512` MB, configurable in `128`–`10240` MB with automatic `AWS::Lambda::Version` publication on change; exports the handler bundle via `--write-handler` and deploys via `S3Bucket`/`S3Key` to avoid CloudFormation's 4 KiB inline limit): [`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
 
 **Prerequisites:** `L3-B` requires **static** S3 `AccessKey`/`SecretKey` credentials (no STS `SessionToken`) and path-style addressing (`use_path_style=true`) in `MOCHY_BLOB_URL`.
 
@@ -125,6 +125,16 @@ storage:
 
 ---
 
+## Browser Preview & Download Routing (L1–L3)
+
+When direct signed storage is enabled (L1, L2, or L3-B), the frontend and server apply a unified routing split between the warm app origin (`https://chat.example.com`) and direct signed storage (`https://files.example.com` or `https://s3.example.com`):
+
+- **Small interactive previews (`<= 2 MiB`) and chunked text:** served over the warm app connection to avoid cold TLS handshakes and extra presign round-trips on small inline assets.
+- **Large images (`> 2 MiB`) and browser downloads:** offloaded directly to short-lived signed storage URLs so heavy transfers bypass the app server.
+- **Large PDFs:** streamed progressively via byte-range requests instead of buffering the full document before first render.
+
+---
+
 ## Cloudflare R2 Notes (Do Not Enable R2 Custom Domains)
 
 1. **R2 presigned URLs work only against the S3 API endpoint:** Cloudflare R2 verifies SigV4 signatures only on `https://<account>.r2.cloudflarestorage.com` (`region=auto`, `use_path_style=true`), **not** on R2 Custom Domains.
@@ -141,7 +151,7 @@ All L3 templates and server code jointly enforce:
 2. **No `302` redirects:** Edge nodes stream directly from origin with `200`/`206` so upstream model fetchers never fail on redirect chains.
 3. **Sandbox & anti-sniffing headers (and CloudFront Free `>=400` caveat):** Normal object responses always include `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: private, no-store`.
    - **CloudFront Free plan caveat:** CloudFront Free does not permit custom `ResponseHeadersPolicy` and skips `viewer-response` functions when the origin returns `>=400`. On Free plans, origin `>=400` responses carry AWS's managed `X-Content-Type-Options: nosniff` without `Content-Security-Policy: sandbox` (all `<400` object responses and Lambda@Edge-generated `403`/`405`/`503` responses still include `CSP: sandbox`). Deploying `aws-cloudfront-edge` with `--pricing-plan PAYG` attaches a custom `ResponseHeadersPolicy` covering every status code.
-4. **Immediate `404` on delete & `Copy` deduplication trade-off:** Edge caching is disabled (`CachingDisabled`), so deleting a single-reference object immediately returns `404`. Note the trade-off of stateless revocation: if a user copies a file in `space:/` so two logical `file_id`s share one `object_id`, deleting one copy leaves the backing object alive for the other copy, meaning an existing stateless L3 URL for that `object_id` stays readable until **all copies are deleted** (strict per-`file_id` instant revocation requires stateful L1/L2 `/api/signed/model-attachment`).
+4. **Immediate `404` on delete & `Copy` deduplication trade-off:** Edge caching is disabled (CloudFront `CachingDisabled` and Cloudflare Worker upstream `fetch` `cache: 'no-store'`), so deleting a single-reference object immediately returns `404`. Note the trade-off of stateless revocation: if a user copies a file in `space:/` so two logical `file_id`s share one `object_id`, deleting one copy leaves the backing object alive for the other copy, meaning an existing stateless L3 URL for that `object_id` stays readable until **all copies are deleted** (strict per-`file_id` instant revocation requires stateful L1/L2 `/api/signed/model-attachment`).
 5. **Strict query allowlisting & log redaction:** `/model` allows only a single `token` query parameter at both `viewer-request` and `origin-request` (any injected `X-Amz-*` or `response-content-*` returns `403`), and server logs automatically redact `?token=`, `Signature=`, and `X-Amz-Signature=`.
 
 ---

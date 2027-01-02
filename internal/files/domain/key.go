@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/base64"
 	"errors"
 	"path"
 	"strings"
@@ -43,6 +44,12 @@ func ImageMediaType(mediaType string) (string, bool) {
 // OwnerPrefix is the key prefix of owner's blobs, trailing slash included,
 // so u/user-1/ never matches u/user-10/.
 func OwnerPrefix(owner kernel.OwnerID) string { return "u/" + string(owner) + "/" }
+
+// EncodeEntryID encodes an owner's relative Cloud Space path into the URL-safe
+// opaque entry identifier used by HTTP routes.
+func EncodeEntryID(owner kernel.OwnerID, rel string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(OwnerPrefix(owner) + rel))
+}
 
 func attachmentKey(owner kernel.OwnerID, id ObjectID, mediaType string) string {
 	if mt, ok := ImageMediaType(mediaType); ok {

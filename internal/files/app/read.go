@@ -54,6 +54,23 @@ func (u *ReadEntry) DoByFileID(ctx context.Context, a domain.Actor, id domain.Fi
 	return e.View(), rc, nil
 }
 
+// ResolvedEntry is an authorized cloud-space entry handle bound to the object
+// key resolved during authorization. Only ResolveEntry and ResolveEntryByFileID
+// populate blobKey, preventing callers from forging arbitrary object opens.
+type ResolvedEntry struct {
+	domain.EntryView
+	blobKey string
+}
+
+// OpenObject opens a span of an entry already authorized by ResolveEntry or
+// ResolveEntryByFileID without repeating the database lookup.
+func (u *ReadEntry) OpenObject(ctx context.Context, r ResolvedEntry, offset, length int64) (io.ReadCloser, error) {
+	if r.blobKey == "" {
+		return nil, domain.ErrNotFound
+	}
+	return open(ctx, u.blobs, r.blobKey, offset, length, u.cfg.policy.ReadDeadline)
+}
+
 // EntryURL signs a download of an entry named after its last segment.
 type EntryURL struct {
 	tx    txRepos
@@ -68,34 +85,43 @@ func NewEntryURL(t store.Transactor, bind Binder, b Blobs, cfg Config) *EntryURL
 // Do signs a download URL for p, forcing Content-Disposition: attachment so
 // cross-origin browser downloads save the file instead of navigating away.
 func (u *EntryURL) Do(ctx context.Context, a domain.Actor, p domain.Path) (Signed, domain.EntryView, error) {
+	return u.DoWithAttachment(ctx, a, p, true)
+}
+
+// DoWithAttachment signs a GET URL for p. When attachment is true,
+// Content-Disposition is forced to attachment; when false, blob.Download
+// permits InlineSafe types inline while forcing all other types to attachment.
+func (u *EntryURL) DoWithAttachment(ctx context.Context, a domain.Actor, p domain.Path, attachment bool) (Signed, domain.EntryView, error) {
 	e, err := readableEntry(ctx, u.tx, u.cfg, a, p)
 	if err != nil {
 		return Signed{}, domain.EntryView{}, err
 	}
-	s, err := u.blobs.SignedURL(ctx, e.Key(), blob.SignOpts{
-		Method:     http.MethodGet,
-		TTL:        u.cfg.policy.SignGetTTL,
-		Filename:   p.Base(),
-		Attachment: true,
-	})
-	if err != nil {
-		return Signed{}, domain.EntryView{}, err
-	}
-	return s, e.View(), nil
+	return u.signEntry(ctx, e, p.Base(), attachment)
 }
 
 // DoByFileID resolves id directly and signs a download URL for its current
 // entry without an intermediate path lookup.
 func (u *EntryURL) DoByFileID(ctx context.Context, a domain.Actor, id domain.FileID) (Signed, domain.EntryView, error) {
+	return u.DoByFileIDWithAttachment(ctx, a, id, true)
+}
+
+// DoByFileIDWithAttachment resolves id directly and signs a GET URL with the
+// requested attachment disposition.
+func (u *EntryURL) DoByFileIDWithAttachment(ctx context.Context, a domain.Actor, id domain.FileID, attachment bool) (Signed, domain.EntryView, error) {
 	e, err := readableEntryByFileID(ctx, u.tx, u.cfg, a, id)
 	if err != nil {
 		return Signed{}, domain.EntryView{}, err
 	}
+	return u.signEntry(ctx, e, e.Path().Base(), attachment)
+}
+
+func (u *EntryURL) signEntry(ctx context.Context, e domain.SpaceEntry, filename string, attachment bool) (Signed, domain.EntryView, error) {
 	s, err := u.blobs.SignedURL(ctx, e.Key(), blob.SignOpts{
-		Method:     http.MethodGet,
-		TTL:        u.cfg.policy.SignGetTTL,
-		Filename:   e.Path().Base(),
-		Attachment: true,
+		Method:      http.MethodGet,
+		TTL:         u.cfg.policy.SignGetTTL,
+		ContentType: e.MediaType(),
+		Filename:    filename,
+		Attachment:  attachment,
 	})
 	if err != nil {
 		return Signed{}, domain.EntryView{}, err

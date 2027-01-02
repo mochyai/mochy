@@ -64,6 +64,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
   const previewMode = ref<PreviewMode>('disabled')
   const isolationAvailable = ref(false)
   const strongIsolation = ref(false)
+  const blobPublicUrl = ref<boolean | null>(null)
+  const blobPublicOrigin = ref('')
   const extensions = ref<string[]>(lastKnown?.extensions ?? [])
   const memory = ref(false)
   const loaded = ref(false)
@@ -86,6 +88,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     previewMode.value = 'disabled'
     isolationAvailable.value = false
     strongIsolation.value = false
+    blobPublicUrl.value = null
+    blobPublicOrigin.value = ''
     extensions.value = cached?.extensions ?? []
     memory.value = false
     loaded.value = false
@@ -113,6 +117,9 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
         previewMode.value = caps.previewMode === 'isolated_proxy' ? 'isolated_proxy' : 'disabled'
         isolationAvailable.value = caps.isolationAvailable === true
         strongIsolation.value = caps.strongIsolation === true
+        blobPublicUrl.value = caps.blobPublicUrl === true
+        blobPublicOrigin.value =
+          typeof caps.blobPublicOrigin === 'string' ? caps.blobPublicOrigin : ''
         extensions.value = caps.extensions ?? []
         memory.value = caps.memory
         loaded.value = true
@@ -146,6 +153,8 @@ export const useCapabilitiesStore = defineStore('capabilities', () => {
     previewMode,
     isolationAvailable,
     strongIsolation,
+    blobPublicUrl,
+    blobPublicOrigin,
     extensions,
     memory,
     loaded,

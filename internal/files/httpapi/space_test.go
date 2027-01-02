@@ -2,6 +2,8 @@ package httpapi_test
 
 import (
 	"bytes"
+	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -9,17 +11,24 @@ import (
 	"net/textproto"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/mochyai/mochy/internal/blob/localfs"
+	filesapp "github.com/mochyai/mochy/internal/files/app"
 	filesdata "github.com/mochyai/mochy/internal/files/data"
 	"github.com/mochyai/mochy/internal/files/domain"
+	fileshttp "github.com/mochyai/mochy/internal/files/httpapi"
 	"github.com/mochyai/mochy/internal/identity"
 	"github.com/mochyai/mochy/internal/kernel"
 	storepkg "github.com/mochyai/mochy/internal/store"
+	"github.com/mochyai/mochy/internal/store/storetest"
 	"github.com/mochyai/mochy/internal/store/storetest/matrix"
+	"github.com/mochyai/mochy/internal/testkit/logicalclock"
 )
 
 type cloudFileJSON struct {
@@ -537,6 +546,437 @@ func TestCloudSpaceDeleteImpactDriftHTTPWithoutForce(t *testing.T) {
 		staleDirErr := decodeJSON[map[string]any](t, staleDirDel)
 		if staleDirDel.Code != http.StatusConflict || staleDirErr["error"] != "delete_impact_changed" {
 			t.Fatalf("stale folder delete = %d %v, want 409 delete_impact_changed", staleDirDel.Code, staleDirErr)
+		}
+	})
+}
+
+func TestCloudSpaceDownloadEndpointAndInlineURL(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 4<<20, 4<<20)
+
+		pngBody := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+		binBody := []byte{0x00, 0x01, 0x02, 0x03, 0xff}
+		mdBody := []byte("# heading\n")
+		htmlBody := []byte("<script>alert(1)</script>")
+		pdfBody := []byte("%PDF-1.7\n")
+
+		upload := func(name, ct string, data []byte) struct {
+			ID     string `json:"id"`
+			FileID string `json:"file_id"`
+		} {
+			t.Helper()
+			rec := f.doMultipart("u1", "/cloud-space/files", "Documents", name, ct, data)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("upload %s = %d %s", name, rec.Code, rec.Body.String())
+			}
+			return decodeJSON[struct {
+				ID     string `json:"id"`
+				FileID string `json:"file_id"`
+			}](t, rec)
+		}
+
+		img := upload("pic.png", "image/png", pngBody)
+		bin := upload("archive.bin", "application/octet-stream", binBody)
+		md := upload("notes.md", "text/markdown", mdBody)
+		html := upload("page.html", "text/html", htmlBody)
+		pdf := upload("doc.pdf", "application/pdf", pdfBody)
+
+		// 1. Proxy mode: GET /cloud-space/files/{id}/download streams directly as attachment with zero 415 on binary files and 0 SignedURL calls.
+		f.blobs.mu.Lock()
+		f.blobs.lastSignOpts = nil
+		f.blobs.mu.Unlock()
+		for _, id := range []string{bin.ID, bin.FileID} {
+			rec := f.do("u1", http.MethodGet, "/cloud-space/files/"+id+"/download", nil, "")
+			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), binBody) ||
+				!strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment") ||
+				!strings.Contains(rec.Header().Get("Content-Disposition"), "archive.bin") {
+				t.Fatalf("proxy download %s = %d len=%d cd=%q", id, rec.Code, rec.Body.Len(), rec.Header().Get("Content-Disposition"))
+			}
+		}
+		f.blobs.mu.Lock()
+		proxySigns := len(f.blobs.lastSignOpts)
+		f.blobs.mu.Unlock()
+		if proxySigns != 0 {
+			t.Fatalf("proxy download called SignedURL %d times, want 0", proxySigns)
+		}
+
+		// 2. 404 on missing file (both FileID and base64 key) and 403 on foreign key.
+		missingKey := encodeKeyID("u/u1/Documents/missing.bin")
+		if rec := f.do("u1", http.MethodGet, "/cloud-space/files/"+missingKey+"/download", nil, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("download missing key = %d, want 404", rec.Code)
+		}
+		if rec := f.do("u2", http.MethodGet, "/cloud-space/files/"+bin.FileID+"/download", nil, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("download foreign FileID = %d, want 404", rec.Code)
+		}
+		if rec := f.do("u1", http.MethodGet, "/cloud-space/files/"+encodeKeyID("u/u2/secret.bin")+"/download", nil, ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("download foreign key = %d, want 403", rec.Code)
+		}
+
+		// 3. ?inline=1 on /download-url signs inline-safe image as inline while forcing non-InlineSafe types to attachment.
+		fetchSigned := func(signedURL string) *httptest.ResponseRecorder {
+			t.Helper()
+			rec := httptest.NewRecorder()
+			f.blobH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, signedURL, nil))
+			return rec
+		}
+		// Default (without ?inline=1) forces Attachment: true even for image/png.
+		defURL := decodeJSON[struct {
+			URL string `json:"url"`
+		}](t, f.do("u1", http.MethodGet, "/cloud-space/files/"+img.FileID+"/download-url", nil, "")).URL
+		defBlob := fetchSigned(defURL)
+		if defBlob.Code != http.StatusOK || !strings.HasPrefix(defBlob.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatalf("default image download-url = %d cd=%q", defBlob.Code, defBlob.Header().Get("Content-Disposition"))
+		}
+		// With ?inline=1, image/png serves inline.
+		inlURL := decodeJSON[struct {
+			URL string `json:"url"`
+		}](t, f.do("u1", http.MethodGet, "/cloud-space/files/"+img.FileID+"/download-url?inline=1", nil, "")).URL
+		inlBlob := fetchSigned(inlURL)
+		if inlBlob.Code != http.StatusOK || inlBlob.Header().Get("Content-Type") != "image/png" ||
+			strings.HasPrefix(inlBlob.Header().Get("Content-Disposition"), "attachment") {
+			t.Fatalf("inline image download-url = %d ct=%q cd=%q", inlBlob.Code, inlBlob.Header().Get("Content-Type"), inlBlob.Header().Get("Content-Disposition"))
+		}
+		// With ?inline=1, non-InlineSafe types (.md, .html, .pdf) are still forced to attachment + application/octet-stream.
+		for _, tc := range []struct {
+			name, id string
+		}{
+			{"md", md.FileID},
+			{"html", html.FileID},
+			{"pdf", pdf.FileID},
+		} {
+			u := decodeJSON[struct {
+				URL string `json:"url"`
+			}](t, f.do("u1", http.MethodGet, "/cloud-space/files/"+tc.id+"/download-url?inline=1", nil, "")).URL
+			b := fetchSigned(u)
+			if b.Code != http.StatusOK || b.Header().Get("Content-Type") != "application/octet-stream" ||
+				!strings.HasPrefix(b.Header().Get("Content-Disposition"), "attachment") {
+				t.Fatalf("inline=1 %s = %d ct=%q cd=%q", tc.name, b.Code, b.Header().Get("Content-Type"), b.Header().Get("Content-Disposition"))
+			}
+		}
+
+		// 4. Direct mode: GET /cloud-space/files/{id}/download returns 302 with Location and privacy headers.
+		f.blobs.publicDirect = true
+		f.blobs.directOrigin = "https://cdn.example.com"
+		for _, id := range []string{bin.ID, bin.FileID} {
+			rec := f.do("u1", http.MethodGet, "/cloud-space/files/"+id+"/download", nil, "")
+			loc := rec.Header().Get("Location")
+			if rec.Code != http.StatusFound ||
+				!strings.HasPrefix(loc, "https://cdn.example.com/api/blob/") ||
+				!strings.Contains(loc, "dl=1") ||
+				rec.Header().Get("Cache-Control") != "private, no-store" ||
+				rec.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Fatalf("direct download %s = %d headers=%v", id, rec.Code, rec.Header())
+			}
+		}
+	})
+}
+
+func TestCloudSpaceFileContentSingleOpenAnd416Headers(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 4<<20, 4<<20)
+
+		mdBody := bytes.Repeat([]byte("# section line\n"), 20000) // ~300 KiB (> 256 KiB and > 515B SniffBytes)
+		mdRec := f.doMultipart("u1", "/cloud-space/files", "docs", "large.md", "text/markdown", mdBody)
+		if mdRec.Code != http.StatusCreated {
+			t.Fatalf("upload large.md = %d %s", mdRec.Code, mdRec.Body.String())
+		}
+		md := decodeJSON[struct {
+			ID         string `json:"id"`
+			FileID     string `json:"file_id"`
+			EntryToken string `json:"entry_token"`
+		}](t, mdRec)
+
+		emptyRec := f.doMultipart("u1", "/cloud-space/files", "docs", "empty.md", "text/markdown", nil)
+		if emptyRec.Code != http.StatusCreated {
+			t.Fatalf("upload empty.md = %d %s", emptyRec.Code, emptyRec.Body.String())
+		}
+		empty := decodeJSON[struct {
+			ID         string `json:"id"`
+			FileID     string `json:"file_id"`
+			EntryToken string `json:"entry_token"`
+		}](t, emptyRec)
+
+		binRec := f.doMultipart("u1", "/cloud-space/files", "docs", "raw.bin", "application/octet-stream", []byte{0, 1, 2, 3, 4})
+		if binRec.Code != http.StatusCreated {
+			t.Fatalf("upload raw.bin = %d %s", binRec.Code, binRec.Body.String())
+		}
+		bin := decodeJSON[struct {
+			FileID string `json:"file_id"`
+		}](t, binRec)
+
+		getContent := func(id, rng string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/cloud-space/files/"+id+"/content", nil)
+			if rng != "" {
+				req.Header.Set("Range", rng)
+			}
+			req = req.WithContext(identity.WithPrincipal(req.Context(), kernel.Principal{Owner: "u1"}))
+			rec := httptest.NewRecorder()
+			f.h.ServeHTTP(rec, req)
+			return rec
+		}
+
+		// 1. Full GET on non-empty .md invokes blob Get exactly once (1 GET, 0 HEAD).
+		f.blobs.resetCounts()
+		rec := getContent(md.FileID, "")
+		gets, stats := f.blobs.counts()
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), mdBody) ||
+			rec.Header().Get("X-Entry-Token") != md.EntryToken || rec.Header().Get("X-File-Id") != md.FileID {
+			t.Fatalf("full GET = %d len=%d headers=%v", rec.Code, rec.Body.Len(), rec.Header())
+		}
+		if gets != 1 || stats != 0 {
+			t.Fatalf("full GET blob calls: gets=%d stats=%d, want 1 and 0", gets, stats)
+		}
+
+		// 2. Range: bytes=0-262143 on non-empty .md invokes blob Get exactly once (1 GET, 0 HEAD).
+		f.blobs.resetCounts()
+		rec = getContent(md.FileID, "bytes=0-262143")
+		gets, stats = f.blobs.counts()
+		if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), mdBody[:262144]) ||
+			rec.Header().Get("X-Entry-Token") != md.EntryToken || rec.Header().Get("X-File-Id") != md.FileID {
+			t.Fatalf("range 0-262143 = %d len=%d headers=%v", rec.Code, rec.Body.Len(), rec.Header())
+		}
+		if gets != 1 || stats != 0 {
+			t.Fatalf("range 0-262143 blob calls: gets=%d stats=%d, want 1 and 0", gets, stats)
+		}
+
+		// 3. Small range bytes=0-9 (smaller than 515B SniffBytes) still invokes blob Get exactly once and returns exact 10 bytes.
+		f.blobs.resetCounts()
+		rec = getContent(md.FileID, "bytes=0-9")
+		gets, stats = f.blobs.counts()
+		if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), mdBody[:10]) {
+			t.Fatalf("range 0-9 = %d body=%q", rec.Code, rec.Body.String())
+		}
+		if gets != 1 || stats != 0 {
+			t.Fatalf("range 0-9 blob calls: gets=%d stats=%d, want 1 and 0", gets, stats)
+		}
+
+		// 4. Empty 0-byte .md with Range: bytes=0-100 returns 416 with X-Entry-Token, X-File-Id, and 0 blob opens.
+		f.blobs.resetCounts()
+		rec = getContent(empty.FileID, "bytes=0-100")
+		gets, stats = f.blobs.counts()
+		if rec.Code != http.StatusRequestedRangeNotSatisfiable ||
+			rec.Header().Get("Content-Range") != "bytes */0" ||
+			rec.Header().Get("Accept-Ranges") != "bytes" ||
+			rec.Header().Get("X-Entry-Token") != empty.EntryToken ||
+			rec.Header().Get("X-File-Id") != empty.FileID {
+			t.Fatalf("empty 416 = %d headers=%v", rec.Code, rec.Header())
+		}
+		if gets != 0 || stats != 0 {
+			t.Fatalf("empty 416 blob calls: gets=%d stats=%d, want 0 and 0", gets, stats)
+		}
+
+		// 5. Out-of-range on non-empty .md returns 416 with X-Entry-Token and X-File-Id.
+		rec = getContent(md.FileID, "bytes=999999-")
+		if rec.Code != http.StatusRequestedRangeNotSatisfiable ||
+			rec.Header().Get("X-Entry-Token") != md.EntryToken ||
+			rec.Header().Get("X-File-Id") != md.FileID {
+			t.Fatalf("non-empty 416 = %d headers=%v", rec.Code, rec.Header())
+		}
+
+		// 6. Out-of-range on non-previewable .bin still returns 415 before 416.
+		rec = getContent(bin.FileID, "bytes=999999-")
+		errBody := decodeJSON[map[string]string](t, rec)
+		if rec.Code != http.StatusUnsupportedMediaType || errBody["error"] != "unsupported_preview_type" {
+			t.Fatalf("bin out-of-range = %d %v, want 415 unsupported_preview_type", rec.Code, errBody)
+		}
+	})
+}
+
+func TestCloudSpaceReadAndHeadIOBudget(t *testing.T) {
+	t.Parallel()
+	var meter storetest.Meter
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		lfs, err := localfs.New(localfs.Config{Root: t.TempDir(), BaseURL: "/api/blob"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lfs.Close() })
+		hb := &hookBlobs{Store: lfs}
+		clk := logicalclock.New(time.Now().UTC().Truncate(time.Second))
+		cfg, err := filesapp.DeploymentConfig(4<<20, 15*time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dbReads atomic.Int64
+		bind := filesapp.Binder{
+			Rows: func(sn storepkg.Snapshot) filesapp.Store {
+				dbReads.Add(1)
+				return filesdata.Bind(sn)
+			},
+			Work: discardReclaims{},
+		}
+		keys := filesapp.NewKeys(db, bind, hb, false, clk, cfg)
+		space := filesapp.NewSpace(db, bind, hb, clk, cfg, []byte("budget-test-secret-key"), 10*time.Minute)
+		mux := http.NewServeMux()
+		fileshttp.Register(mux, fileshttp.Config{
+			Keys:        keys,
+			Space:       space,
+			UploadLimit: 4 << 20,
+			Clock:       clk,
+			Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+		f := &fixture{t: t, db: db, blobs: hb, clock: clk, keys: keys, space: space, cfg: cfg, bind: bind, h: mux}
+
+		mdBody := bytes.Repeat([]byte("# section line\n"), 20000) // 300,000 bytes
+		md := decodeJSON[struct {
+			ID         string `json:"id"`
+			FileID     string `json:"file_id"`
+			EntryToken string `json:"entry_token"`
+			Path       string `json:"path"`
+			Size       int64  `json:"size"`
+		}](t, f.doMultipart("u1", "/cloud-space/files", "docs", "large.md", "text/markdown", mdBody))
+		empty := decodeJSON[struct {
+			ID         string `json:"id"`
+			FileID     string `json:"file_id"`
+			EntryToken string `json:"entry_token"`
+		}](t, f.doMultipart("u1", "/cloud-space/files", "docs", "empty.md", "text/markdown", nil))
+		bin := decodeJSON[struct {
+			ID         string `json:"id"`
+			FileID     string `json:"file_id"`
+			EntryToken string `json:"entry_token"`
+		}](t, f.doMultipart("u1", "/cloud-space/files", "docs", "raw.bin", "application/octet-stream", []byte{0, 1, 2, 3, 4}))
+
+		reset := func() storetest.MeterCounts {
+			dbReads.Store(0)
+			hb.resetCounts()
+			return meter.Counts()
+		}
+		doReq := func(method, target, rng string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, target, nil)
+			if rng != "" {
+				req.Header.Set("Range", rng)
+			}
+			req = req.WithContext(meter.Watch(identity.WithPrincipal(req.Context(), kernel.Principal{Owner: "u1"})))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			return rec
+		}
+
+		// 1. GET /cloud-space/files/{id} (.md, empty .md, non-previewable .bin): 1 DB read (1 tx, 1 SQL stmt), 0 blob Stat, 0 blob Get.
+		for _, tc := range []struct {
+			name, id, wantFileID, wantToken string
+			wantSize                        int64
+		}{
+			{"md", md.FileID, md.FileID, md.EntryToken, int64(len(mdBody))},
+			{"empty", empty.FileID, empty.FileID, empty.EntryToken, 0},
+			{"bin", bin.FileID, bin.FileID, bin.EntryToken, 5},
+		} {
+			before := reset()
+			rec := doReq(http.MethodGet, "/cloud-space/files/"+tc.id, "")
+			cost := meter.Counts().Sub(before)
+			gets, stats := hb.counts()
+			gotDB := dbReads.Load()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET metadata %s = %d %s", tc.name, rec.Code, rec.Body.String())
+			}
+			out := decodeJSON[struct {
+				ID         string `json:"id"`
+				FileID     string `json:"file_id"`
+				EntryToken string `json:"entry_token"`
+				Size       int64  `json:"size"`
+			}](t, rec)
+			if out.ID == "" || out.FileID != tc.wantFileID || out.EntryToken != tc.wantToken || out.Size != tc.wantSize {
+				t.Fatalf("GET metadata %s = %+v", tc.name, out)
+			}
+			if gotDB != 1 || cost.Txs != 1 || cost.Statements != 1 || gets != 0 || stats != 0 {
+				t.Fatalf("GET metadata %s I/O = db:%d txs:%d stmts:%d gets:%d stats:%d, want 1/1/1/0/0", tc.name, gotDB, cost.Txs, cost.Statements, gets, stats)
+			}
+		}
+
+		// 2. GET /cloud-space/files/{id}/download-url: 1 DB read (1 tx, 1 SQL stmt), 0 blob Stat, 0 blob Get.
+		before := reset()
+		rec := doReq(http.MethodGet, "/cloud-space/files/"+md.FileID+"/download-url", "")
+		cost := meter.Counts().Sub(before)
+		gets, stats := hb.counts()
+		if rec.Code != http.StatusOK || dbReads.Load() != 1 || cost.Txs != 1 || cost.Statements != 1 || gets != 0 || stats != 0 {
+			t.Fatalf("download-url = %d db:%d txs:%d stmts:%d gets:%d stats:%d, want 200 1/1/1/0/0", rec.Code, dbReads.Load(), cost.Txs, cost.Statements, gets, stats)
+		}
+
+		// 3. GET /cloud-space/files/{id}/content (Range: bytes=0-262143): 2 DB reads (2 txs, 2 SQL stmts), 0 blob Stat, 1 bounded blob Get.
+		before = reset()
+		rec = doReq(http.MethodGet, "/cloud-space/files/"+md.FileID+"/content", "bytes=0-262143")
+		cost = meter.Counts().Sub(before)
+		gets, stats = hb.counts()
+		recGets := hb.recordedGets()
+		if rec.Code != http.StatusPartialContent || rec.Body.Len() != 262144 ||
+			dbReads.Load() != 2 || cost.Txs != 2 || cost.Statements != 2 || gets != 1 || stats != 0 ||
+			len(recGets) != 1 || recGets[0].Offset != 0 || recGets[0].Length != 262144 {
+			t.Fatalf("content range 0-262143 = %d len:%d db:%d txs:%d stmts:%d gets:%d stats:%d opts:%+v",
+				rec.Code, rec.Body.Len(), dbReads.Load(), cost.Txs, cost.Statements, gets, stats, recGets)
+		}
+
+		// 4. HEAD /cloud-space/files/{id}/content: 2 DB reads (2 txs, 2 SQL stmts), 0 blob Stat, 1 bounded blob Get of SniffBytes (515).
+		before = reset()
+		rec = doReq(http.MethodHead, "/cloud-space/files/"+md.FileID+"/content", "")
+		cost = meter.Counts().Sub(before)
+		gets, stats = hb.counts()
+		recGets = hb.recordedGets()
+		if rec.Code != http.StatusOK || rec.Body.Len() != 0 ||
+			rec.Header().Get("Content-Length") != strconv.Itoa(len(mdBody)) ||
+			dbReads.Load() != 2 || cost.Txs != 2 || cost.Statements != 2 || gets != 1 || stats != 0 ||
+			len(recGets) != 1 || recGets[0].Offset != 0 || recGets[0].Length != domain.SniffBytes {
+			t.Fatalf("HEAD content = %d len:%d CL:%q db:%d txs:%d stmts:%d gets:%d stats:%d opts:%+v, want Length=%d",
+				rec.Code, rec.Body.Len(), rec.Header().Get("Content-Length"),
+				dbReads.Load(), cost.Txs, cost.Statements, gets, stats, recGets, domain.SniffBytes)
+		}
+
+		// 5. Optional ?entry_token= pinning: current token succeeds; stale token after overwrite returns 409 with 0 blob reads.
+		reset()
+		rec = doReq(http.MethodGet, "/cloud-space/files/"+md.FileID+"/content?entry_token="+url.QueryEscape(md.EntryToken), "bytes=0-15")
+		gets, stats = hb.counts()
+		if rec.Code != http.StatusPartialContent || rec.Body.Len() != 16 || gets != 1 || stats != 0 {
+			t.Fatalf("matching entry_token = %d len:%d gets:%d stats:%d", rec.Code, rec.Body.Len(), gets, stats)
+		}
+		if up := f.doMultipart("u1", "/cloud-space/files", "docs", "large.md", "text/markdown", []byte("# replaced\n")); up.Code != http.StatusCreated {
+			t.Fatalf("overwrite large.md = %d %s", up.Code, up.Body.String())
+		}
+		reset()
+		rec = doReq(http.MethodGet, "/cloud-space/files/"+md.FileID+"/content?entry_token="+url.QueryEscape(md.EntryToken), "bytes=0-15")
+		gets, stats = hb.counts()
+		errBody := decodeJSON[map[string]string](t, rec)
+		if rec.Code != http.StatusConflict || errBody["error"] != "file_changed" || gets != 0 || stats != 0 {
+			t.Fatalf("stale entry_token = %d %v gets:%d stats:%d, want 409 file_changed with 0 blob reads", rec.Code, errBody, gets, stats)
+		}
+	}, matrix.Wrap(meter.Wrap))
+}
+
+func TestCloudSpaceFileContentOffsetRangeConcurrentShrinkReturns409(t *testing.T) {
+	t.Parallel()
+	matrix.Run(t, []storepkg.Migrations{filesdata.Migrations()}, func(t *testing.T, db storepkg.DB) {
+		f := newFixture(t, db, 4<<20, 4<<20)
+		largeBody := bytes.Repeat([]byte("abcdefghij"), 100) // 1000 bytes
+		recUp := f.doMultipart("u1", "/cloud-space/files", "docs", "shrink.txt", "text/plain", largeBody)
+		if recUp.Code != http.StatusCreated {
+			t.Fatalf("upload shrink.txt = %d %s", recUp.Code, recUp.Body.String())
+		}
+		created := decodeJSON[struct {
+			FileID string `json:"file_id"`
+		}](t, recUp)
+		fp, err := domain.ParsePath("docs/shrink.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Overwrite docs/shrink.txt with a 10-byte file while the Offset>0 range request
+		// is in flight (during sniff open, before verifyEntryUnchanged).
+		f.blobs.mu.Lock()
+		f.blobs.onOpen = func() {
+			if _, perr := f.space.Put(t.Context(), "u1", fp, []byte("tiny-10-by"), "text/plain", nil); perr != nil {
+				t.Errorf("concurrent shrink put: %v", perr)
+			}
+		}
+		f.blobs.mu.Unlock()
+
+		req := httptest.NewRequest(http.MethodGet, "/cloud-space/files/"+created.FileID+"/content", nil)
+		req.Header.Set("Range", "bytes=600-699")
+		req = req.WithContext(identity.WithPrincipal(req.Context(), kernel.Principal{Owner: "u1"}))
+		rec := httptest.NewRecorder()
+		f.h.ServeHTTP(rec, req)
+		body := decodeJSON[map[string]string](t, rec)
+		if rec.Code != http.StatusConflict || body["error"] != "file_changed" {
+			t.Fatalf("concurrent shrink Offset>0 = %d %v, want 409 file_changed", rec.Code, body)
 		}
 	})
 }

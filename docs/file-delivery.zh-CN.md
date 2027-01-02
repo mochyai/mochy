@@ -90,8 +90,8 @@ MOCHY_MODEL_ATTACHMENT_KEY=<openssl rand -hex 32>
 
 如果你使用任意 S3 兼容服务（R2、AWS S3、自建 MinIO/RustFS 等），希望用同一个自定义域名同时承载短期预签名上传下载（`/<bucket>/*`）与永久模型读链（`/model?token=`），选用 `L3-B`：
 
-- **Cloudflare Worker**：[`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/)（含 `worker.js`、`wrangler.toml.example`、`worker.test.mjs`）
-- **AWS CloudFront + Lambda@Edge**（支持 Free 套餐与 PAYG，参数化任意 `s3Endpoint`，通过 `--write-handler` 导出函数包并经 `S3Bucket`/`S3Key` 部署以避开 CloudFormation 4 KiB 内联限制）：[`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
+- **Cloudflare Worker**（全部上游 S3 子请求显式携带 `cache: 'no-store'`，彻底禁用 Cloudflare 边缘子请求缓存，防止陈旧或已删对象命中缓存）：[`deploy/file-delivery/cloudflare-worker/`](../deploy/file-delivery/cloudflare-worker/)（含 `worker.js`、`wrangler.toml.example`、`worker.test.mjs`）
+- **AWS CloudFront + Lambda@Edge**（支持 Free 套餐与 PAYG，参数化任意 `s3Endpoint`；内置 `OriginKeepaliveTimeout: 60` 保持边缘节点到 S3 的 TLS 长连接，默认内存 `--memory-size 512` MB、支持 `[128, 10240]` 配置并在变更时自动发布新的 `AWS::Lambda::Version`；通过 `--write-handler` 导出函数包并经 `S3Bucket`/`S3Key` 部署以避开 CloudFormation 4 KiB 内联限制）：[`deploy/file-delivery/aws-cloudfront-edge/`](../deploy/file-delivery/aws-cloudfront-edge/)
 
 **前提条件：** `L3-B` 要求使用**静态** S3 `AccessKey`/`SecretKey`（不支持 STS 临时会话令牌 `SessionToken`）且 `MOCHY_BLOB_URL` 启用路径式访问（`use_path_style=true`）。
 
@@ -125,6 +125,16 @@ storage:
 
 ---
 
+## 浏览器预览与下载分流规则（L1–L3）
+
+开启对象存储直传（L1、L2 或 L3-B）后，前端与服务端会在已建连的应用域名（`https://chat.example.com`）与签名直传存储（`https://files.example.com` 或 `https://s3.example.com`）之间采用统一分流策略：
+
+- **小体积交互预览（`<= 2 MiB`）与分块文本：** 复用已预热的应用连接直接返回，避免小图和文本预览产生额外预签名往返与冷 TLS 建连开销。
+- **大图（`> 2 MiB`）与浏览器下载：** 分流到短期预签名直传地址，绕开应用服务器带宽。
+- **大体积 PDF：** 通过字节范围请求渐进式流式加载，无需整份缓冲完成后再首屏渲染。
+
+---
+
 ## Cloudflare R2 特别说明（不要用 R2 Custom Domain）
 
 1. **R2 预签名 URL 只在 S3 API 端点有效：** Cloudflare R2 的 SigV4 预签名链接只能请求 S3 API 端点（`https://<account>.r2.cloudflarestorage.com`，`region=auto`，`use_path_style=true`），**不支持**对 R2 Custom Domain 验证 SigV4 签名。
@@ -141,7 +151,7 @@ storage:
 2. **禁止 302 跳转：** 边缘直接流式回源并返回 `200`/`206`，避免模型提供商抓取 302 失败。
 3. **沙箱与防嗅探响应头（及 CloudFront Free `>=400` 说明）：** 全部正常对象响应强制带 `Content-Security-Policy: sandbox`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 与 `Cache-Control: private, no-store`。
    - **CloudFront Free 套餐说明：** CloudFront Free 不允许挂载自定义 `ResponseHeadersPolicy`，且 CloudFront 在上游返回 `>=400` 时不执行 `viewer-response` 函数；因此在 Free 套餐下，上游返回的 `>=400` 错误响应带有 AWS 托管策略的 `X-Content-Type-Options: nosniff` 但不含 `Content-Security-Policy: sandbox`（Lambda@Edge 自身生成的 `403`/`405`/`503` 与所有 `<400` 对象响应均带 `CSP: sandbox`）。使用 `aws-cloudfront-edge` 的 `--pricing-plan PAYG` 模式会自动创建自定义 `ResponseHeadersPolicy`，覆盖全部状态码。
-4. **删后即 404 与 `Copy` 共享对象权衡：** 边缘关闭对象缓存（`CachingDisabled`），单副本对象在桶内删除后立刻返回 `404`。需注意无状态撤销的一个权衡：如果用户在 `space:/` 中对文件执行过 `Copy`，使两个逻辑 `file_id` 共享同一个 `object_id`，仅删除其中一个副本时底层对象仍为另一存活副本保留，此前签发给该 `object_id` 的无状态 L3 链接在**全部副本都被删除前**仍可读（精确到单个 `file_id` 的即时撤销需依赖有状态的 L1/L2 `/api/signed/model-attachment`）。
+4. **删后即 404 与 `Copy` 共享对象权衡：** 边缘关闭对象缓存（CloudFront 使用 `CachingDisabled`，Cloudflare Worker 上游 `fetch` 显式设置 `cache: 'no-store'`），单副本对象在桶内删除后立刻返回 `404`。需注意无状态撤销的一个权衡：如果用户在 `space:/` 中对文件执行过 `Copy`，使两个逻辑 `file_id` 共享同一个 `object_id`，仅删除其中一个副本时底层对象仍为另一存活副本保留，此前签发给该 `object_id` 的无状态 L3 链接在**全部副本都被删除前**仍可读（精确到单个 `file_id` 的即时撤销需依赖有状态的 L1/L2 `/api/signed/model-attachment`）。
 5. **查询参数严格收敛与日志脱敏：** `/model` 在 `viewer-request` 与 `origin-request` 两层均仅允许单个 `token` 参数，任何 `X-Amz-*` 或 `response-content-*` 注入直接 `403`；服务端日志自动对 `?token=`、`Signature=`、`X-Amz-Signature=` 脱敏。
 
 ---

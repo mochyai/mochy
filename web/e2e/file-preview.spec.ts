@@ -274,7 +274,7 @@ test('opens a Cloud Space PDF without sandboxing the browser PDF viewer', async 
 
   const iframe = page.locator('iframe[title="PDF 预览：preview.pdf"]')
   await expect(iframe).toBeVisible()
-  await expect(iframe).toHaveAttribute('src', /\/api\/cloud-space\/files\/cloud-pdf\/content$/)
+  await expect(iframe).toHaveAttribute('src', /^blob:/)
   expect(await iframe.getAttribute('sandbox')).toBeNull()
   await expect(page.getByRole('button', { name: '下载文件', exact: true })).toBeVisible()
 })

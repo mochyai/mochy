@@ -243,10 +243,11 @@ onBeforeUnmount(() => clearTimeout(copyDraftTimer))
       class="flex flex-1 items-center justify-center overflow-auto p-4"
     >
       <img
-        v-if="blobUrl"
-        :src="blobUrl"
+        v-if="blobUrl || contentUrl"
+        :src="blobUrl || contentUrl"
         :alt="currentFile.name"
         class="max-h-full max-w-full rounded-lg object-contain"
+        @error="store.handleImageError"
       />
     </div>
 
