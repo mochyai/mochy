@@ -48,7 +48,7 @@ rm -rf "$HANDLER_DIR"
 
 ## 3. 生成 CloudFormation 模板
 
-模板默认按同一份源码的 SHA-256 生成 `S3Key`（`lambda-edge/handler-<sha256>.zip`），确保函数代码对象与 `AWS::Lambda::Version` 版本描述严格一一对应：
+模板默认按同一份源码的 SHA-256 生成 `S3Key`（`lambda-edge/handler-<sha256>.zip`）；`AWS::Lambda::Version` 则使用源码与运行时配置（`runtime`/`memorySize`/`timeout`）的联合 SHA-256 作为逻辑 ID 后缀（`Version<12-hex>`）与 `Description`（并同时设置 `DeletionPolicy: Retain` 与 `UpdateReplacePolicy: Retain`），因此在修改 `--memory-size` 等运行时参数时会自动发布新的不可变版本，无需重新打包上传 zip。同时模板在 `CustomOriginConfig` 中设置 `OriginKeepaliveTimeout: 60`（替代 CloudFront 默认 5 秒），保持边缘节点到上游 S3 的 TLS 长连接：
 
 ```sh
 node deploy/file-delivery/aws-cloudfront-edge/template.js \
@@ -65,6 +65,7 @@ node deploy/file-delivery/aws-cloudfront-edge/template.js \
 
 可选参数：
 
+- `--memory-size <mb>`：Lambda@Edge 函数内存（默认 `512` MB，支持 `[128, 10240]` 范围内的整数），用于提升冷启动 CPU 与网络吞吐；变更后会自动生成新的 `AWS::Lambda::Version` 资源。
 - `--code-s3-key <key>`：覆盖默认的 `lambda-edge/handler-<sha256>.zip` 对象键。
 
 - `--code-s3-version <version-id>`：部署制品桶开启版本控制时，固定 `Code.S3ObjectVersion`。

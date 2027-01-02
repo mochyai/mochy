@@ -247,6 +247,8 @@ test('rejects query injection, legacy/NamedKey paths, traversal, wrong host/buck
 test('viewer function and CloudFormation template enforce managed FREE vs custom PAYG policies, /model query guard, and vendor neutrality', () => {
   const cfg = rendered.Resources.Distribution.Properties.DistributionConfig;
   assert.equal(cfg.Origins[0].DomainName, s3Endpoint);
+  assert.equal(cfg.Origins[0].CustomOriginConfig.OriginKeepaliveTimeout, 60);
+  assert.equal(rendered.Resources.Function.Properties.MemorySize, 512);
   assert.equal(cfg.CacheBehaviors.length, 1);
   assert.equal(cfg.CacheBehaviors[0].PathPattern, '/model');
   assert.deepEqual(cfg.CacheBehaviors[0].AllowedMethods, ['GET', 'HEAD', 'OPTIONS']);
@@ -261,10 +263,22 @@ test('viewer function and CloudFormation template enforce managed FREE vs custom
     S3Key: codeS3Key,
   });
   assert.equal('ZipFile' in rendered.Resources.Function.Properties.Code, false);
-  const expectedVersion = createHash('sha256').update(renderHandler({
+  const handlerSource = renderHandler({
     secretArn, secretVersionId, domain: viewerHost, bucket, region, s3Endpoint,
-  })).digest('hex');
-  assert.equal(rendered.Resources.Version.Properties.Description, expectedVersion);
+  });
+  const expectedSourceSha = createHash('sha256').update(handlerSource).digest('hex');
+  const expectedVersion = createHash('sha256')
+    .update(handlerSource)
+    .update('\0' + JSON.stringify({ runtime: 'nodejs22.x', memorySize: 512, timeout: 5 }))
+    .digest('hex');
+  const expectedVersionId = 'Version' + expectedVersion.slice(0, 12);
+  assert.equal('Version' in rendered.Resources, false);
+  assert.equal(rendered.Resources[expectedVersionId].Type, 'AWS::Lambda::Version');
+  assert.equal(rendered.Resources[expectedVersionId].DeletionPolicy, 'Retain');
+  assert.equal(rendered.Resources[expectedVersionId].UpdateReplacePolicy, 'Retain');
+  assert.equal(rendered.Resources[expectedVersionId].Properties.Description, expectedVersion);
+  assert.deepEqual(cfg.CacheBehaviors[0].LambdaFunctionAssociations[0].LambdaFunctionARN, { Ref: expectedVersionId });
+  assert.deepEqual(cfg.DefaultCacheBehavior.LambdaFunctionAssociations[0].LambdaFunctionARN, { Ref: expectedVersionId });
 
   const payg = template({
     secretArn, certificateArn, secretVersionId,
@@ -284,7 +298,7 @@ test('viewer function and CloudFormation template enforce managed FREE vs custom
   });
   assert.deepEqual(defaultKey.Resources.Function.Properties.Code, {
     S3Bucket: codeS3Bucket,
-    S3Key: 'lambda-edge/handler-' + expectedVersion + '.zip',
+    S3Key: 'lambda-edge/handler-' + expectedSourceSha + '.zip',
   });
   assert.throws(() => template({
     secretArn, certificateArn, secretVersionId,
@@ -373,5 +387,73 @@ test('renderHandler and CLI --write-handler write index.js and report its SHA-25
     assert.equal(out, sha + '  ' + join(dir, 'index.js'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('memorySize defaults to 512 MB, validates bounds, supports CLI --memory-size, and publishes a new Lambda::Version', () => {
+  const baseOpts = {
+    secretArn,
+    certificateArn,
+    secretVersionId,
+    domain: viewerHost,
+    bucket,
+    region,
+    s3Endpoint,
+    codeS3Bucket,
+  };
+  const versionEntry = tpl => {
+    const entries = Object.entries(tpl.Resources).filter(([, res]) => res.Type === 'AWS::Lambda::Version');
+    assert.equal(entries.length, 1);
+    return entries[0];
+  };
+
+  const defTpl = template(baseOpts);
+  const customTpl = template({ ...baseOpts, memorySize: 1024 });
+  const minTpl = template({ ...baseOpts, memorySize: '128' });
+  const maxTpl = template({ ...baseOpts, memorySize: 10240 });
+
+  assert.equal(defTpl.Resources.Function.Properties.MemorySize, 512);
+  assert.equal(customTpl.Resources.Function.Properties.MemorySize, 1024);
+  assert.equal(minTpl.Resources.Function.Properties.MemorySize, 128);
+  assert.equal(maxTpl.Resources.Function.Properties.MemorySize, 10240);
+
+  // S3 zip key hashes handler source only, while Lambda::Version logical ID and Description change with memorySize.
+  assert.equal(customTpl.Resources.Function.Properties.Code.S3Key, defTpl.Resources.Function.Properties.Code.S3Key);
+  const [defVerId, defVer] = versionEntry(defTpl);
+  const [customVerId, customVer] = versionEntry(customTpl);
+  assert.notEqual(customVerId, defVerId);
+  assert.notEqual(customVer.Properties.Description, defVer.Properties.Description);
+  assert.equal(customVer.DeletionPolicy, 'Retain');
+  assert.equal(customVer.UpdateReplacePolicy, 'Retain');
+  assert.deepEqual(
+    customTpl.Resources.Distribution.Properties.DistributionConfig.CacheBehaviors[0].LambdaFunctionAssociations[0].LambdaFunctionARN,
+    { Ref: customVerId }
+  );
+  assert.deepEqual(
+    customTpl.Resources.Distribution.Properties.DistributionConfig.DefaultCacheBehavior.LambdaFunctionAssociations[0].LambdaFunctionARN,
+    { Ref: customVerId }
+  );
+
+  // CLI --memory-size flag parses and matches template() output.
+  const cliOut = execFileSync(process.execPath, [
+    join(__dirname, 'template.js'),
+    '--secret-arn', secretArn,
+    '--certificate-arn', certificateArn,
+    '--secret-version-id', secretVersionId,
+    '--domain', viewerHost,
+    '--bucket', bucket,
+    '--region', region,
+    '--s3-endpoint', s3Endpoint,
+    '--code-s3-bucket', codeS3Bucket,
+    '--memory-size', '1024',
+  ], { encoding: 'utf8' });
+  const cliTpl = JSON.parse(cliOut);
+  assert.equal(cliTpl.Resources.Function.Properties.MemorySize, 1024);
+  assert.equal(cliTpl.Resources.Distribution.Properties.DistributionConfig.Origins[0].CustomOriginConfig.OriginKeepaliveTimeout, 60);
+  const [cliVerId] = versionEntry(cliTpl);
+  assert.equal(cliVerId, customVerId);
+
+  for (const invalid of [127, 10241, 0, -512, 512.5, '512.5', '512mb', '0512', '', null, NaN]) {
+    assert.throws(() => template({ ...baseOpts, memorySize: invalid }), /memorySize/);
   }
 });

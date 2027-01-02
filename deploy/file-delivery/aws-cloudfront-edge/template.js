@@ -44,6 +44,22 @@ function renderHandler(options) {
     ', secretReader(' + JSON.stringify(secretArn) + ', ' + JSON.stringify(secretVersionId) + '));\n';
 }
 
+function parseMemorySize(raw) {
+  if (raw === undefined) return 512;
+  let value;
+  if (typeof raw === 'number') {
+    value = raw;
+  } else if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw)) {
+    value = Number(raw);
+  } else {
+    throw new Error('memorySize must be an integer between 128 and 10240');
+  }
+  if (!Number.isInteger(value) || value < 128 || value > 10240) {
+    throw new Error('memorySize must be an integer between 128 and 10240');
+  }
+  return value;
+}
+
 function template(options) {
   if (!options || typeof options !== 'object') {
     throw new Error('Expected options object');
@@ -60,6 +76,7 @@ function template(options) {
     codeS3Key = '',
     codeS3Version = '',
     pricingPlan = 'FREE',
+    memorySize,
   } = options;
 
   if (!/^arn:aws:acm:us-east-1:\d{12}:certificate\/[a-f0-9-]{36}$/.test(certificateArn || '')) {
@@ -78,12 +95,21 @@ function template(options) {
     throw new Error('pricingPlan must be FREE or PAYG');
   }
 
+  const runtime = 'nodejs22.x';
+  const timeout = 5;
+  const resolvedMemorySize = parseMemorySize(memorySize);
+
   const originDomain = normalizeEndpointHost(s3Endpoint);
   const source = renderHandler(options);
   const guardCode = 'var BUCKET_PREFIX = ' + JSON.stringify('/' + bucket + '/') + ';\n' +
     readFileSync(join(__dirname, 'viewer.js'), 'utf8');
-  const version = createHash('sha256').update(source).digest('hex');
-  const resolvedS3Key = codeS3Key || ('lambda-edge/handler-' + version + '.zip');
+  const sourceSha256 = createHash('sha256').update(source).digest('hex');
+  const version = createHash('sha256')
+    .update(source)
+    .update('\0' + JSON.stringify({ runtime, memorySize: resolvedMemorySize, timeout }))
+    .digest('hex');
+  const versionResourceId = 'Version' + version.slice(0, 12);
+  const resolvedS3Key = codeS3Key || ('lambda-edge/handler-' + sourceSha256 + '.zip');
   const code = { S3Bucket: codeS3Bucket, S3Key: resolvedS3Key };
   if (codeS3Version) code.S3ObjectVersion = codeS3Version;
 
@@ -102,7 +128,7 @@ function template(options) {
     { EventType: 'viewer-response', FunctionARN: attr('Guard', 'FunctionARN') },
   ];
   const lambdaAssociations = [{
-    EventType: 'origin-request', LambdaFunctionARN: ref('Version'), IncludeBody: false,
+    EventType: 'origin-request', LambdaFunctionARN: ref(versionResourceId), IncludeBody: false,
   }];
 
   const distributionConfig = {
@@ -119,7 +145,11 @@ function template(options) {
     Origins: [{
       Id: 'S3Origin',
       DomainName: originDomain,
-      CustomOriginConfig: { OriginProtocolPolicy: 'https-only', OriginSSLProtocols: ['TLSv1.2'] },
+      CustomOriginConfig: {
+        OriginProtocolPolicy: 'https-only',
+        OriginSSLProtocols: ['TLSv1.2'],
+        OriginKeepaliveTimeout: 60,
+      },
     }],
     CacheBehaviors: [{
       PathPattern: '/model',
@@ -169,7 +199,7 @@ function template(options) {
     Function: {
       Type: 'AWS::Lambda::Function',
       Properties: {
-        Runtime: 'nodejs22.x', Handler: 'index.handler', MemorySize: 128, Timeout: 5,
+        Runtime: runtime, Handler: 'index.handler', MemorySize: resolvedMemorySize, Timeout: timeout,
         Role: attr('Role', 'Arn'), Code: code,
       },
     },
@@ -182,8 +212,9 @@ function template(options) {
         FunctionCode: guardCode,
       },
     },
-    Version: {
+    [versionResourceId]: {
       Type: 'AWS::Lambda::Version',
+      DeletionPolicy: 'Retain',
       UpdateReplacePolicy: 'Retain',
       Properties: {
         FunctionName: ref('Function'), Description: version,

@@ -314,6 +314,7 @@ async function handleModelRequest(request, url, cfg, fetchImpl) {
     method: request.method,
     headers: fwdHeaders,
     redirect: 'manual',
+    cache: 'no-store',
   });
   return proxyResponse(upstreamRes);
 }
@@ -390,6 +391,7 @@ async function handlePresignedRequest(request, url, cfg, fetchImpl) {
     method: request.method,
     headers: fwdHeaders,
     redirect: 'manual',
+    cache: 'no-store',
   };
   if (request.method === 'PUT') {
     init.body = request.body;
